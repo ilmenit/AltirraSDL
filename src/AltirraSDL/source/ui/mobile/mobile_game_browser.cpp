@@ -1654,8 +1654,7 @@ void RenderGameBrowser(ATSimulator &sim, ATUIState &uiState,
 			? dockCapable : ATGamePreviewDock::None;
 		const bool split = s_previewDock != ATGamePreviewDock::None;
 		const bool side = s_previewDock == ATGamePreviewDock::Side;
-		const bool compactLandscape = !s_pickerMode
-			&& avail.x >= avail.y && avail.y < dp(420.0f);
+		const bool landscapeToolbar = !s_pickerMode && avail.x >= avail.y;
 		const ImGuiID actionsPopup = ImGui::GetID("##libraryActions");
 		static int lastActionsFrame = -2;
 		const int frame = ImGui::GetFrameCount();
@@ -1770,6 +1769,71 @@ void RenderGameBrowser(ATSimulator &sim, ATUIState &uiState,
 			ATRegistryFlushToDisk();
 		};
 
+		// Landscape keeps the filters and as many actions as fit on one
+		// row inside the library pane, which can be half the screen.
+		enum class ToolbarAction { Boot, Details, Settings, View, Online, Empty, Exit };
+		struct ToolbarItem {
+			ToolbarAction action;
+			const char *label;
+			float width;
+			bool visible = false;
+		};
+		const float toolbarGap = dp(8.0f);
+		const float toolbarWidth = ImGui::GetContentRegionAvail().x;
+		const float viewW = dp(56.0f);
+		const auto buttonWidth = [](const char *label) {
+			return std::ceil(ImGui::CalcTextSize(label, nullptr, true).x + dp(22.0f));
+		};
+		const float labelWidth = ImGui::CalcTextSize("Letter: All").x;
+		const float searchLabelWidth = ImGui::CalcTextSize("Search").x;
+		const float moreLabelWidth = ImGui::CalcTextSize("More").x;
+		const float bareWidth = labelWidth + searchLabelWidth + moreLabelWidth;
+		const float padding = std::clamp(std::floor(
+			(toolbarWidth - bareWidth - toolbarGap * 2.0f) / 3.0f),
+			0.0f, dp(22.0f));
+		const float letterW = labelWidth + padding;
+		const float moreW = moreLabelWidth + padding;
+		const float searchButtonW = searchLabelWidth + padding;
+		const float maxSearchW = toolbarWidth - letterW - moreW - toolbarGap * 2.0f;
+		const float searchW = s_searchActive
+			? std::max(searchButtonW, std::min({toolbarWidth * 0.20f, dp(220.0f), maxSearchW}))
+			: searchButtonW;
+		ToolbarItem toolbarItems[] = {
+			{ToolbarAction::Boot, "Boot Game", buttonWidth("Boot Game")},
+			{ToolbarAction::Details, "Details##infopill",
+				dockCapable != ATGamePreviewDock::None ? buttonWidth("Details") : 0.0f},
+			{ToolbarAction::Settings, "Settings##chrome", buttonWidth("Settings")},
+			{ToolbarAction::View, nullptr, viewW * 2.0f + dp(2.0f)},
+#ifdef ALTIRRA_NETPLAY_ENABLED
+			{ToolbarAction::Online, "Online Play", buttonWidth("Online Play")},
+#endif
+			{ToolbarAction::Empty, "Boot Empty", buttonWidth("Boot Empty")},
+#ifndef __ANDROID__
+			{ToolbarAction::Exit, "Exit Gaming Mode##chrome", buttonWidth("Exit Gaming Mode")},
+#endif
+		};
+		unsigned overflowItems = 0;
+		if (landscapeToolbar) {
+			float remaining = toolbarWidth - letterW - searchW - toolbarGap;
+			float allActions = 0.0f;
+			for (const auto &item : toolbarItems) {
+				if (item.width > 0.0f)
+					allActions += item.width + toolbarGap;
+			}
+			if (allActions > remaining)
+				remaining -= moreW + toolbarGap;
+			for (auto &item : toolbarItems) {
+				const float needed = item.width + toolbarGap;
+				if (item.width > 0.0f && needed <= remaining) {
+					item.visible = true;
+					remaining -= needed;
+				} else if (item.width > 0.0f) {
+					overflowItems |= 1u << static_cast<unsigned>(item.action);
+				}
+			}
+		}
+		static unsigned openPopupItems = 0;
+
 		// The picker has its own header and never offers boot actions.
 
 		if (s_pickerMode) {
@@ -1796,37 +1860,33 @@ void RenderGameBrowser(ATSimulator &sim, ATUIState &uiState,
 			{
 				CancelPicker();
 			}
-		} else if (!compactLandscape) {
+		} else if (!landscapeToolbar || !overflowItems || avail.y >= dp(420.0f)) {
 			VDStringA hwInfo = BuildHardwareInfoStr(sim);
 			int gameCount = (int)s_allGamesIndices.size();
-
-			// Measure chrome buttons up front so we can right-align.
-			const float chromeH   = dp(36.0f);
-			const float chromePad = dp(16.0f);
-			float settingsW = ImGui::CalcTextSize("Settings").x
-				+ chromePad * 2;
-#ifndef __ANDROID__
-			float exitW = ImGui::CalcTextSize("Exit Gaming Mode").x
-				+ chromePad * 2;
-			float chromeW = settingsW + dp(6.0f) + exitW;
-#else
-			float chromeW = settingsW;
-#endif
 
 			char info[160];
 			snprintf(info, sizeof info, "ALTIRRA  %s  (%d game%s)",
 				hwInfo.c_str(), gameCount, gameCount == 1 ? "" : "s");
 
 			ImGui::TextColored(ATMobileCol(palBrowser.textMuted), "%s", info);
-			SameLineIfFits(chromeW, dp(8.0f));
-			ImGui::SetCursorPosX(ImGui::GetContentRegionMax().x - chromeW);
-			if (ATTouchButton("Settings##chrome", ImVec2(settingsW, chromeH)))
-				openSettings();
+			if (!landscapeToolbar) {
+				const float chromeH = dp(36.0f);
+				const float settingsW = ImGui::CalcTextSize("Settings").x + dp(32.0f);
+				float chromeW = settingsW;
 #ifndef __ANDROID__
-			ImGui::SameLine(0, dp(6.0f));
-			if (ATTouchButton("Exit Gaming Mode##chrome", ImVec2(exitW, chromeH)))
-				exitGamingMode();
+				const float exitW = ImGui::CalcTextSize("Exit Gaming Mode").x + dp(32.0f);
+				chromeW += dp(6.0f) + exitW;
 #endif
+				SameLineIfFits(chromeW, dp(8.0f));
+				ImGui::SetCursorPosX(ImGui::GetContentRegionMax().x - chromeW);
+				if (ATTouchButton("Settings##chrome", ImVec2(settingsW, chromeH)))
+					openSettings();
+#ifndef __ANDROID__
+				ImGui::SameLine(0, dp(6.0f));
+				if (ATTouchButton("Exit Gaming Mode##chrome", ImVec2(exitW, chromeH)))
+					exitGamingMode();
+#endif
+			}
 		}
 
 		if (!s_pickerMode) {
@@ -1877,7 +1937,7 @@ void RenderGameBrowser(ATSimulator &sim, ATUIState &uiState,
 		}
 
 		// Short landscape layouts put launch and app actions behind More.
-		if (!s_pickerMode && !compactLandscape) {
+		if (!s_pickerMode && !landscapeToolbar) {
 			const float gap = ImGui::GetStyle().ItemSpacing.x;
 #ifdef ALTIRRA_NETPLAY_ENABLED
 			constexpr int kLaunchButtons = 3;
@@ -1916,10 +1976,28 @@ void RenderGameBrowser(ATSimulator &sim, ATUIState &uiState,
 
 		// Keep the filters one tap away while browsing.
 		static bool s_focusLetterBar = false;
+		auto activateToolbarItem = [&](ToolbarAction action) {
+			switch (action) {
+				case ToolbarAction::Boot: bootGame(); break;
+				case ToolbarAction::Details:
+					toggleDetails();
+					s_focusLetterBar = true;
+					break;
+				case ToolbarAction::View: setViewMode(isGrid ? 0 : 1); break;
+				case ToolbarAction::Settings: openSettings(); break;
+#ifdef ALTIRRA_NETPLAY_ENABLED
+				case ToolbarAction::Online: ATNetplayUI_OpenMyHostedGames(); break;
+#endif
+				case ToolbarAction::Empty: bootEmpty(); break;
+#ifndef __ANDROID__
+				case ToolbarAction::Exit: exitGamingMode(); break;
+#endif
+				default: break;
+			}
+		};
 		bool letterBarHasFocus = false;
 		{
-			if (!compactLandscape) {
-				const float viewW = dp(56.0f);
+			auto drawViewMode = [&] {
 				const float viewH = dp(36.0f);
 				if (ATTouchButton("Grid##view", ImVec2(viewW, viewH),
 					isGrid ? ATTouchButtonStyle::Accent
@@ -1938,7 +2016,9 @@ void RenderGameBrowser(ATSimulator &sim, ATUIState &uiState,
 				}
 				if (ImGui::IsItemFocused())
 					letterBarHasFocus = true;
-			}
+			};
+			if (!landscapeToolbar)
+				drawViewMode();
 
 			// Letter filter pill.  Label reflects the current state so
 			// the user never has to open the picker just to see what's
@@ -1953,8 +2033,9 @@ void RenderGameBrowser(ATSimulator &sim, ATUIState &uiState,
 			// must fire immediately before ATTouchButton for the pill,
 			// not at the top of Row 3.
 			{
-				const float pillW = ImGui::CalcTextSize("Letter: All").x + dp(32.0f);
-				if (!compactLandscape)
+				const float pillW = landscapeToolbar ? letterW
+					: ImGui::CalcTextSize("Letter: All").x + dp(32.0f);
+				if (!landscapeToolbar)
 					SameLineIfFits(pillW, dp(8.0f));
 				char pillLabel[32];
 				if (s_letterFilterIdx < 0)
@@ -2001,7 +2082,7 @@ void RenderGameBrowser(ATSimulator &sim, ATUIState &uiState,
 			// small to dock a panel, where it could only ever be a
 			// no-op — those screens reach the same information through
 			// the full-screen sheet instead.
-			if (!compactLandscape && !s_pickerMode
+			if (!landscapeToolbar && !s_pickerMode
 				&& dockCapable != ATGamePreviewDock::None)
 			{
 				const float infoW = ImGui::CalcTextSize("Details").x
@@ -2024,10 +2105,8 @@ void RenderGameBrowser(ATSimulator &sim, ATUIState &uiState,
 
 			// Leave room for More alongside the active search field.
 			static bool s_focusSearchInput = false;
-			const float gap = dp(8.0f);
-			const float moreW = ImGui::CalcTextSize("More").x + dp(22.0f);
-			const float searchMin = dp(compactLandscape ? 64.0f : 80.0f);
-			SameLineIfFits(s_searchActive ? searchMin
+			const float gap = toolbarGap;
+			SameLineIfFits(landscapeToolbar ? searchW : s_searchActive ? dp(80.0f)
 				: ImGui::CalcTextSize("Search").x + dp(32.0f), gap);
 			const float searchBtnSz = dp(36.0f);
 			if (s_searchActive) {
@@ -2035,11 +2114,8 @@ void RenderGameBrowser(ATSimulator &sim, ATUIState &uiState,
 					ImGui::SetKeyboardFocusHere(0);
 					s_focusSearchInput = false;
 				}
-				float searchW = ImGui::GetContentRegionAvail().x;
-				if (compactLandscape && searchW >= searchMin + gap + moreW)
-					searchW -= gap + moreW;
-				searchW = std::max(searchW, searchMin);
-				ImGui::SetNextItemWidth(searchW);
+				ImGui::SetNextItemWidth(landscapeToolbar ? searchW
+					: std::max(ImGui::GetContentRegionAvail().x, dp(80.0f)));
 				if (ImGui::InputText("##search", s_searchBuf,
 					sizeof(s_searchBuf),
 					ImGuiInputTextFlags_CallbackAlways,
@@ -2065,7 +2141,7 @@ void RenderGameBrowser(ATSimulator &sim, ATUIState &uiState,
 				}
 			} else {
 				if (ATTouchButton("Search##search",
-					ImVec2(0, searchBtnSz)))
+					ImVec2(landscapeToolbar ? searchW : 0.0f, searchBtnSz)))
 				{
 					s_searchActive = true;
 					s_focusSearchInput = true;
@@ -2114,65 +2190,74 @@ void RenderGameBrowser(ATSimulator &sim, ATUIState &uiState,
 				}
 			}
 
-			if (compactLandscape) {
-				SameLineIfFits(moreW, gap);
-				if (ATTouchButton("More##libraryActions",
-					ImVec2(moreW, searchBtnSz)))
-					ImGui::OpenPopup(actionsPopup);
-				if (ImGui::IsItemFocused())
-					letterBarHasFocus = true;
+			if (landscapeToolbar) {
+				for (const auto &item : toolbarItems) {
+					if (!item.visible)
+						continue;
+
+					ImGui::SameLine(0, gap);
+					if (item.action == ToolbarAction::View) {
+						drawViewMode();
+						continue;
+					}
+
+					const auto style = item.action == ToolbarAction::Boot
+						|| (item.action == ToolbarAction::Details && panelOn)
+						? ATTouchButtonStyle::Accent : ATTouchButtonStyle::Neutral;
+					if (ATTouchButton(item.label, ImVec2(item.width, searchBtnSz), style))
+						activateToolbarItem(item.action);
+					if (ImGui::IsItemFocused())
+						letterBarHasFocus = true;
+				}
+
+				if (overflowItems) {
+					SameLineIfFits(moreW, gap);
+					if (ATTouchButton("More##libraryActions",
+						ImVec2(moreW, searchBtnSz))) {
+						openPopupItems = overflowItems;
+						ImGui::OpenPopup(actionsPopup);
+					}
+					if (ImGui::IsItemFocused())
+						letterBarHasFocus = true;
+				}
 			}
 		}
 
 		// Use the browser's popup ID even when the library is in a child.
-		// A resize can move the toolbar into or out of that child.
 		if (ImGui::IsPopupOpen(actionsPopup, 0)) {
 			const float popupW = std::min(dp(240.0f), avail.x);
 			ImGui::SetNextWindowSizeConstraints(ImVec2(popupW, 0),
 				ImVec2(popupW, std::max(dp(60.0f), avail.y - dp(48.0f))));
 			const ImGuiWindowFlags popupFlags = ImGuiWindowFlags_AlwaysAutoResize
 				| ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings;
-			if (ImGui::BeginPopupEx(actionsPopup, popupFlags))
-			{
+			if (ImGui::BeginPopupEx(actionsPopup, popupFlags)) {
 				lastActionsFrame = frame;
-				if (compactLandscape
-					&& !ImGui::IsKeyPressed(ImGuiKey_Backspace, false))
-				{
+				if (overflowItems == openPopupItems && overflowItems
+					&& !ImGui::IsKeyPressed(ImGuiKey_Backspace, false)) {
 					ATTouchDragScroll();
-					auto item = [](const char *label) {
+					for (const auto &item : toolbarItems) {
+						if (item.visible || item.width <= 0.0f)
+							continue;
+
+						const char *label = item.label;
+						if (item.action == ToolbarAction::View)
+							label = isGrid ? "Switch to List" : "Switch to Grid";
+						else if (item.action == ToolbarAction::Details)
+							label = panelOn ? "Hide Details" : "Show Details";
 						if (!ATTouchButton(label, ImVec2(-1, dp(36.0f)),
 							ATTouchButtonStyle::Subtle))
-							return false;
-						ImGui::CloseCurrentPopup();
-						return true;
-					};
+							continue;
 
-					if (item("Boot Game"))
-						bootGame();
-#ifdef ALTIRRA_NETPLAY_ENABLED
-					if (item("Online Play"))
-						ATNetplayUI_OpenMyHostedGames();
-#endif
-					if (item("Boot Empty"))
-						bootEmpty();
-					if (item("Settings"))
-						openSettings();
-					if (item(isGrid ? "Switch to List" : "Switch to Grid"))
-						setViewMode(isGrid ? 0 : 1);
-					if (dockCapable != ATGamePreviewDock::None
-						&& item(panelOn ? "Hide Details" : "Show Details")) {
-						toggleDetails();
-						s_focusLetterBar = true;
+						ImGui::CloseCurrentPopup();
+						activateToolbarItem(item.action);
 					}
-#ifndef __ANDROID__
-					if (item("Exit Gaming Mode"))
-						exitGamingMode();
-#endif
 					ImGui::Separator();
 					ATTouchMutedText(BuildHardwareInfoStr(sim).c_str());
 					ATTouchEndDragScroll();
 				} else {
 					ImGui::CloseCurrentPopup();
+					if (overflowItems != openPopupItems)
+						s_focusLetterBar = true;
 				}
 				ImGui::EndPopup();
 			}
@@ -2244,7 +2329,7 @@ void RenderGameBrowser(ATSimulator &sim, ATUIState &uiState,
 			VDStringA whyNotNudge;
 			// Leave room for the list on short handhelds. Metadata is
 			// still available from Settings and the details pane.
-			const int missingMeta = (!compactLandscape
+			const int missingMeta = ((!landscapeToolbar || avail.y >= dp(420.0f))
 				&& ImGui::GetContentRegionAvail().y >= dp(230.0f)
 				&& !mds.mbFirstRunNudgeShown
 				&& !s_gameLibrary->IsScanning()

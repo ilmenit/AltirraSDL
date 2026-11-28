@@ -10,10 +10,16 @@
 #ifdef __ANDROID__
 
 #include <jni.h>
+#include <atomic>
+#include <deque>
+#include <mutex>
 #include <string>
 #include <android/log.h>
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_system.h>
+#include <at/atio/image.h>
+#include <vd2/system/file.h>
+#include <vd2/system/text.h>
 
 #define LOGTAG "AltirraSDL"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO,  LOGTAG, __VA_ARGS__)
@@ -21,6 +27,10 @@
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOGTAG, __VA_ARGS__)
 
 namespace {
+
+std::atomic<bool> g_launchMediaPending = false;
+std::mutex g_openedMediaMutex;
+std::deque<std::string> g_openedMedia;
 
 bool		g_insetsValid   = false;
 ATSafeInsets	g_insets;
@@ -515,6 +525,65 @@ void ATAndroid_RequestQuitAndRemoveTask() {
 	env->CallVoidMethod(activity, mid);
 	if (CheckAndClearException(env, "requestQuitAndRemoveTask call")) return;
 	LOGI("Quit-and-remove-task requested");
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_altirra_app_AltirraActivity_nativeSetLaunchMediaPending(JNIEnv *, jclass) {
+	g_launchMediaPending.store(true);
+}
+
+static std::string ReadUTF8(JNIEnv *env, jbyteArray bytes) {
+	const jsize size = env->GetArrayLength(bytes);
+	std::string path(size, '\0');
+	if (size)
+		env->GetByteArrayRegion(bytes, 0, size, reinterpret_cast<jbyte *>(path.data()));
+	return path;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_altirra_app_AltirraActivity_nativeDetectOpenedMedia(
+	JNIEnv *env, jclass, jbyteArray name, jbyteArray bytes, jint length)
+{
+	uint8 header[16];
+	if (length < 6 || length > static_cast<jint>(sizeof header))
+		return false;
+
+	const std::string utf8 = ReadUTF8(env, name);
+	if (env->ExceptionCheck())
+		return false;
+	env->GetByteArrayRegion(bytes, 0, length, reinterpret_cast<jbyte *>(header));
+	if (env->ExceptionCheck())
+		return false;
+
+	VDMemoryStream stream(header, length);
+	const VDStringW filename = VDTextU8ToW(utf8.data(), (int)utf8.size());
+	return ATDetectImageType(filename.c_str(), stream) != kATImageType_None;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_altirra_app_AltirraActivity_nativeQueueOpenedMedia(
+	JNIEnv *env, jclass, jbyteArray bytes)
+{
+	std::string path = ReadUTF8(env, bytes);
+	if (env->ExceptionCheck())
+		return;
+
+	std::lock_guard lock(g_openedMediaMutex);
+	g_openedMedia.push_back(std::move(path));
+}
+
+bool ATAndroid_HasLaunchMedia() {
+	return g_launchMediaPending.exchange(false);
+}
+
+bool ATAndroid_PollOpenedMedia(std::string& path) {
+	std::lock_guard lock(g_openedMediaMutex);
+	if (g_openedMedia.empty())
+		return false;
+
+	path = std::move(g_openedMedia.front());
+	g_openedMedia.pop_front();
+	return true;
 }
 
 #else // !__ANDROID__
