@@ -25,6 +25,15 @@ struct ATSafeInsets {
 	int right = 0;
 };
 
+#ifdef __ANDROID__
+// The activity received media at launch. Consume this once at startup.
+bool ATAndroid_HasLaunchMedia();
+
+// Take the next file imported by Android's Open With on the emulator thread.
+// A failed cold launch has an empty path so normal session restore can run.
+bool ATAndroid_PollOpenedMedia(std::string& path);
+#endif
+
 // Returns the current system UI insets in pixels.  Cheap to call every
 // frame — the result is cached and only re-queried when invalidated.
 ATSafeInsets ATAndroid_GetSafeInsets();

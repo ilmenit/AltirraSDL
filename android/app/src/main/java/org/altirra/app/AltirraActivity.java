@@ -4,19 +4,33 @@ import android.Manifest;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Environment;
 import android.os.storage.StorageManager;
 import android.os.storage.StorageVolume;
 import android.provider.Settings;
+import android.provider.OpenableColumns;
+import android.util.Base64;
+import android.util.Log;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.widget.Toast;
 
 import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import org.libsdl.app.SDLActivity;
 
@@ -30,8 +44,7 @@ import org.libsdl.app.SDLActivity;
  * - Gamepad/keyboard input
  * - Audio device management
  *
- * We override only what's needed for Altirra-specific behavior
- * (runtime storage permission request for ROM/disk image access).
+ * Altirra also handles file-open intents and runtime storage permissions.
  *
  * Uses the platform APIs (Activity.checkSelfPermission /
  * requestPermissions) directly to avoid a dependency on AndroidX.
@@ -39,6 +52,179 @@ import org.libsdl.app.SDLActivity;
 public class AltirraActivity extends SDLActivity {
 
     private static final int PERM_REQUEST_STORAGE = 0x4154;  // "AT"
+    private final ExecutorService mediaImports = Executors.newSingleThreadExecutor();
+
+    private static native void nativeSetLaunchMediaPending();
+    private static native boolean nativeDetectOpenedMedia(byte[] name, byte[] header, int length);
+    private static native void nativeQueueOpenedMedia(byte[] path);
+
+    @Override
+    protected void onCreate(Bundle state) {
+        Intent launch = getIntent();
+        Uri media = getMediaUri(launch);
+        if (launch != null && launch.getData() != null) {
+            // SDLActivity would otherwise send a second load using getPath(),
+            // which discards the content provider and its read grant.
+            Intent sdlLaunch = new Intent(launch);
+            sdlLaunch.setDataAndType(null, launch.getType());
+            setIntent(sdlLaunch);
+        }
+        super.onCreate(state);
+        if (media != null && !mBrokenLibraries) {
+            nativeSetLaunchMediaPending();
+            importAndBoot(media, true);
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        Uri media = getMediaUri(intent);
+        if (media != null && !mBrokenLibraries) {
+            importAndBoot(media, false);
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        mediaImports.shutdownNow();
+        super.onDestroy();
+    }
+
+    private static Uri getMediaUri(Intent intent) {
+        if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())
+                || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) {
+            return null;
+        }
+        Uri uri = intent.getData();
+        if (uri == null || (!"content".equals(uri.getScheme())
+                && !"file".equals(uri.getScheme()))) {
+            return null;
+        }
+        return uri;
+    }
+
+    private void importAndBoot(Uri uri, boolean launch) {
+        mediaImports.execute(() -> {
+            try {
+                File image = importOpenedMedia(uri);
+                if (!Thread.currentThread().isInterrupted()) {
+                    nativeQueueOpenedMedia(image.getAbsolutePath()
+                            .getBytes(StandardCharsets.UTF_8));
+                }
+            } catch (IOException | RuntimeException exception) {
+                if (Thread.currentThread().isInterrupted()) {
+                    return;
+                }
+                Log.w("AltirraSDL", "Could not read the file sent by Android", exception);
+                if (launch) {
+                    nativeQueueOpenedMedia(new byte[0]);
+                }
+                runOnUiThread(() -> Toast.makeText(this,
+                        "Altirra could not open the selected file.", Toast.LENGTH_LONG).show());
+            }
+        });
+    }
+
+    private String openedMediaName(Uri uri) {
+        String name = null;
+        if ("content".equals(uri.getScheme())) {
+            try (Cursor cursor = getContentResolver().query(uri,
+                    new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null)) {
+                if (cursor != null && cursor.moveToFirst()) {
+                    int column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                    if (column >= 0) {
+                        name = cursor.getString(column);
+                    }
+                }
+            } catch (RuntimeException exception) {
+                // Some providers offer a stream but no document metadata.
+            }
+        }
+        if (name == null || name.isEmpty()) {
+            name = uri.getLastPathSegment();
+        }
+        if (name == null || name.isEmpty() || name.equals(".") || name.equals("..")) {
+            return "Atari media";
+        }
+        name = name.replaceAll("[\\\\/:\\p{Cntrl}]", "_");
+        if (name.getBytes(StandardCharsets.UTF_8).length > 240) {
+            // Preserve the extension for media whose format needs it.
+            int dot = name.lastIndexOf('.');
+            String suffix = dot >= 0 && name.length() - dot <= 16 ? name.substring(dot) : "";
+            name = name.substring(0, name.offsetByCodePoints(0,
+                    Math.min(40, name.codePointCount(0, name.length())))) + suffix;
+        }
+        return name;
+    }
+
+    private File importOpenedMedia(Uri uri) throws IOException {
+        String name = openedMediaName(uri);
+        if ("file".equals(uri.getScheme())
+                && (uri.getPath() == null || !new File(uri.getPath()).isFile())) {
+            throw new IOException("Expected a local file");
+        }
+        // The URI grant is temporary. Keep the imported image available to
+        // Recent Files and session restore without needing the grant again.
+        File directory = new File(getNoBackupFilesDir(), "opened-media");
+        if (!directory.isDirectory() && !directory.mkdirs()) {
+            throw new IOException("Could not create the media directory");
+        }
+        File temp = File.createTempFile("import-", ".part", directory);
+        try {
+            MessageDigest digest;
+            try {
+                digest = MessageDigest.getInstance("SHA-256");
+            } catch (NoSuchAlgorithmException exception) {
+                throw new IOException(exception);
+            }
+            try (InputStream in = getContentResolver().openInputStream(uri);
+                 FileOutputStream out = new FileOutputStream(temp)) {
+                if (in == null) {
+                    throw new IOException("Provider returned no input stream");
+                }
+                byte[] buffer = new byte[65536];
+                int headerLength = 0;
+                while (headerLength < 16) {
+                    if (Thread.currentThread().isInterrupted()) {
+                        throw new IOException("Import cancelled");
+                    }
+                    int count = in.read(buffer, headerLength, 16 - headerLength);
+                    if (count < 0) {
+                        break;
+                    }
+                    headerLength += count;
+                }
+                if (!nativeDetectOpenedMedia(name.getBytes(StandardCharsets.UTF_8),
+                        buffer, headerLength)) {
+                    throw new IOException("Unsupported Atari media format");
+                }
+                digest.update(buffer, 0, headerLength);
+                out.write(buffer, 0, headerLength);
+                int count;
+                while ((count = in.read(buffer)) != -1) {
+                    if (Thread.currentThread().isInterrupted()) {
+                        throw new IOException("Import cancelled");
+                    }
+                    digest.update(buffer, 0, count);
+                    out.write(buffer, 0, count);
+                }
+            }
+            String key = Base64.encodeToString(digest.digest(),
+                    Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING);
+            File destination = new File(directory, key);
+            if (!destination.isDirectory() && !destination.mkdir()) {
+                throw new IOException("Could not create the image directory");
+            }
+            File image = new File(destination, name);
+            if (!image.isFile() && !temp.renameTo(image)) {
+                throw new IOException("Could not save the imported image");
+            }
+            return image;
+        } finally {
+            temp.delete();
+        }
+    }
 
     /**
      * When true, the next call to {@link #finish()} (typically from

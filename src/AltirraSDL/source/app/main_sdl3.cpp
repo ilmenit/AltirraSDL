@@ -2864,6 +2864,11 @@ int main(int argc, char *argv[]) {
 	// media loading (--cart, --disk, --run, positional args), startup.atdbg,
 	// and debug suspend mode.  Returns true if any boot image was loaded.
 	bool cmdLineHadBootImage = ATProcessCommandLineSDL3(argc, argv);
+#ifdef __ANDROID__
+	const bool androidLaunchMedia = ATAndroid_HasLaunchMedia();
+#else
+	constexpr bool androidLaunchMedia = false;
+#endif
 	if (cmdLineHadBootImage && ATUIIsGamingMode()) {
 		// Command line booted a game (--run, --cart, --disk, --tape).
 		// Without this, ui_mobile.cpp's None-screen handler sees
@@ -2923,7 +2928,7 @@ int main(int argc, char *argv[]) {
 
 	// Fork extension: optional "Start FujiNet when AltirraSDL starts".
 	// A program named on the command line always takes precedence.
-	ATUIFujiNetLaunchStartup(cmdLineHadBootImage);
+	ATUIFujiNetLaunchStartup(cmdLineHadBootImage || androidLaunchMedia);
 
 	// Auto-show setup wizard on first run (matches Windows uicommandline.cpp:824-840).
 	// Skip if: already shown before, command line had arguments, or registry had data
@@ -2996,7 +3001,7 @@ int main(int argc, char *argv[]) {
 	}
 
 #if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
-	if (!cmdLineHadBootImage) {
+	if (!cmdLineHadBootImage && !androidLaunchMedia) {
 		bool restored = false;
 #ifdef __ANDROID__
 		restored = ATMobileUI_RestoreSuspendState(g_sim, g_mobileState);
@@ -3181,6 +3186,27 @@ int main(int argc, char *argv[]) {
 			s_wasmFlushTick = 0;
 			ATWasmPersistSettings();
 			ATWasmSyncFSOut();
+		}
+#endif
+
+		// Android can finish importing before SDL's event queue exists.
+		// Transfer one request at a time to the regular boot handler.
+#ifdef __ANDROID__
+		if (!g_appSuspended) {
+			std::string path;
+			if (ATAndroid_PollOpenedMedia(path)) {
+				if (path.empty()) {
+					if (!g_mobileState.gameLoaded)
+						ATMobileUI_RestoreSuspendState(g_sim, g_mobileState);
+#ifdef ALTIRRA_NETPLAY_ENABLED
+				} else if (ATNetplayGlue::IsSessionEngaged()) {
+					ATTouchPushToast("End the Online Play session to open another game.",
+						ATTouchToastSeverity::Warning);
+#endif
+				} else {
+					ATUIPushDeferred(kATDeferred_BootImage, path.c_str());
+				}
+			}
 		}
 #endif
 

@@ -122,21 +122,21 @@ def test_short_landscape_library_overflow(emu):
     assert pane(emu, "##GameBrowser")
     emu.send(f"virtual_controller detach {controller}")
 
-    # A swipe can reach display options without also activating a row.
+    # A swipe can reach actions near the end without activating a row.
     emu.click("##Library_", "More##libraryActions")
-    wait_for(emu, lambda: emu.find_item("##Popup_", "Settings"))
-    settings = emu.find_item("##Popup_", "Settings")
-    x = (settings["x"] + settings["w"] / 2) / 480
-    start_y = (settings["y"] + settings["h"] / 2) / 260
+    wait_for(emu, lambda: emu.find_item("##Popup_", "Switch to List"))
+    view = emu.find_item("##Popup_", "Switch to List")
+    x = (view["x"] + view["w"] / 2) / 480
+    start_y = (view["y"] + view["h"] / 2) / 260
     for action, y in (("down", start_y), ("move", .18), ("up", .18)):
         emu.send(f"physical_touch {action} 1 {x} {y} ui")
         emu.wait_frames(4)
     assert pane(emu, "##GameBrowser")
-    assert emu.find_item("##Popup_", "Hide Details")
+    assert emu.find_item("##Popup_", "Exit Gaming Mode##chrome")
 
     # A rotated layout should discard the open popup and restore navigation.
     emu.send("set_window_size 360 780")
-    wait_for(emu, lambda: not emu.find_item("##Popup_", "Hide Details")
+    wait_for(emu, lambda: not emu.find_item("##Popup_", "Exit Gaming Mode##chrome")
              and emu.find_item("##Library_", "Details##infopill"))
     emu.send("set_window_size 480 260")
     wait_for(emu, lambda: emu.find_item("##Library_", "More##libraryActions"))
@@ -145,6 +145,40 @@ def test_short_landscape_library_overflow(emu):
     wait_for(emu, lambda: emu.find_item("##Popup_", "Boot Game"))
     emu.click("##Popup_", "Boot Game")
     wait_for(emu, lambda: pane(emu, "##FileBrowser"))
+
+
+def test_landscape_toolbar_fits_available_library_width(emu):
+    def browser_item(label):
+        return emu.find_item("##GameBrowser", label)
+
+    emu.send("set_window_size 220 160")
+    wait_for(emu, lambda: (browser := pane(emu, "##GameBrowser"))
+             and browser["w"] == 220 and browser_item("More##libraryActions"))
+    assert browser_item("More##libraryActions")["y"] == browser_item("Search##search")["y"]
+
+    emu.send("set_window_size 960 360")
+    wait_for(emu, lambda: pane(emu, "##Library_") and browser_item("Details##infopill")
+             and browser_item("More##libraryActions"))
+    assert browser_item("Boot Game")["y"] == browser_item("More##libraryActions")["y"]
+
+    emu.click("##Library_", "More##libraryActions")
+    wait_for(emu, lambda: emu.find_item("##Popup_", "Exit Gaming Mode##chrome"))
+    assert not emu.find_item("##Popup_", "Boot Game")
+    emu.send("set_window_size 1800 720")
+    wait_for(emu, lambda: not browser_item("More##libraryActions")
+             and not emu.find_item("##Popup_", "Exit Gaming Mode##chrome"))
+    letter = browser_item("Letter: All##letterpill")
+    wait_for(emu, lambda: mobile(emu)["navFocusId"] == letter["id"])
+    assert browser_item("Boot Empty")["y"] == letter["y"]
+    assert browser_item("Settings##chrome")["y"] == letter["y"]
+
+    # Hiding Details uses the full window width for the toolbar.
+    emu.send("set_window_size 960 360")
+    wait_for(emu, lambda: browser_item("More##libraryActions"))
+    emu.click("##Library_", "Details##infopill")
+    wait_for(emu, lambda: not pane(emu, "##Library_") and browser_item("Boot Empty"))
+    assert not browser_item("More##libraryActions")
+    assert browser_item("Boot Empty")["y"] == browser_item("Search##search")["y"]
 
 
 def test_library_preview_scrolls_art_and_synopsis_together(emu):
