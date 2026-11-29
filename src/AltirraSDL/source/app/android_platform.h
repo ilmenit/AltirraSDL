@@ -26,8 +26,8 @@ struct ATSafeInsets {
 };
 
 #ifdef __ANDROID__
-// The activity received media at launch. Consume this once at startup.
-bool ATAndroid_HasLaunchMedia();
+// The activity received an Open With intent before the media was imported.
+bool ATAndroid_TakeMediaIntent();
 
 // Hand a verified APK to the system package installer.
 bool ATAndroid_InstallNightly(const char* path);

@@ -58,7 +58,7 @@ public class AltirraActivity extends SDLActivity {
     private static final int NIGHTLY_INSTALL_REQUEST = 0x4155;
 
     private static native void nativeNightlyInstallerClosed(boolean failed);
-    private static native void nativeSetLaunchMediaPending();
+    private static native void nativeNoteMediaIntent();
     private static native boolean nativeDetectOpenedMedia(byte[] name, byte[] header, int length);
     private static native void nativeQueueOpenedMedia(byte[] path);
 
@@ -75,7 +75,7 @@ public class AltirraActivity extends SDLActivity {
         }
         super.onCreate(state);
         if (media != null && !mBrokenLibraries) {
-            nativeSetLaunchMediaPending();
+            nativeNoteMediaIntent();
             importAndBoot(media, true);
         }
     }
@@ -85,6 +85,7 @@ public class AltirraActivity extends SDLActivity {
         super.onNewIntent(intent);
         Uri media = getMediaUri(intent);
         if (media != null && !mBrokenLibraries) {
+            nativeNoteMediaIntent();
             importAndBoot(media, false);
         }
     }
