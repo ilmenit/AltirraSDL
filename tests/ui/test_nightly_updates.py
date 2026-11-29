@@ -1,0 +1,98 @@
+"""Exercise the Nightly dialog and startup preferences without external HTTP."""
+import time
+
+import pytest
+
+from .harness import AltirraTestHarness
+
+COMMIT = "a1" * 20
+NEXT_COMMIT = "b2" * 20
+
+
+@pytest.fixture
+def start(request, tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    config = tmp_path / "altirra"
+    config.mkdir()
+    (config / "settings.ini").write_text(
+        '[User\\AltirraSDL]\n"ShownSetupWizard" = 1\n'
+        '[User\\AltirraSDL\\Mobile]\n"FirstRunComplete" = 1\n')
+    def launch(mode, commit, epoch=2_200_000_000, malformed=False):
+        manifest = (
+            f"AltirraSDL-Nightly-1\n{commit} {epoch} 4.50.30 8192 {'3' * 64}\n"
+            if not malformed else "Malformed record"
+        )
+        monkeypatch.setenv("ALTIRRA_NIGHTLY_TEST_MANIFEST", manifest)
+        return AltirraTestHarness(executable=request.config.getoption("--emu-path"),
+                                  extra_args=["--ui-mode", mode])
+    return launch, config / "settings.ini"
+
+
+def wait_for_item(emu, label, timeout=4):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        item = emu.find_item("Nightly Updates", label)
+        if item:
+            return item
+        emu.wait_frames(2)
+    pytest.fail(f"Nightly dialog does not contain {label!r}")
+
+
+@pytest.mark.parametrize("mode", ["gaming", "desktop"])
+def test_skip_only_this_nightly(start, mode):
+    launch, config = start
+    with launch(mode, COMMIT) as emu:
+        wait_for_item(emu, "Skip this version")
+        emu.click("Nightly Updates", "Skip this version")
+        emu.wait_frames(8)
+        assert not emu.find_item("Nightly Updates", "Skip this version")
+    assert f'"Skipped commit" = "{COMMIT}"' in config.read_text()
+
+    with launch(mode, COMMIT) as emu:
+        emu.wait_frames(10)
+        assert not emu.find_item("Nightly Updates", "Skip this version")
+    with launch(mode, NEXT_COMMIT) as emu:
+        wait_for_item(emu, "Skip this version")
+
+
+def test_later_closes_dialog_and_never_persists(start):
+    launch, config = start
+    with launch("gaming", COMMIT) as emu:
+        wait_for_item(emu, "Later")
+        emu.send("set_window_size 480 260")
+        emu.wait_frames(5)
+        later = wait_for_item(emu, "Later")
+        assert later["y"] + later["h"] <= 260
+        emu.click("Nightly Updates", "Later")
+        emu.wait_frames(12)
+        assert not emu.find_item("Nightly Updates", "Later")
+
+    with launch("desktop", COMMIT) as emu:
+        emu.send("set_window_size 900 600")
+        emu.wait_frames(6)
+        wait_for_item(emu, "Never auto-update")
+        emu.click("Nightly Updates", "Never auto-update")
+        emu.wait_frames(4)
+        emu.click("Nightly Updates", "Later")
+    assert '"Preference" = 2' in config.read_text()
+
+    with launch("desktop", NEXT_COMMIT) as emu:
+        emu.wait_frames(8)
+        assert not emu.find_item("Nightly Updates", "Later")
+        emu.click("##MainMenuBar", "Help")
+        emu.wait_frames(6)
+        action = next(item for item in emu.list_items()
+                      if item["label"] == "Check For Updates...")
+        emu.click(action["window"], action["label"])
+        wait_for_item(emu, "Always auto-update")
+        emu.click("Nightly Updates", "Always auto-update")
+        emu.wait_frames(4)
+    assert '"Preference" = 1' in config.read_text()
+
+
+@pytest.mark.parametrize("malformed", [False, True])
+def test_startup_ignores_older_or_invalid_metadata(start, malformed):
+    launch, _ = start
+    with launch("desktop", COMMIT, epoch=1, malformed=malformed) as emu:
+        emu.wait_frames(10)
+        assert not emu.find_item("Nightly Updates", "Later")

@@ -88,6 +88,8 @@ target_sources(AltirraSDL PRIVATE
     source/ui/dialogs/ui_fujinet.cpp
     source/media/accel_sdl3.cpp
     source/media/http_client.cpp
+    source/app/nightly_update.cpp
+    source/app/nightly_install.cpp
     source/media/metadata_settings.cpp
     source/media/metadata_screenscraper.cpp
     source/media/metadata_scraper.cpp

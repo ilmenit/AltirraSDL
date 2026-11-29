@@ -509,4 +509,5 @@ void VDUIGetAcceleratorString(const VDUIAccelerator& accel, VDStringW& s) {
 #if defined(_WIN32) && !defined(ALTIRRA_LIBRETRO)
 void ATRegistryLoadFromDisk() {}
 void ATRegistryFlushToDisk() {}
+bool ATRegistryFlushToDiskChecked() { return true; }
 #endif

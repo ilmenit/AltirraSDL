@@ -98,6 +98,11 @@ std::string RequestOrigin(const std::string& url) {
 }
 
 bool AllowRedirect(const Request& in, const std::string& target, Response& out) {
+	if (in.httpsOnly && !target.starts_with("https://")) {
+		out = Response();
+		out.error = "HTTPS is required";
+		return false;
+	}
 	if (in.headers.empty()) return true;
 	const auto origin = RequestOrigin(in.url);
 	if (!origin.empty() && origin == RequestOrigin(target)) return true;
@@ -556,6 +561,11 @@ static void GetWindowsOnce(const Request& in, Response& out,
 }
 
 void Perform(const Request& in, Response& out) {
+	if (in.httpsOnly && !in.url.starts_with("https://")) {
+		out = Response();
+		out.error = "HTTPS is required";
+		return;
+	}
 	if (!ValidateHeaders(in, out)) return;
 	const auto deadline = std::chrono::steady_clock::now() +
 		std::chrono::milliseconds(in.timeoutMs ? in.timeoutMs : 20000);

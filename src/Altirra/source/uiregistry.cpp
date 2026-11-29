@@ -290,6 +290,7 @@ void ATUISaveRegistry(const wchar_t *fnpath) {
 	VDStringA path;
 	ATUISaveRegistryPath(os, path, false);
 	ATUISaveRegistryPath(os, path, true);
+	os.Flush();
 }
 
 void ATUIMigrateSettingsToPortable() {

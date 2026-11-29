@@ -65,6 +65,23 @@ depends on the platform and build options.
   defaults to on. Disable it for IDE launches to close immediately;
   unsaved changes are discarded without asking.
 
+### Nightly updates
+
+AltirraSDL checks GitHub Nightly at startup. Choose **Ask always** (the
+default), **Always auto-update**, or **Never auto-update**. **Skip this
+version** suppresses one build. You can check manually or change the
+startup preference under **Help → Check For Updates** in Desktop Mode
+or **Settings → Nightly Updates** in Gaming Mode.
+
+AltirraSDL verifies desktop and Android downloads before installing.
+Automatic restarts wait when a game is loaded, emulator input has
+started, or there is unsaved work. A writable Nightly AppImage,
+Windows ZIP installation, or macOS app bundle can update in place.
+Android uses the system installer, which provides **Open** after
+installation. The hosted web build saves its browser data before
+reloading. Builds managed by another installer can open the
+[Nightly downloads](https://github.com/ilmenit/AltirraSDL/releases/tag/nightly).
+
 ### Rendering: SDL_GPU with OpenGL fallback
 
 - **SDL_GPU display backend** as the primary desktop renderer, using Metal

@@ -40,6 +40,7 @@ struct Request {
 	// are https, but media CDNs occasionally redirect through http.
 	std::string url;
 	Method method = Method::Get;
+	bool httpsOnly = false; // Reject cleartext URLs, including redirects.
 	std::string requestBody;
 	std::string requestContentType;
 	// Custom application headers. Names/values are validated; credentials

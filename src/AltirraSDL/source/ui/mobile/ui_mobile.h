@@ -182,7 +182,7 @@ void ATMobileUI_InvalidateFileBrowser();
 //   and restores the emulator and explicit pause state. Returns true
 //   if a state was restored.  The file is kept so a subsequent
 //   crash can still recover.
-void ATMobileUI_SaveSuspendState(class ATSimulator &sim,
+bool ATMobileUI_SaveSuspendState(class ATSimulator &sim,
 	const ATMobileUIState &mobileState);
 bool ATMobileUI_RestoreSuspendState(class ATSimulator &sim,
 	ATMobileUIState &mobileState);

@@ -35,6 +35,7 @@
 #include <at/atio/cassetteimage.h>
 #include <at/ataudio/pokey.h>
 
+#include "app/nightly_update.h"
 #include "ui_main.h"
 #include "ui_main_internal.h"
 #include "ui_guided_input.h"
@@ -1840,7 +1841,7 @@ static void BuildHelpMenu(NSMenu *menu) {
 	AddItem(menu, @"Export Debugger Help...", false, true, [=]{
 		ATUIExportDebugHelp();
 	});
-	AddItem(menu, @"Check For Updates", false, false, [=]{});
+	AddItem(menu, @"Check For Updates...", false, true, [=]{ ATNightlyShow(); });
 	AddItem(menu, @"Altirra Home...", false, true, [=]{
 		ATLaunchURL(L"https://www.virtualdub.org/altirra.html");
 	});

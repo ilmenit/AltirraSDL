@@ -110,6 +110,8 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           name: AltirraSDL-windows-x86_64
@@ -173,6 +175,12 @@ jobs:
           draft: false
           files: dist/*.zip
           fail_on_unmatched_files: true
+      - name: Publish updater records
+        uses: ./.github/actions/publish-nightly-update
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          packages: dist/*.zip
 
   publish-release:
     name: Attach to tagged release

@@ -19,6 +19,7 @@
 #include <at/atcore/media.h>
 #include <at/atio/image.h>
 
+#include "app/nightly_update.h"
 #include "ui_mobile.h"
 #include "ui_main.h"
 #include "touch_controls.h"
@@ -471,6 +472,9 @@ void RenderSettings(ATSimulator &sim, ATUIState &uiState,
 			}
 
 			ImGui::Dummy(ImVec2(0, dp(16.0f)));
+			if (ATTouchButton("Nightly Updates", ImVec2(-1, dp(56.0f)),
+				ATTouchButtonStyle::Neutral, ICON_MD_CLOUD_DOWNLOAD))
+				ATNightlyShow();
 			if (ATTouchButton("About", ImVec2(-1, dp(56.0f)),
 					ATTouchButtonStyle::Neutral, ICON_MD_INFO)) {
 				mobileState.currentScreen = ATMobileUIScreen::About;

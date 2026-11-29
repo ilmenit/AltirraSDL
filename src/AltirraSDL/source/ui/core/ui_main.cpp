@@ -8,6 +8,7 @@
 #include <SDL3/SDL.h>
 #include <imgui.h>
 #include <imgui_internal.h>
+#include "app/nightly_update.h"
 #include "macos_menubar.h"
 #include <imgui_impl_sdl3.h>
 #include <imgui_impl_sdlrenderer3.h>
@@ -3010,6 +3011,7 @@ void ATUIRenderFrame(ATSimulator &sim, VDVideoDisplaySDL3 &display,
 
 	// Reusable confirmation dialogs — drawn last so they sit above
 	// every other window.  Also re-centers and captures keyboard focus.
+	ATNightlyRender(sim, state);
 	ATUIRenderConfirmDialogs();
 
 	// Native SDL file/folder dialogs can fail asynchronously on Unix when

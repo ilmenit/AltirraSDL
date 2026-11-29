@@ -123,6 +123,10 @@ jobs:
           mkdir -p "${DIST}"
           cp "${OUTDIR}/index.html"       "${DIST}/"
           cp "${OUTDIR}/AltirraSDL.js"    "${DIST}/"
+          epoch=$(git show -s --format=%ct "$GITHUB_SHA")
+          version=$(sed -n 's/^project(Altirra VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          printf 'AltirraSDL-Nightly-1\n%s %s %s 0 -\n' \
+            "$GITHUB_SHA" "$epoch" "$version" > "${DIST}/nightly-update.txt"
           cp "${OUTDIR}/AltirraSDL.wasm"  "${DIST}/"
           # config.json is the deployment profile and first-run config
           # (broker gate, gamePacks, firmware-URL override). CMake copies it
