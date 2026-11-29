@@ -28,7 +28,7 @@
 
 namespace {
 
-std::atomic<bool> g_launchMediaPending = false;
+std::atomic<bool> g_mediaIntentPending = false;
 std::atomic<int> g_nightlyInstallerResult = 0;
 std::mutex g_openedMediaMutex;
 std::deque<std::string> g_openedMedia;
@@ -529,8 +529,8 @@ void ATAndroid_RequestQuitAndRemoveTask() {
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_org_altirra_app_AltirraActivity_nativeSetLaunchMediaPending(JNIEnv *, jclass) {
-	g_launchMediaPending.store(true);
+Java_org_altirra_app_AltirraActivity_nativeNoteMediaIntent(JNIEnv *, jclass) {
+	g_mediaIntentPending.store(true);
 }
 
 static std::string ReadUTF8(JNIEnv *env, jbyteArray bytes) {
@@ -573,8 +573,8 @@ Java_org_altirra_app_AltirraActivity_nativeQueueOpenedMedia(
 	g_openedMedia.push_back(std::move(path));
 }
 
-bool ATAndroid_HasLaunchMedia() {
-	return g_launchMediaPending.exchange(false);
+bool ATAndroid_TakeMediaIntent() {
+	return g_mediaIntentPending.exchange(false);
 }
 
 bool ATAndroid_PollOpenedMedia(std::string& path) {

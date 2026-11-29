@@ -146,7 +146,8 @@ try {
         $step = $applied[$i]
         try {
             if ($step.Existed) {
-                [IO.File]::Replace($step.Saved, $step.Dest, $null)
+                # PowerShell would coerce $null to an empty string here.
+                [IO.File]::Replace($step.Saved, $step.Dest, [NullString]::Value)
             } else {
                 [IO.File]::Delete($step.Dest)
             }

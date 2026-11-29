@@ -2881,10 +2881,12 @@ int main(int argc, char *argv[]) {
 	// and debug suspend mode.  Returns true if any boot image was loaded.
 	bool cmdLineHadBootImage = ATProcessCommandLineSDL3(argc, argv);
 #ifdef __ANDROID__
-	const bool androidLaunchMedia = ATAndroid_HasLaunchMedia();
+	const bool androidLaunchMedia = ATAndroid_TakeMediaIntent();
 #else
 	constexpr bool androidLaunchMedia = false;
 #endif
+	if (cmdLineHadBootImage || androidLaunchMedia)
+		ATNightlyNoteInteraction();
 	if (cmdLineHadBootImage && ATUIIsGamingMode()) {
 		// Command line booted a game (--run, --cart, --disk, --tape).
 		// Without this, ui_mobile.cpp's None-screen handler sees
@@ -3207,6 +3209,8 @@ int main(int argc, char *argv[]) {
 		// Transfer one request at a time to the regular boot handler.
 #ifdef __ANDROID__
 		if (!g_appSuspended) {
+			if (ATAndroid_TakeMediaIntent())
+				ATNightlyNoteInteraction();
 			std::string path;
 			if (ATAndroid_PollOpenedMedia(path)) {
 				if (path.empty()) {

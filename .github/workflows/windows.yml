@@ -37,6 +37,9 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Test Nightly installer rollback
+        run: python tests/test_nightly_windows_installer.py
+
       - name: Show toolchain versions
         shell: bash
         run: |
