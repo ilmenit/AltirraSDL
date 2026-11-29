@@ -44,6 +44,7 @@ extern "C" bool ATWasmBrokerIsActive();
 #endif
 #include <string>
 #include <deque>
+#include "app/nightly_update.h"
 #include "instance_reuse.h"
 #include "browser_frame_scheduler.h"
 #include "video_output.h"
@@ -450,12 +451,14 @@ static void UpdateMousePosition(ATInputManager *im, float mx, float my) {
 // Android suspend (WILL_ENTER_BACKGROUND / TERMINATING) and desktop
 // TERMINATING so a forced OS shutdown doesn't lose the user's mounted
 // cart/disk or other runtime state.
-static void ATPersistAllForSuspend() {
+bool ATPersistAllForSuspend() {
+	bool saved = true;
 	try {
 		ATSaveSettings((ATSettingsCategory)(
 			kATSettingsCategory_All & ~kATSettingsCategory_FullScreen
 		));
 	} catch (...) {
+		saved = false;
 		SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
 			"Altirra: ATSaveSettings failed during suspend");
 	}
@@ -473,11 +476,12 @@ static void ATPersistAllForSuspend() {
 		// Best-effort; failure here only loses the file-dialog history.
 	}
 	try {
-		extern void ATRegistryFlushToDisk();
-		ATRegistryFlushToDisk();
+		extern bool ATRegistryFlushToDiskChecked();
+		return ATRegistryFlushToDiskChecked() && saved;
 	} catch (...) {
 		SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
 			"Altirra: registry flush failed during suspend");
+		return false;
 	}
 }
 
@@ -507,7 +511,8 @@ void ATUIReleaseGameplayInputsSDL3() {
 
 static void HandleEvents() {
 	static bool recoveryOwnedInput = false;
-	const bool recoveryActive = ATDisplayRecovery::Active() || ATDisplayAdvisor::Active();
+	const bool recoveryActive = ATDisplayRecovery::Active() || ATDisplayAdvisor::Active()
+		|| ATNightlyOwnsInput();
 	if (recoveryActive && !recoveryOwnedInput)
 		ReleaseEmulatorInputsForUI();
 	recoveryOwnedInput = recoveryActive;
@@ -554,6 +559,12 @@ static void HandleEvents() {
 
 	SDL_Event ev;
 	while (SDL_PollEvent(&ev)) {
+		if (ev.type == SDL_EVENT_KEY_DOWN || ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN
+			|| ev.type == SDL_EVENT_FINGER_DOWN || ev.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN
+			|| ev.type == SDL_EVENT_JOYSTICK_BUTTON_DOWN || ev.type == SDL_EVENT_DROP_FILE
+			|| (ev.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && abs((int)ev.gaxis.value) > 16000)
+			|| (ev.type == SDL_EVENT_JOYSTICK_AXIS_MOTION && abs((int)ev.jaxis.value) > 16000))
+			ATNightlyNoteInteraction();
 		// Android hardware Back button arrives as SDL_SCANCODE_AC_BACK
 		// / SDLK_AC_BACK.  Every "back arrow" handler in the UI
 		// (ATTouchScreenHeader, mobile dialogs, hamburger, file
@@ -589,7 +600,8 @@ static void HandleEvents() {
 			|| ev.type == SDL_EVENT_JOYSTICK_HAT_MOTION
 			|| ev.type == SDL_EVENT_FINGER_DOWN
 			|| ev.type == SDL_EVENT_FINGER_UP
-			|| ev.type == SDL_EVENT_FINGER_MOTION)) {
+			|| ev.type == SDL_EVENT_FINGER_MOTION
+			|| ev.type == SDL_EVENT_FINGER_CANCELED)) {
 			ATUIProcessEvent(&ev);
 			continue;
 		}
@@ -1595,6 +1607,8 @@ static void RenderAndPresent() {
 	if (ATMacLeakDebugShouldPresent()) {
 		const Uint64 presentStart = observeAdvisor ? SDL_GetTicksNS() : 0;
 		g_pBackend->Present();
+		if (g_pBackend->IsPresentationHealthy())
+			ATNightlyAcknowledgeRestart();
 		const Uint64 presentEnd = observeAdvisor ? SDL_GetTicksNS() : 0;
 		if (observeAdvisor && (newAdvisorFrame || !advisorEligible))
 			ATDisplayAdvisor::Observe(g_pWindow, g_pBackend,
@@ -1659,6 +1673,8 @@ int main(int argc, char *argv[]) {
 	const char *phase = "startup";
 
 	try {
+	const bool nightlyRestart = ATNightlyReadRestartArgument(argc, argv);
+
 
 	SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Altirra: starting...");
 
@@ -3000,21 +3016,19 @@ int main(int argc, char *argv[]) {
 		ATMobileUI_ApplyPerformancePreset(g_mobileState);
 	}
 
-#if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
-	if (!cmdLineHadBootImage && !androidLaunchMedia) {
-		bool restored = false;
+	bool restoreSession = nightlyRestart && ATUIIsGamingMode();
 #ifdef __ANDROID__
-		restored = ATMobileUI_RestoreSuspendState(g_sim, g_mobileState);
-#else
-		if (ATUIIsGamingMode())
-			restored = ATMobileUI_RestoreSuspendState(g_sim, g_mobileState);
+	restoreSession = true;
+#elif defined(__EMSCRIPTEN__)
+	restoreSession = ATUIIsGamingMode();
 #endif
-		if (restored) {
-			SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-				"Altirra: restored previous session from quicksave");
-		}
+	if (restoreSession && !cmdLineHadBootImage && !androidLaunchMedia
+		&& ATMobileUI_RestoreSuspendState(g_sim, g_mobileState)) {
+		SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+			"Altirra: restored previous session from quicksave");
 	}
-#endif
+
+	ATNightlyStart(g_testModeEnabled);
 
 	// Present once immediately so compositors show the window.
 	RenderAndPresent();
@@ -3764,6 +3778,7 @@ int main(int argc, char *argv[]) {
 	ATNetplayGlue::Shutdown();
 #endif
 
+	ATNightlyShutdown();
 	GameBrowser_Shutdown();
 	ATTestModeShutdown();
 	ATMacMenuBarShutdown();

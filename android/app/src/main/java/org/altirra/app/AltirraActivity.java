@@ -2,6 +2,7 @@ package org.altirra.app;
 
 import android.Manifest;
 import android.content.Context;
+import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
@@ -54,6 +55,9 @@ public class AltirraActivity extends SDLActivity {
     private static final int PERM_REQUEST_STORAGE = 0x4154;  // "AT"
     private final ExecutorService mediaImports = Executors.newSingleThreadExecutor();
 
+    private static final int NIGHTLY_INSTALL_REQUEST = 0x4155;
+
+    private static native void nativeNightlyInstallerClosed(boolean failed);
     private static native void nativeSetLaunchMediaPending();
     private static native boolean nativeDetectOpenedMedia(byte[] name, byte[] header, int length);
     private static native void nativeQueueOpenedMedia(byte[] path);
@@ -253,6 +257,55 @@ public class AltirraActivity extends SDLActivity {
     @Override
     protected String getMainFunction() {
         return "main";
+    }
+
+    /** Opens Android's installer for an already verified Nightly APK. */
+    public boolean installNightly(String path) {
+        if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+            runOnUiThread(() -> {
+                try {
+                    startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:" + getPackageName())));
+                } catch (RuntimeException exception) {
+                    Toast.makeText(this, "Android did not allow installation from Altirra.",
+                            Toast.LENGTH_LONG).show();
+                }
+            });
+            return false;
+        }
+        File apk = new File(path);
+        Uri uri = NightlyUpdateProvider.forFile(this, apk);
+        android.content.pm.PackageInfo info =
+                getPackageManager().getPackageArchiveInfo(path, 0);
+        if (uri == null || info == null || !getPackageName().equals(info.packageName)) {
+            return false;
+        }
+        runOnUiThread(() -> {
+            try {
+                // The system installer owns confirmation and its final
+                // Open action, including after Android replaces this process.
+                Intent install = new Intent(Intent.ACTION_INSTALL_PACKAGE);
+                install.setData(uri);
+                install.setClipData(ClipData.newRawUri("Nightly update", uri));
+                install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                startActivityForResult(install, NIGHTLY_INSTALL_REQUEST);
+            } catch (RuntimeException exception) {
+                nativeNightlyInstallerClosed(true);
+                Log.w("AltirraSDL", "Could not open the Android installer", exception);
+                Toast.makeText(this, "Android could not open the package installer.",
+                        Toast.LENGTH_LONG).show();
+            }
+        });
+        return true;
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == NIGHTLY_INSTALL_REQUEST) {
+            nativeNightlyInstallerClosed(false);
+        } else {
+            super.onActivityResult(requestCode, resultCode, data);
+        }
     }
 
     /**

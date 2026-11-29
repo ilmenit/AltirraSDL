@@ -257,6 +257,8 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           pattern: AltirraSDL-macos-*
@@ -327,6 +329,12 @@ jobs:
             dist/*.zip
             dist/*.dmg
           fail_on_unmatched_files: true
+      - name: Publish updater records
+        uses: ./.github/actions/publish-nightly-update
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          packages: dist/*.zip
 
   publish-release:
     name: Attach to tagged release

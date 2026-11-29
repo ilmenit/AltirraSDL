@@ -7,6 +7,7 @@
 #include <SDL3/SDL.h>
 #include <imgui.h>
 #include <imgui_internal.h>
+#include "app/nightly_update.h"
 #include "display_backend.h"
 #include "ui_file_dialog_sdl3.h"
 #include "ui_search.h"
@@ -1067,7 +1068,8 @@ static void RenderHelpMenu(ATUIState &state) {
 
 	if (ImGui::MenuItem("Export Debugger Help..."))
 		ATUIExportDebugHelp();
-	ImGui::MenuItem("Check For Updates", nullptr, false, false);       // placeholder — N/A on Linux
+	if (ImGui::MenuItem("Check For Updates..."))
+		ATNightlyShow();
 	if (ImGui::MenuItem("Altirra Home..."))
 		ATLaunchURL(L"https://www.virtualdub.org/altirra.html");
 }

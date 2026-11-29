@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #include <vd2/system/registry.h>
 #include <vd2/system/registrymemory.h>
 #include <vd2/system/VDString.h>
@@ -147,16 +148,32 @@ void ATRegistryLoadFromDisk() {
 // Public: flush to disk (call on exit or periodically)
 // -------------------------------------------------------------------------
 
-void ATRegistryFlushToDisk() {
+bool ATRegistryFlushToDiskChecked() {
 	const VDStringW& path = GetConfigPath();
-	try {
-		ATUISaveRegistry(path.c_str());
-		fprintf(stderr, "[AltirraSDL] Settings saved to: %s\n",
-			VDTextWToU8(path).c_str());
-	} catch (...) {
-		fprintf(stderr, "[AltirraSDL] Warning: failed to save settings to %s\n",
-			VDTextWToU8(path).c_str());
+	const VDStringA destination = VDTextWToU8(path);
+	VDStringA sibling = destination;
+	sibling += ".XXXXXX";
+	const int fd = mkstemp(&sibling[0]);
+	if (fd >= 0) {
+		close(fd);
+		try {
+			ATUISaveRegistry(VDTextU8ToW(sibling).c_str());
+			if (rename(sibling.c_str(), destination.c_str()) == 0) {
+				fprintf(stderr, "[AltirraSDL] Settings saved to: %s\n",
+					destination.c_str());
+				return true;
+			}
+		} catch (...) {
+		}
+		unlink(sibling.c_str());
 	}
+	fprintf(stderr, "[AltirraSDL] Warning: failed to save settings to %s\n",
+		destination.c_str());
+	return false;
+}
+
+void ATRegistryFlushToDisk() {
+	ATRegistryFlushToDiskChecked();
 }
 
 // -------------------------------------------------------------------------

@@ -29,6 +29,7 @@
 namespace {
 
 std::atomic<bool> g_launchMediaPending = false;
+std::atomic<int> g_nightlyInstallerResult = 0;
 std::mutex g_openedMediaMutex;
 std::deque<std::string> g_openedMedia;
 
@@ -584,6 +585,53 @@ bool ATAndroid_PollOpenedMedia(std::string& path) {
 	path = std::move(g_openedMedia.front());
 	g_openedMedia.pop_front();
 	return true;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_altirra_app_AltirraActivity_nativeNightlyInstallerClosed(
+	JNIEnv*, jclass, jboolean failed) {
+	g_nightlyInstallerResult = failed ? -1 : 1;
+}
+
+int ATAndroid_TakeNightlyInstallerResult() {
+	return g_nightlyInstallerResult.exchange(0);
+}
+
+bool ATAndroid_InstallNightly(const char* path) {
+	g_nightlyInstallerResult = 0;
+	JNIEnv* env = GetEnv();
+	if (!env)
+		return false;
+
+	JLocal activity(env, GetActivity());
+	if (!activity)
+		return false;
+	JLocal activityClass(env, env->GetObjectClass(activity));
+	if (!activityClass)
+		return false;
+	jmethodID install = env->GetMethodID((jclass)activityClass.obj, "installNightly",
+		"(Ljava/lang/String;)Z");
+	if (CheckAndClearException(env, "Install Nightly") || !install)
+		return false;
+
+	const auto wide = VDTextU8ToW(path, (int)strlen(path));
+	// Java's jchar is UTF-16, Android wchar_t is UTF-32.
+	std::u16string utf16;
+	for (uint32 ch : wide) {
+		if (ch <= 0xffff) {
+			utf16 += (char16_t)ch;
+		} else {
+			ch -= 0x10000;
+			utf16 += (char16_t)(0xd800 + (ch >> 10));
+			utf16 += (char16_t)(0xdc00 + (ch & 0x3ff));
+		}
+	}
+	JLocal name(env, env->NewString(reinterpret_cast<const jchar*>(utf16.data()),
+		(jsize)utf16.size()));
+	if (CheckAndClearException(env, "Nightly package path") || !name)
+		return false;
+	const bool dispatched = env->CallBooleanMethod(activity, install, name.obj);
+	return !CheckAndClearException(env, "Nightly package installer") && dispatched;
 }
 
 #else // !__ANDROID__

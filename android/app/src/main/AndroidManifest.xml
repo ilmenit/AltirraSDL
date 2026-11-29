@@ -20,6 +20,8 @@
     <!-- Android 13+ granular media permissions (images covers ROM files) -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
 
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
     <!-- Haptic feedback -->
     <uses-permission android:name="android.permission.VIBRATE" />
 
@@ -72,6 +74,11 @@
              Without the opt-out, this hint is read but never consulted. -->
         <meta-data android:name="SDL_ENV.SDL_ANDROID_TRAP_BACK_BUTTON"
             android:value="1" />
+
+        <provider android:name="org.altirra.app.NightlyUpdateProvider"
+            android:authorities="${applicationId}.nightlyupdate"
+            android:exported="false"
+            android:grantUriPermissions="true" />
 
         <!-- Main activity — SDL3 provides SDLActivity which handles
              the GL surface, lifecycle, and native library loading.

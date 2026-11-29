@@ -158,6 +158,7 @@ jobs:
             tests/ui/test_netplay_joystick_ports.py \
             tests/ui/test_netplay_controller_layout.py \
             tests/ui/test_mobile_suspend.py tests/ui/test_gaming_controls.py \
+            tests/ui/test_nightly_updates.py \
             tests/test_android_sdl_setup.py \
             --emu-path=build/linux-release/src/AltirraSDL/AltirraSDL
 
@@ -199,6 +200,8 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           pattern: AltirraSDL-linux-*
@@ -300,6 +303,12 @@ jobs:
             `AltirraBridge-*.tar.gz` asset attached to this release.
           files: dist/*.AppImage
           fail_on_unmatched_files: true
+      - name: Publish updater records
+        uses: ./.github/actions/publish-nightly-update
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          packages: dist/*.AppImage
 
   publish-release:
     name: Publish tagged release

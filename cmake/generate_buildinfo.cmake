@@ -9,6 +9,7 @@
 #   VERSION_FILE — optional human-readable build information file
 
 # ── Git commit ───────────────────────────────────────────────────────────
+set(GIT_COMMIT_EPOCH 0)
 find_package(Git QUIET)
 if(GIT_FOUND AND EXISTS "${SOURCE_DIR}/.git")
     execute_process(
@@ -26,6 +27,16 @@ if(GIT_FOUND AND EXISTS "${SOURCE_DIR}/.git")
         OUTPUT_STRIP_TRAILING_WHITESPACE
         ERROR_QUIET
     )
+    execute_process(
+        COMMAND ${GIT_EXECUTABLE} show -s --format=%ct HEAD
+        WORKING_DIRECTORY "${SOURCE_DIR}"
+        OUTPUT_VARIABLE GIT_COMMIT_EPOCH
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET
+    )
+    if(NOT GIT_COMMIT_EPOCH MATCHES "^[0-9]+$")
+        set(GIT_COMMIT_EPOCH 0)
+    endif()
     if(NOT GIT_RESULT EQUAL 0)
         set(GIT_COMMIT_SHORT "unknown")
         set(GIT_COMMIT_FULL  "unknown")
@@ -52,6 +63,7 @@ file(WRITE "${OUTPUT_FILE}"
 #define ALTIRRA_BUILD_DATETIME   \"${BUILD_DATETIME}\"
 #define ALTIRRA_BUILD_COMMIT     \"${GIT_COMMIT_SHORT}\"
 #define ALTIRRA_BUILD_COMMIT_FULL \"${GIT_COMMIT_FULL}\"
+#define ALTIRRA_BUILD_COMMIT_EPOCH ${GIT_COMMIT_EPOCH}
 
 #endif
 ")

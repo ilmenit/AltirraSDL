@@ -1,0 +1,28 @@
+name: Publish Nightly update metadata
+description: Pair each updater record with the exact uploaded package
+inputs:
+  packages:
+    description: Shell glob in dist for the updater packages
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        UPDATE_PACKAGES: ${{ inputs.packages }}
+      run: |
+        set -euo pipefail
+        shopt -s nullglob
+        epoch=$(git show -s --format=%ct "$GITHUB_SHA")
+        version=$(sed -n 's/^project(Altirra VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+        packages=( $UPDATE_PACKAGES )
+        test "${#packages[@]}" -gt 0
+        for package in "${packages[@]}"; do
+          filename=${package##*/}
+          digest=$(sha256sum "$package" | cut -d' ' -f1)
+          size=$(stat -c '%s' "$package")
+          metadata="dist/$filename.update.txt"
+          printf 'AltirraSDL-Nightly-1\n%s %s %s %s %s\n' \
+            "$GITHUB_SHA" "$epoch" "$version" "$size" "$digest" > "$metadata"
+          gh release upload nightly "$metadata" --repo "$GITHUB_REPOSITORY" --clobber
+        done

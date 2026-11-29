@@ -37,17 +37,6 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Install zip (for package.sh)
-        shell: bash
-        run: |
-          # Git Bash on windows-latest does not ship with the `zip`
-          # command.  scripts/build/package.sh prefers zip and falls
-          # back to tar.gz, but our workflow expects a .zip artifact.
-          # Chocolatey is preinstalled on windows-latest.
-          choco install zip -y --no-progress
-          which zip
-          zip --version | head -3
-
       - name: Show toolchain versions
         shell: bash
         run: |
@@ -110,6 +99,8 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           name: AltirraSDL-windows-x86_64
@@ -173,6 +164,12 @@ jobs:
           draft: false
           files: dist/*.zip
           fail_on_unmatched_files: true
+      - name: Publish updater records
+        uses: ./.github/actions/publish-nightly-update
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          packages: dist/*.zip
 
   publish-release:
     name: Attach to tagged release

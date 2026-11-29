@@ -25,6 +25,7 @@
 #include "mobile_internal.h"
 
 extern void ATRegistryFlushToDisk();
+extern bool ATRegistryFlushToDiskChecked();
 
 namespace {
 
@@ -52,7 +53,7 @@ VDStringW ATMobileUI_GetSuspendStatePath() {
 	return QuickSaveStatePath();
 }
 
-void ATMobileUI_SaveSuspendState(ATSimulator &sim,
+bool ATMobileUI_SaveSuspendState(ATSimulator &sim,
 	const ATMobileUIState &mobileState)
 {
 	// No "autoSaveOnSuspend" self-gate here — the caller decides
@@ -62,9 +63,8 @@ void ATMobileUI_SaveSuspendState(ATSimulator &sim,
 	// is genuinely nothing to snapshot (no game loaded).  Do not
 	// clear here: quicksaves are per-game, and the last boot path may
 	// still identify an earlier game whose save must remain intact.
-	if (!mobileState.gameLoaded) {
-		return;
-	}
+	if (!mobileState.gameLoaded)
+		return true;
 	VDStringW path = QuickSaveStatePath();
 	VDStringW temporaryPath = path;
 	temporaryPath += L".tmp";
@@ -88,7 +88,7 @@ void ATMobileUI_SaveSuspendState(ATSimulator &sim,
 			key.setBool(kSuspendPaused,
 				MobileSessionWasPaused(sim, mobileState));
 		}
-		ATRegistryFlushToDisk();
+		return ATRegistryFlushToDiskChecked();
 	} catch (const MyError &e) {
 		VDStringA u8 = VDTextWToU8(path);
 		fprintf(stderr, "[mobile] SaveState(%s) failed: %s\n",
@@ -99,6 +99,7 @@ void ATMobileUI_SaveSuspendState(ATSimulator &sim,
 	// Failed serialization/replacement can leave a partial sibling behind.
 	// It is never used for recovery, and must not replace the old checkpoint.
 	VDRemoveFile(temporaryPath.c_str());
+	return false;
 }
 
 bool ATMobileUI_RestoreSuspendState(ATSimulator &sim,

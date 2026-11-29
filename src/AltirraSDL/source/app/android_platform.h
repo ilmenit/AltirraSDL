@@ -29,6 +29,10 @@ struct ATSafeInsets {
 // The activity received media at launch. Consume this once at startup.
 bool ATAndroid_HasLaunchMedia();
 
+// Hand a verified APK to the system package installer.
+bool ATAndroid_InstallNightly(const char* path);
+int ATAndroid_TakeNightlyInstallerResult();
+
 // Take the next file imported by Android's Open With on the emulator thread.
 // A failed cold launch has an empty path so normal session restore can run.
 bool ATAndroid_PollOpenedMedia(std::string& path);

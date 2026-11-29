@@ -3184,6 +3184,23 @@
         await syncFsOut();
     }
 
+    window.altirraReloadForUpdate = async (commit) => {
+      // Wait for any in-flight settings or upload flush, then take one
+      // final snapshot. A failed write leaves the running emulator open.
+      while (Module.altirraSyncFSOutActive)
+        await new Promise(resolve => setTimeout(resolve, 10));
+      Module.altirraSyncFSOutActive = true;
+      try {
+        await new Promise((resolve, reject) =>
+          Module.FS.syncfs(false, error => error ? reject(error) : resolve()));
+        const next = new URL(location.href);
+        next.searchParams.set('_nightly', commit);
+        location.replace(next.href);
+      } finally {
+        Module.altirraSyncFSOutActive = false;
+      }
+    };
+
     // ───────────────────────────────────────────────────────────────────
     //  VFS helpers
     // ───────────────────────────────────────────────────────────────────
