@@ -185,6 +185,8 @@ std::string EncodeWindowsInstaller() {
 	return encoded;
 }
 #elif !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
+// Avoid a C block-comment opener in the shell source. MSVC can scan it
+// even while skipping this branch of the preprocessor conditional.
 const char kPosixInstaller[] = R"sh(
 set -eu
 parent=$1
@@ -193,7 +195,7 @@ target=$3
 report=$4
 platform=$5
 commit=$6
-stage=${package%/*}
+stage=$(/usr/bin/dirname "$package")
 backup="$stage/previous"
 ready="$stage/ready"
 retained="$target.altirrasdl-previous"
