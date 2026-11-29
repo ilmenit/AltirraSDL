@@ -51,7 +51,10 @@ ARCHIVE_NAME="AltirraSDL-${VERSION}-${PLATFORM}"
 
 info "Creating archive: ${ARCHIVE_NAME}.zip"
 
-if command -v zip &>/dev/null; then
+if [ "$PLATFORM" = "windows" ]; then
+    ARCHIVE_PATH="$BUILD_DIR/${ARCHIVE_NAME}.zip"
+    (cd "$PKG_DIR" && cmake -E tar cf "../${ARCHIVE_NAME}.zip" --format=zip .)
+elif command -v zip &>/dev/null; then
     ARCHIVE_PATH="$BUILD_DIR/${ARCHIVE_NAME}.zip"
     (cd "$BUILD_DIR" && rm -f "${ARCHIVE_NAME}.zip" \
         && cd "$(basename "$PKG_DIR")" \

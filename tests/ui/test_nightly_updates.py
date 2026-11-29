@@ -43,6 +43,7 @@ def test_skip_only_this_nightly(start, mode):
     launch, config = start
     with launch(mode, COMMIT) as emu:
         wait_for_item(emu, "Skip this version")
+        emu.wait_frames(4)
         emu.click("Nightly Updates", "Skip this version")
         emu.wait_frames(8)
         assert not emu.find_item("Nightly Updates", "Skip this version")
