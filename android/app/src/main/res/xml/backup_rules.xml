@@ -32,6 +32,10 @@
 <full-backup-content>
     <exclude domain="file" path="Altirra/AltirraSDL/imgui.ini"/>
     <exclude domain="file" path="Altirra/AltirraSDL/last_crash.txt"/>
+    <!-- SDL releases may put the crash log directly under getFilesDir(). -->
+    <exclude domain="file" path="last_crash.txt"/>
+    <exclude domain="file" path="last_crash.txt.seen"/>
+    <exclude domain="sharedpref" path="android_crash_reports.xml"/>
     <exclude domain="file" path="Altirra/AltirraSDL/lobby.ini"/>
     <exclude domain="file" path="Altirra/AltirraSDL/netplay_cache/"/>
     <exclude domain="file" path="Altirra/AltirraSDL/thumbnails/"/>

@@ -81,7 +81,7 @@ public final class AltirraLauncherActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
 
-        SharedPreferences prefs = getSharedPreferences("Android Crash Reports", MODE_PRIVATE);
+        SharedPreferences prefs = getSharedPreferences("android_crash_reports", MODE_PRIVATE);
         PackageInfo installed;
         ApplicationInfo app;
         try {
@@ -101,7 +101,8 @@ public final class AltirraLauncherActivity extends Activity {
             if (exit != null) {
                 reportTime = exit.getTimestamp();
                 report.append("Process exit: ").append(exitReason(exit.getReason()))
-                        .append(" (status ").append(exit.getStatus()).append(")\n");
+                        .append(" (status ").append(exit.getStatus()).append(")\n")
+                        .append(formatTime(reportTime)).append('\n');
                 if (exit.getDescription() != null && !exit.getDescription().isEmpty()) {
                     report.append(exit.getDescription()).append('\n');
                 }
@@ -114,7 +115,7 @@ public final class AltirraLauncherActivity extends Activity {
 
         AtomicFile javaReport = javaCrashFile(this);
         long javaTime = javaReport.getBaseFile().lastModified();
-        if (javaTime > seen && appendReport(report, "Java exception", javaReport)) {
+        if (javaTime > seen && appendReport(report, "Java exception", javaTime, javaReport)) {
             reportTime = Math.max(reportTime, javaTime);
         }
 
@@ -123,7 +124,7 @@ public final class AltirraLauncherActivity extends Activity {
         File nativeLog = new File(getFilesDir(), "last_crash.txt");
         long nativeTime = nativeLog.lastModified();
         boolean hasNativeLog = nativeTime > seen
-                && appendReport(report, "Emulator error", new AtomicFile(nativeLog));
+                && appendReport(report, "Emulator error", nativeTime, new AtomicFile(nativeLog));
         if (hasNativeLog) {
             reportTime = Math.max(reportTime, nativeTime);
         }
@@ -148,7 +149,7 @@ public final class AltirraLauncherActivity extends Activity {
                 + "Android: " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")\n"
                 + "Process: " + (Process.is64Bit() ? "64-bit" : "32-bit") + "\n"
                 + "Device ABIs: " + Arrays.toString(Build.SUPPORTED_ABIS) + "\n"
-                + "Time: " + formatTime(displayedTime) + "\n\n"
+                + "Latest failure: " + formatTime(displayedTime) + "\n\n"
                 + report;
 
         AlertDialog dialog = new AlertDialog.Builder(this)
@@ -197,7 +198,8 @@ public final class AltirraLauncherActivity extends Activity {
         return new AtomicFile(new File(context.getNoBackupFilesDir(), JAVA_FAILURE));
     }
 
-    private static boolean appendReport(StringBuilder report, String heading, AtomicFile file) {
+    private static boolean appendReport(StringBuilder report, String heading, long timestamp,
+            AtomicFile file) {
         try (FileInputStream stream = file.openRead()) {
             // Read to EOF or the cap. A single FileInputStream read can be short.
             byte[] bytes = new byte[MAX_REPORT_BYTES];
@@ -211,6 +213,7 @@ public final class AltirraLauncherActivity extends Activity {
             }
             if (total > 0) {
                 report.append('\n').append(heading).append(":\n")
+                        .append(formatTime(timestamp)).append('\n')
                         .append(new String(bytes, 0, total, StandardCharsets.UTF_8));
                 return true;
             }
