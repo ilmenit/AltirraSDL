@@ -194,8 +194,20 @@ public:
 	virtual ~ATVFSFileView() = default;
 
 	IVDRandomAccessStream& GetStream() { return *mpStream; }
+
+	// Returns the filename, if any, that the view represents. This is usable
+	// for filename-based detection and UI purposes. It may or may not include
+	// path components and can't be relied on to have the full path.
 	const wchar_t *GetFileName() const { return mFileName.c_str(); }
+
+	// Returns true if the source is read-only. This currently can only be false
+	// for direct file references not marked as read-only in the filesystem.
 	virtual bool IsSourceReadOnly() const = 0;
+
+	// Returns true if the source is always read only. This is the static version
+	// of IsSourceReadOnly(), disregarding whether the source is currently
+	// read-only (as it may change after open).
+	virtual bool IsSourceAlwaysReadOnly() const = 0;
 
 	void SetTryOpenSibling(ATVFSOpenSiblingFn fn);
 	vdrefptr<ATVFSFileView> TryOpenSibling(const wchar_t *name) const;
@@ -205,6 +217,12 @@ protected:
 	VDStringW mFileName;
 
 	ATVFSOpenSiblingFn mpOpenSiblingFn;
+};
+
+class ATVFSReadOnlyFileView : public ATVFSFileView {
+public:
+	bool IsSourceReadOnly() const final;
+	bool IsSourceAlwaysReadOnly() const final;
 };
 
 // View of a zip archive that is extended to provide VFS view oriented open

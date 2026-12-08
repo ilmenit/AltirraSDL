@@ -96,13 +96,13 @@ protected:
 	struct HashedStringSpanAI : public VDStringSpanA {
 		HashedStringSpanAI()
 			: VDStringSpanA()
-			, mHash(VDHashString32I(mpBegin, (uint32)(mpEnd - mpBegin)))
+			, mHash(VDHashString32I(data(), size()))
 		{
 		}
 
 		HashedStringSpanAI(const char *s)
 			: VDStringSpanA(s)
-			, mHash(VDHashString32I(mpBegin, (uint32)(mpEnd - mpBegin)))
+			, mHash(VDHashString32I(data(), size()))
 		{
 		}
 
@@ -114,7 +114,7 @@ protected:
 
 		HashedStringSpanAI(const VDStringSpanA& sp)
 			: VDStringSpanA(sp)
-			, mHash(VDHashString32I(mpBegin, (uint32)(mpEnd - mpBegin)))
+			, mHash(VDHashString32I(data(), size()))
 		{
 		}
 

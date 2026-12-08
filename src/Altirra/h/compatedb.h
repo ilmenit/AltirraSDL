@@ -210,11 +210,18 @@ struct ATCompatEDBAlias {
 	vdfastvector<ATCompatEDBAliasRule> mRules;
 };
 
+struct ATCompatEDBTagRef {
+	VDStringA mTagName;
+	VDStringW mExtendedDescription;
+
+	bool operator==(const ATCompatEDBTagRef&) const = default;
+};
+
 struct ATCompatEDBTitle {
 	uint32 mId;
 	VDStringW mName;
 	vdvector<ATCompatEDBAlias> mAliases;
-	vdvector<VDStringA> mTags;
+	vdvector<ATCompatEDBTagRef> mTagRefs;
 };
 
 struct ATCompatEDBTag {

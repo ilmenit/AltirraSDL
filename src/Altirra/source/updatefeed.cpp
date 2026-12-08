@@ -517,14 +517,14 @@ bool ATUpdateFeedInfo::Parse(const void *data, size_t len) {
 				}
 
 				// parse out semicolon delimited tokens
-				VDStringRefW tokenList(it, mLatestReleaseItem.mTitle.end() - 1);
+				VDStringSpanW tokenList(it, mLatestReleaseItem.mTitle.end() - 1);
 				bool haveVersion = false;
 
 				while(!tokenList.empty()) {
-					VDStringRefW token;
+					VDStringSpanW token;
 					if (!tokenList.split(L';', token)) {
 						token = tokenList;
-						tokenList.clear();
+						tokenList = {};
 					}
 
 					while(!token.empty() && token.front() == L' ')

@@ -52,7 +52,7 @@ extern const wchar_t g_ATUIFileFilter_SaveState[]=
 
 extern const wchar_t g_ATUIFileFilter_LoadCartridge[]=
 			L"All supported types\0*.bin;*.car;*.rom;*.a52;*.zip\0"
-			L"Cartridge image (*.bin,*.car,*.rom,*.a52)\0*.bin;*.car;*.rom;*.a52\0"
+			L"Cartridge image (*.bin,*.car,*.rom,*.a52,*.hyb)\0*.bin;*.car;*.rom;*.a52;*.hyb\0"
 			L"Zip archive (*.zip)\0*.zip\0"
 			L"All files\0*.*\0";
 

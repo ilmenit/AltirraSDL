@@ -120,13 +120,13 @@ void ATRegisterForDefaultPrograms(bool userOnly) {
 		err = RegCreateKeyExW(hkey, L"FileAssociations", 0, NULL, REG_OPTION_NON_VOLATILE, KEY_ALL_ACCESS, NULL, &hkey2, NULL);
 		if (err == ERROR_SUCCESS) {
 			for(const ATFileAssociation& assoc : g_ATFileAssociations) {
-				VDStringRefW exts(assoc.mpExtList);
-				VDStringRefW ext;
+				VDStringSpanW exts(assoc.mpExtList);
+				VDStringSpanW ext;
 
 				while(!exts.empty()) {
 					if (!exts.split('|', ext)) {
 						ext = exts;
-						exts.clear();
+						exts = {};
 					}
 
 					VDStringW keyName(L".");

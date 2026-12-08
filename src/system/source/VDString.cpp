@@ -24,24 +24,58 @@
 //		distribution.
 
 #include <stdafx.h>
+#include <stdexcept>
 #include <vd2/system/VDString.h>
 #include <vd2/system/vdstl.h>
 #include <vd2/system/vdstdc.h>
 
-const VDStringSpanA::value_type VDStringSpanA::sNull[1] = {0};
+const constinit VDStringA::value_type VDStringA::sNull[1] = {0};
 
-void VDStringA::push_back_extend() {
-	VDASSERT(mpEOS == mpEnd);
-	size_type current_size = (size_type)(mpEnd - mpBegin);
-
-	reserve_slow(current_size * 2 + 1, current_size);
+[[noreturn]] void VDStringRaiseLimitExceededError() {
+	throw std::length_error("max length exceeeded");
 }
 
-void VDStringA::resize_slow(size_type n, size_type current_size) {
-	resize_slow(n, current_size, 0);
+bool VDStringA::overlaps(const_pointer s, const_pointer t) const {
+	// Empty ranges don't matter, we won't be reading from it.
+	if (s == t)
+		return false;
+
+	// Check if the start is within the current string; this is sufficient
+	// since partial overlaps over the start of the buffer aren't allowed.
+	// We do, however, have to account for the null terminator being used,
+	// i.e.: append(c_str() + size(), 1). For this reason the end check
+	// is > instead of >=.
+	if ((uintptr)s < (uintptr)mpBegin || (uintptr)s > (uintptr)mpEnd)
+		return false;
+
+	// One last check, unfortunately -- we have to check if we are using
+	// the null string buffer, since that will trigger on the constructor
+	// assigning over the initial empty string. This isn't a hazard as
+	// it's never invalidated.
+	if (mpBegin == mpEOS)
+		return false;
+
+	// overlap confirmed
+	return true;
+}
+
+VDNOINLINE void VDStringA::push_back_extend() {
+	VDASSERT(mpEOS == mpEnd);
+
+	const size_type current_size = (size_type)(mpEnd - mpBegin);
+	if (current_size >= max_size())
+		VDStringRaiseLimitExceededError();
+
+	static_assert((max_size() & 1) == 0);
+	const size_type new_size = std::min<size_type>(max_size() >> 1, std::max<size_type>(current_size, 16))*2;
+
+	reserve_slow(new_size, current_size);
 }
 
 void VDStringA::resize_slow(size_type n, size_type current_size, value_type c) {
+	if (n > max_size())
+		VDStringRaiseLimitExceededError();
+
 	VDASSERT(n > current_size);
 
 	size_type current_capacity = (size_type)(mpEOS - mpBegin);
@@ -54,6 +88,9 @@ void VDStringA::resize_slow(size_type n, size_type current_size, value_type c) {
 }
 
 void VDStringA::reserve_slow(size_type n, size_type current_capacity) {
+	if (n > max_size())
+		VDStringRaiseLimitExceededError();
+
 	VDASSERT(n > current_capacity);
 
 	size_type current_size = (size_type)(mpEnd - mpBegin);
@@ -67,14 +104,20 @@ void VDStringA::reserve_slow(size_type n, size_type current_capacity) {
 	mpEOS = s + n;
 }
 
-void VDStringA::reserve_amortized_slow(size_type n, size_type current_size, size_type current_capacity) {
+VDNOINLINE void VDStringA::reserve_amortized_slow(size_type n) {
+	const size_type current_size = size();
+
+	if (max_size() - current_size < n)
+		VDStringRaiseLimitExceededError();
+
 	n += current_size;
 
-	size_type doublesize = current_size * 2;
+	static_assert((max_size() & 1) == 0);
+	size_type doublesize = std::min<size_type>(max_size() >> 1, current_size)*2;
 	if (n < doublesize)
 		n = doublesize;
 
-	reserve_slow(n, current_capacity);
+	reserve_slow(n, capacity());
 }
 
 VDStringA& VDStringA::sprintf_unchecked(const value_type *format, ...) {
@@ -96,7 +139,9 @@ VDStringA& VDStringA::append_sprintf_unchecked(const value_type *format, ...) {
 
 VDStringA& VDStringA::append_vsprintf(const value_type *format, va_list val) {
 	char buf[2048];
+	va_list valBackup;
 
+	va_copy(valBackup, val);
 	int len = vdvsnprintf(buf, 2048, format, val);
 	if (len >= 0)
 		append(buf, buf+len);
@@ -107,6 +152,9 @@ VDStringA& VDStringA::append_vsprintf(const value_type *format, va_list val) {
 		for(int siz = 8192; siz <= 65536; siz += siz) {
 			tmp.resize(siz);
 
+			va_end(val);
+			va_copy(val, valBackup);
+
 			char *tmpp = tmp.data();
 			len = vdvsnprintf(tmp.data(), siz, format, val);
 			if (len >= 0) {
@@ -115,33 +163,71 @@ VDStringA& VDStringA::append_vsprintf(const value_type *format, va_list val) {
 			}
 		}
 	}
+	va_end(valBackup);
 
 	return *this;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 
-const VDStringSpanW::value_type VDStringSpanW::sNull[1] = {0};
+const constinit VDStringW::value_type VDStringW::sNull[1] = {0};
+
+bool VDStringW::overlaps(const_pointer s, const_pointer t) const {
+	// Empty ranges don't matter, we won't be reading from it.
+	if (s == t)
+		return false;
+
+	// Check if the start is within the current string; this is sufficient
+	// since partial overlaps over the start of the buffer aren't allowed.
+	// We do, however, have to account for the null terminator being used,
+	// i.e.: append(c_str() + size(), 1). For this reason the end check
+	// is > instead of >=.
+	if ((uintptr)s < (uintptr)mpBegin || (uintptr)s > (uintptr)mpEnd)
+		return false;
+
+	// One last check, unfortunately -- we have to check if we are using
+	// the null string buffer, since that will trigger on the constructor
+	// assigning over the initial empty string. This isn't a hazard as
+	// it's never invalidated.
+	if (mpBegin == mpEOS)
+		return false;
+
+	// overlap confirmed
+	return true;
+}
 
 void VDStringW::push_back_extend() {
 	VDASSERT(mpEOS == mpEnd);
-	size_type current_size = (size_type)(mpEnd - mpBegin);
 
-	reserve_slow(current_size * 2 + 1, current_size);
+	size_type current_size = (size_type)(mpEnd - mpBegin);
+	if (current_size >= max_size())
+		VDStringRaiseLimitExceededError();
+
+	static_assert((max_size() & 1) == 0);
+	const size_type new_size = std::min<size_type>(max_size() >> 1, std::max<size_type>(current_size, 16))*2;
+
+	reserve_slow(new_size, current_size);
 }
 
-void VDStringW::resize_slow(size_type n, size_type current_size) {
+void VDStringW::resize_slow(size_type n, size_type current_size, value_type v) {
+	if (n > max_size())
+		VDStringRaiseLimitExceededError();
+
 	VDASSERT(n > current_size);
 
 	size_type current_capacity = (size_type)(mpEOS - mpBegin);
 	if (n > current_capacity)
 		reserve_slow(n, current_capacity);
 
+	wmemset(mpBegin + current_size, v, n - current_size);
 	mpEnd = mpBegin + n;
 	*mpEnd = 0;
 }
 
 void VDStringW::reserve_slow(size_type n, size_type current_capacity) {
+	if (n > max_size())
+		VDStringRaiseLimitExceededError();
+
 	VDASSERT(current_capacity == (size_type)(mpEOS - mpBegin));
 	VDASSERT(n > current_capacity);
 
@@ -156,14 +242,20 @@ void VDStringW::reserve_slow(size_type n, size_type current_capacity) {
 	mpEOS = s + n;
 }
 
-void VDStringW::reserve_amortized_slow(size_type n, size_type current_size, size_type current_capacity) {
+VDNOINLINE void VDStringW::reserve_amortized_slow(size_type n) {
+	const size_type current_size = size();
+
+	if (max_size() - current_size < n)
+		VDStringRaiseLimitExceededError();
+
 	n += current_size;
 
-	size_type doublesize = current_size * 2;
+	static_assert((max_size() & 1) == 0);
+	size_type doublesize = std::min<size_type>(max_size() >> 1, current_size)*2;
 	if (n < doublesize)
 		n = doublesize;
 
-	reserve_slow(n, current_capacity);
+	reserve_slow(n, capacity());
 }
 
 VDStringW& VDStringW::sprintf_unchecked(const value_type *format, ...) {
@@ -185,7 +277,9 @@ VDStringW& VDStringW::append_sprintf_unchecked(const value_type *format, ...) {
 
 VDStringW& VDStringW::append_vsprintf(const value_type *format, va_list val) {
 	wchar_t buf[1024];
+	va_list valBackup;
 
+	va_copy(valBackup, val);
 	int len = vdvswprintf(buf, 1024, format, val);
 	if (len >= 0)
 		append(buf, buf+len);
@@ -196,6 +290,9 @@ VDStringW& VDStringW::append_vsprintf(const value_type *format, va_list val) {
 		for(int siz = 4096; siz <= 65536; siz += siz) {
 			tmp.resize(siz);
 
+			va_end(val);
+			va_copy(val, valBackup);
+
 			wchar_t *tmpp = tmp.data();
 			len = vdvswprintf(tmpp, siz, format, val);
 			if (len >= 0) {
@@ -205,6 +302,50 @@ VDStringW& VDStringW::append_vsprintf(const value_type *format, va_list val) {
 		}
 	}
 
-	va_end(val);
+	va_end(valBackup);
 	return *this;
 }
+
+////////////////////////////////////////////////////////////////////////////////
+// VDStringA requirements
+//
+static_assert(std::is_nothrow_default_constructible_v<VDStringA>);
+static_assert(std::is_nothrow_destructible_v<VDStringA>);
+static_assert(std::is_nothrow_move_constructible_v<VDStringA>);
+static_assert(std::is_nothrow_move_assignable_v<VDStringA>);
+
+////////////////////////////////////////////////////////////////////////////////
+// VDStringSpanA requirements
+//
+static_assert(std::is_nothrow_default_constructible_v<VDStringSpanA>);
+static_assert(std::is_nothrow_destructible_v<VDStringSpanA>);
+static_assert(std::is_nothrow_assignable_v<VDStringSpanA, const char *>);
+static_assert(std::is_nothrow_assignable_v<VDStringSpanA, VDStringSpanA>);
+static_assert(std::is_nothrow_constructible_v<VDStringSpanA>);
+static_assert(std::is_nothrow_copy_constructible_v<VDStringSpanA>);
+static_assert(std::is_nothrow_copy_assignable_v<VDStringSpanA>);
+static_assert(std::is_nothrow_move_constructible_v<VDStringSpanA>);
+static_assert(std::is_nothrow_move_assignable_v<VDStringSpanA>);
+
+////////////////////////////////////////////////////////////////////////////////
+// VDStringW requirements
+//
+static_assert(std::is_nothrow_default_constructible_v<VDStringW>);
+static_assert(std::is_nothrow_destructible_v<VDStringW>);
+static_assert(std::is_nothrow_move_constructible_v<VDStringW>);
+static_assert(std::is_nothrow_move_assignable_v<VDStringW>);
+
+////////////////////////////////////////////////////////////////////////////////
+// VDStringSpanW requirements
+//
+static_assert(std::is_nothrow_default_constructible_v<VDStringSpanW>);
+static_assert(std::is_nothrow_destructible_v<VDStringSpanW>);
+static_assert(std::is_nothrow_assignable_v<VDStringSpanW, const wchar_t *>);
+static_assert(std::is_nothrow_assignable_v<VDStringSpanW, VDStringSpanW>);
+static_assert(std::is_nothrow_constructible_v<VDStringSpanW>);
+static_assert(std::is_nothrow_copy_constructible_v<VDStringSpanW>);
+static_assert(std::is_nothrow_copy_assignable_v<VDStringSpanW>);
+static_assert(std::is_nothrow_move_constructible_v<VDStringSpanW>);
+static_assert(std::is_nothrow_move_assignable_v<VDStringSpanW>);
+
+////////////////////////////////////////////////////////////////////////////////

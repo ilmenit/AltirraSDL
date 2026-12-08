@@ -257,7 +257,7 @@ void ATSaveTraceEventChannel(ATSavedTraceGroup& savedGroup, IATTraceChannel& ch,
 	vdfastvector<uint8> buf;
 	uint8 eventBuf[20] {};
 
-	vdhashmap<VDStringW, uint32, vdhash<VDStringW>> stringLookup;
+	vdhashmap<VDStringW, uint32, vdhash<VDStringW>, vdstringpred> stringLookup;
 	vdhashmap<uint32, uint32> colorLookup;
 
 	sint64 tickBase = 0;

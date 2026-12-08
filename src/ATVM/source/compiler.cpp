@@ -536,7 +536,7 @@ bool ATVMCompiler::ParseFunction() {
 	if (tok != kTokIdentifier)
 		return ReportError("Function name expected");
 
-	const VDStringA& name(mTokIdent);
+	const VDStringA name(mTokIdent);
 
 	if (mpDomain->mFunctions.size() >= 256)
 		return ReportError("Named function count limit exceeded (256 max)");
@@ -2234,11 +2234,11 @@ bool ATVMCompiler::ParseValue(TypeInfo& returnType, ExprGenFn& gen) {
 			return ReportErrorF("Unknown variable or function '%.*s'", (int)mTokIdent.size(), mTokIdent.data());
 
 	} else if (tok == kTokSpecialIdent) {
-		auto it = mSpecialVariableLookup.find(mTokIdent);
+		auto it = mSpecialVariableLookup.find_as(mTokIdent);
 		ATVMOpcode opcode {};
 
 		if (it == mSpecialVariableLookup.end()) {
-			it = mThreadVariableLookup.find(mTokIdent);
+			it = mThreadVariableLookup.find_as(mTokIdent);
 			if (it == mThreadVariableLookup.end())
 				return ReportErrorF("Unknown special variable '$%.*s'", (int)mTokIdent.size(), mTokIdent.data());
 

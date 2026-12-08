@@ -300,14 +300,18 @@ bool ATCompatIsTagApplicable(ATCompatKnownTag knownTag) {
 			if (g_sim.IsVideo50Hz())
 				return true;
 			break;
+
+		case kATCompatKnownTag_ProgramSeriousBug:
+		case kATCompatKnownTag_BadDump:
+			return true;
 	}
 
 	return false;
 }
 
 bool ATCompatCheckTitleTags(ATCompatDBView& view, const ATCompatDBTitle *title, vdfastvector<ATCompatKnownTag>& tags) {
-	for(const auto& tagId : title->mTagIds) {
-		const ATCompatKnownTag knownTag = view.GetKnownTag(tagId);
+	for(const auto& tagRef : title->mTagRefs) {
+		const ATCompatKnownTag knownTag = view.GetKnownTag(tagRef.mTagIndex);
 
 		if (ATCompatIsTagApplicable(knownTag))
 			tags.push_back(knownTag);
@@ -316,7 +320,7 @@ bool ATCompatCheckTitleTags(ATCompatDBView& view, const ATCompatDBTitle *title, 
 	return !tags.empty();
 }
 
-const ATCompatDBTitle *ATCompatFindTitle(const ATCompatDBView& view, const vdvector_view<const ATCompatMarker>& markers, vdfastvector<ATCompatKnownTag>& tags, bool applicableTagsOnly) {
+const ATCompatDBTitle *ATCompatFindTitle(const ATCompatDBView& view, const vdvector_view<const ATCompatMarker>& markers, vdvector<ATCompatFoundIssue>& issues, bool applicableTagsOnly) {
 	vdfastvector<const ATCompatDBRule *> matchingRules;
 	matchingRules.reserve(markers.size());
 
@@ -344,16 +348,18 @@ const ATCompatDBTitle *ATCompatFindTitle(const ATCompatDBView& view, const vdvec
 		if (ATCompatIsTitleMuted(title))
 			continue;
 
-		for(const auto& tagId : title->mTagIds) {
-			const ATCompatKnownTag knownTag = view.GetKnownTag(tagId);
+		for(const auto& tagRef : title->mTagRefs) {
+			const ATCompatKnownTag knownTag = view.GetKnownTag(tagRef.mTagIndex);
 
 			if (applicableTagsOnly && !ATCompatIsTagApplicable(knownTag))
 				continue;
 
-			tags.push_back(knownTag);
+			auto& issue = issues.emplace_back();
+			issue.mKnownTag = knownTag;
+			issue.mExtendedDescription = VDTextU8ToW(VDStringSpanA(tagRef.mExtendedDescription.c_str()));
 		}
 
-		if (!tags.empty())
+		if (!issues.empty())
 			return title;
 	}
 
@@ -378,20 +384,20 @@ ATCompatMarker ATCompatMarker::FromSHA256(ATCompatRuleType ruleType, const ATChe
 	return marker;
 }
 
-const ATCompatDBTitle *ATCompatFindTitle(const vdvector_view<const ATCompatMarker>& markers, vdfastvector<ATCompatKnownTag>& tags, bool applicableTagsOnly) {
+const ATCompatDBTitle *ATCompatFindTitle(const vdvector_view<const ATCompatMarker>& markers, vdvector<ATCompatFoundIssue>& issues, bool applicableTagsOnly) {
 	if (ATCompatIsAllMuted())
 		return nullptr;
 
 	const ATCompatDBTitle *title;
 
 	if (g_ATOptions.mbCompatEnableExternalDB && g_ATCompatDBViewExt.IsValid()) {
-		title = ATCompatFindTitle(g_ATCompatDBViewExt, markers, tags, applicableTagsOnly);
+		title = ATCompatFindTitle(g_ATCompatDBViewExt, markers, issues, applicableTagsOnly);
 		if (title)
 			return title;
 	}
 
 	if (g_ATOptions.mbCompatEnableInternalDB && g_ATCompatDBView.IsValid()) {
-		title = ATCompatFindTitle(g_ATCompatDBView, markers, tags, applicableTagsOnly);
+		title = ATCompatFindTitle(g_ATCompatDBView, markers, issues, applicableTagsOnly);
 		if (title)
 			return title;
 	}
@@ -403,21 +409,21 @@ const ATCompatDBTitle *ATCompatFindTitle(const vdvector_view<const ATCompatMarke
 // and return the corresponding title. Returns nullptr if no rules are given. Matching an
 // alias only requires all of the rules in the alias to be present; additional rules can be
 // ignored.
-const ATCompatDBTitle *ATCompatCheckTitle(ATCompatDBView& view, const ATCompatMarker *markers, size_t numMarkers, vdfastvector<ATCompatKnownTag>& tags) {
+const ATCompatDBTitle *ATCompatCheckTitle(ATCompatDBView& view, const ATCompatMarker *markers, size_t numMarkers, vdvector<ATCompatFoundIssue>& issues) {
 	if (!numMarkers)
 		return nullptr;
 
-	return ATCompatFindTitle(view, vdvector_view<const ATCompatMarker>(markers, numMarkers), tags, true);
+	return ATCompatFindTitle(view, vdvector_view<const ATCompatMarker>(markers, numMarkers), issues, true);
 }
 
-const ATCompatDBTitle *ATCompatCheckDB(ATCompatDBView& view, vdfastvector<ATCompatKnownTag>& tags) {
+const ATCompatDBTitle *ATCompatCheckDB(ATCompatDBView& view, vdvector<ATCompatFoundIssue>& issues) {
 	vdfastvector<ATCompatMarker> markers;
 
 	if (IATDiskImage *pImage = g_sim.GetDiskInterface(0).GetDiskImage(); pImage && !pImage->IsDynamic()) {
 		markers.clear();
 		ATCompatGetMarkersForImage(markers, pImage);
 
-		if (auto *title = ATCompatCheckTitle(view, markers.data(), markers.size(), tags))
+		if (auto *title = ATCompatCheckTitle(view, markers.data(), markers.size(), issues))
 			return title;
 	}
 
@@ -430,7 +436,7 @@ const ATCompatDBTitle *ATCompatCheckDB(ATCompatDBView& view, vdfastvector<ATComp
 		markers.clear();
 		ATCompatGetMarkersForImage(markers, cart->GetImage());
 
-		if (auto *title = ATCompatCheckTitle(view, markers.data(), markers.size(), tags))
+		if (auto *title = ATCompatCheckTitle(view, markers.data(), markers.size(), issues))
 			return title;
 	}
 
@@ -438,7 +444,7 @@ const ATCompatDBTitle *ATCompatCheckDB(ATCompatDBView& view, vdfastvector<ATComp
 		markers.clear();
 		ATCompatGetMarkersForImage(markers, tapeImage);
 
-		if (auto *title = ATCompatCheckTitle(view, markers.data(), markers.size(), tags))
+		if (auto *title = ATCompatCheckTitle(view, markers.data(), markers.size(), issues))
 			return title;
 	}
 
@@ -447,27 +453,27 @@ const ATCompatDBTitle *ATCompatCheckDB(ATCompatDBView& view, vdfastvector<ATComp
 		markers.clear();
 		ATCompatGetMarkersForImage(markers, programLoader->GetCurrentImage());
 
-		if (auto *title = ATCompatCheckTitle(view, markers.data(), markers.size(), tags))
+		if (auto *title = ATCompatCheckTitle(view, markers.data(), markers.size(), issues))
 			return title;
 	}
 
 	return nullptr;
 }
 
-const ATCompatDBTitle *ATCompatCheck(vdfastvector<ATCompatKnownTag>& tags) {
+const ATCompatDBTitle *ATCompatCheck(vdvector<ATCompatFoundIssue>& issues) {
 	if (ATCompatIsAllMuted())
 		return nullptr;
 
 	const ATCompatDBTitle *title;
 
 	if (g_ATOptions.mbCompatEnableExternalDB && g_ATCompatDBViewExt.IsValid()) {
-		title = ATCompatCheckDB(g_ATCompatDBViewExt, tags);
+		title = ATCompatCheckDB(g_ATCompatDBViewExt, issues);
 		if (title)
 			return title;
 	}
 
 	if (g_ATOptions.mbCompatEnableInternalDB && g_ATCompatDBView.IsValid()) {
-		title = ATCompatCheckDB(g_ATCompatDBView, tags);
+		title = ATCompatCheckDB(g_ATCompatDBView, issues);
 		if (title)
 			return title;
 	}
@@ -538,13 +544,13 @@ void ATCompatSwitchToSpecificKernel(VDGUIHandle h, ATSpecificFirmwareType specif
 	}
 }
 
-void ATCompatAdjust(VDGUIHandle h, const ATCompatKnownTag *tags, size_t numTags) {
+void ATCompatAdjust(VDGUIHandle h, const ATCompatFoundIssue *issues, size_t numIssues) {
 	bool basic = false;
 	bool nobasic = false;
 
 	// handle tags that can switch profile first
-	for(size_t i=0; i<numTags; ++i) {
-		switch(tags[i]) {
+	for(const ATCompatFoundIssue& issue : vdspan(issues, numIssues)) {
+		switch(issue.mKnownTag) {
 			case kATCompatKnownTag_OSA:
 				ATCompatSwitchToSpecificKernel(h, kATSpecificFirmwareType_OSA);
 				break;
@@ -571,8 +577,8 @@ void ATCompatAdjust(VDGUIHandle h, const ATCompatKnownTag *tags, size_t numTags)
 		}
 	}
 	
-	for(size_t i=0; i<numTags; ++i) {
-		switch(tags[i]) {
+	for(const ATCompatFoundIssue& issue : vdspan(issues, numIssues)) {
+		switch(issue.mKnownTag) {
 			case kATCompatKnownTag_OSA:
 			case kATCompatKnownTag_OSB:
 			case kATCompatKnownTag_XLOS:
@@ -639,6 +645,9 @@ void ATCompatAdjust(VDGUIHandle h, const ATCompatKnownTag *tags, size_t numTags)
 			case kATCompatKnownTag_Cart520016KOneChip:
 			case kATCompatKnownTag_Cart520016KTwoChip:
 			case kATCompatKnownTag_Cart520032K:
+			case kATCompatKnownTag_Cart_OSS_034M:
+			case kATCompatKnownTag_Cart_OSS_043M:
+			case kATCompatKnownTag_Cart_OSS_M091:
 				// We ignore these tags at compat checking time. They're used to feed the
 				// mapper detection instead.
 				break;

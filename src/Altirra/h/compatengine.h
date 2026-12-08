@@ -63,10 +63,15 @@ struct ATCompatMarker {
 	static ATCompatMarker FromSHA256(ATCompatRuleType ruleType, const ATChecksumSHA256& checksum);
 };
 
-const ATCompatDBTitle *ATCompatFindTitle(const vdvector_view<const ATCompatMarker>& markers, vdfastvector<ATCompatKnownTag>& tags, bool applicableTagsOnly);
+struct ATCompatFoundIssue {
+	ATCompatKnownTag mKnownTag;
+	VDStringW mExtendedDescription;
+};
 
-const ATCompatDBTitle *ATCompatCheck(vdfastvector<ATCompatKnownTag>& tags);
-void ATCompatAdjust(VDGUIHandle h, const ATCompatKnownTag *tags, size_t numTags);
+const ATCompatDBTitle *ATCompatFindTitle(const vdvector_view<const ATCompatMarker>& markers, vdvector<ATCompatFoundIssue>& issues, bool applicableTagsOnly);
+
+const ATCompatDBTitle *ATCompatCheck(vdvector<ATCompatFoundIssue>& issues);
+void ATCompatAdjust(VDGUIHandle h, const ATCompatFoundIssue *issues, size_t numIssues);
 
 void ATCompatGetMarkersForImage(vdfastvector<ATCompatMarker>& markers, IATImage *image);
 

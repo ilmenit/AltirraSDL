@@ -71,6 +71,10 @@ VDStringA VDTextWToA(const VDStringW& sw) {
 	return VDTextWToA(sw.data(), sw.length());
 }
 
+VDStringA VDTextWToA(const VDStringSpanW& sw) {
+	return VDTextWToA(sw.data(), sw.length());
+}
+
 VDStringA VDTextWToA(const wchar_t *src, int srclen) {
 	VDStringA s;
 
@@ -87,7 +91,11 @@ VDStringA VDTextWToA(const wchar_t *src, int srclen) {
 }
 
 VDStringW VDTextAToW(const VDStringA& s) {
-	return VDTextAToW(s.data(), s.length());
+	return VDTextAToW(s.data(), s.size());
+}
+
+VDStringW VDTextAToW(const VDStringSpanA& s) {
+	return VDTextAToW(s.data(), s.size());
 }
 
 VDStringW VDTextAToW(const char *src, int srclen) {

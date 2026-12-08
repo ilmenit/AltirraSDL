@@ -34,7 +34,7 @@ public:
 	void Init(
 		const char *shaderPath,
 		const VDDisplayCustomShaderProps& propLookup,
-		const vdhashmap<VDStringA, TextureSpec>& customTextureLookup,
+		const vdhashmap<VDStringA, TextureSpec, vdhash<VDStringA>, vdstringpred>& customTextureLookup,
 		vdspan<const bool> passInputsFiltered,
 		vdspan<const bool> passInputsSrgb,
 		const wchar_t *basePath,
@@ -93,7 +93,7 @@ private:
 	template<class T, HRESULT (__stdcall IDirect3DDevice9::*T_UploadFn)(UINT, T *, UINT)>
 	void UploadShaderData(IDirect3DDevice9 *dev, const vdfastvector<UploadSpan>& spans, const void *src);
 
-	bool ProcessShader(const uint32 *shader, uint32 shaderSize, ShaderInfo& shaderInfo, const vdhashmap<VDStringA, TextureSpec>& customTextureLookup, vdspan<uint32> maxPrevFrames, VDDCustomEffectVarStorage& varStorage);
+	bool ProcessShader(const uint32 *shader, uint32 shaderSize, ShaderInfo& shaderInfo, const vdhashmap<VDStringA, TextureSpec, vdhash<VDStringA>, vdstringpred>& customTextureLookup, vdspan<uint32> maxPrevFrames, VDDCustomEffectVarStorage& varStorage);
 
 	VDD3D9Manager *const mpD3DMgr;
 	vdrefptr<IDirect3DVertexShader9> mpVertexShader;
@@ -163,7 +163,7 @@ private:
 	vdfastvector<VDDisplayCustomShaderD3D9::TextureSpec> mOrigTexSpecs;
 	vdvector<VDDTexSpecView<const VDDisplayCustomShaderD3D9::TextureSpec>> mTexSpecGrid;
 
-	vdhashmap<VDStringA, VDDisplayCustomShaderD3D9::TextureSpec> mCustomTextures;
+	vdhashmap<VDStringA, VDDisplayCustomShaderD3D9::TextureSpec, vdhash<VDStringA>, vdstringpred> mCustomTextures;
 
 	vdfastvector<VDDisplayCustomShaderPassInfo> mPassInfos;
 	vdfastvector<IDirect3DQuery9 *> mpTimingQueries;

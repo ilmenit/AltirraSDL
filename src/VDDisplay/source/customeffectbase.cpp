@@ -39,7 +39,7 @@ void VDDCustomEffectBase::Parse(const wchar_t *path) {
 	}
 
 	// compute base path for all referencing
-	const VDStringW basePath = VDFileSplitPathLeftSpan(VDStringSpanW(path));
+	const VDStringW basePath { VDFileSplitPathLeftSpan(VDStringSpanW(path)) };
 
 	// load all textures
 	ParseTextures(props, basePath.c_str());
@@ -114,14 +114,14 @@ void VDDCustomEffectBase::ParseTextures(const VDDisplayCustomShaderProps& props,
 	if (!texturesProp)
 		return;
 
-	VDStringRefA texturesList(texturesProp);
+	VDStringSpanA texturesList(texturesProp);
 	const VDCharMaskA whitespace(" \r\n\t\v");
 
 	while(!texturesList.empty()) {
-		VDStringRefA textureName;
+		VDStringSpanA textureName;
 		if (!texturesList.split(';', textureName)) {
 			textureName = texturesList;
-			texturesList.clear();
+			texturesList = {};
 		}
 
 		textureName = textureName.trim(whitespace);

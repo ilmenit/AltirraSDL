@@ -2594,7 +2594,7 @@ ATDebugExpNode *ATDebuggerParseExpression(const char *s, IATDebuggerSymbolLookup
 						tok = kTokXBankANTIC;
 					else {
 force_ident:
-						VDString identstr(ident);
+						VDStringA identstr(ident);
 						if (dbg && (intVal = dbg->ResolveSymbol(identstr.c_str(), false, false)) != -1) {
 							tok = kTokInt;
 							hexVal = opts.mbDefaultHex;

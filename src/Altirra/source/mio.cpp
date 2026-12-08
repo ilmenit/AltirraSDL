@@ -1,5 +1,5 @@
 //	Altirra - Atari 800/800XL/5200 emulator
-//	Copyright (C) 2009-2014 Avery Lee
+//	Copyright (C) 2009-2026 Avery Lee
 //
 //	This program is free software; you can redistribute it and/or modify
 //	it under the terms of the GNU General Public License as published by
@@ -11,14 +11,14 @@
 //	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 //	GNU General Public License for more details.
 //
-//	You should have received a copy of the GNU General Public License
-//	along with this program; if not, write to the Free Software
-//	Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
+//	You should have received a copy of the GNU General Public License along
+//	with this program. If not, see <http://www.gnu.org/licenses/>.
 
 #include <stdafx.h>
 #include <vd2/system/hash.h>
 #include <vd2/system/int128.h>
 #include <at/atcore/blockdevice.h>
+#include <at/atcore/devicepbi.h>
 #include <at/atcore/deviceserial.h>
 #include <at/atcore/propertyset.h>
 #include <at/atcore/snapshotimpl.h>
@@ -118,9 +118,13 @@ void ATMIOEmulator::Init() {
 			mpPrinterOutput = nullptr;
 		}
 	);
+
+	GetService<IATDevicePBIManager>()->AddRawDevice(*this);
 }
 
 void ATMIOEmulator::Shutdown() {
+	GetService<IATDevicePBIManager>()->RemoveRawDevice(*this);
+
 	mpPrinterOutput = nullptr;
 
 	mParallelBus.Shutdown();
@@ -227,7 +231,7 @@ void ATMIOEmulator::InitMemMap(ATMemoryManager *memmap) {
 	handlers.mbPassReads = true;
 	handlers.mbPassWrites = true;
 
-	mpMemLayerPBI = mpMemMan->CreateLayer(kATMemoryPri_PBISelect+1, handlers, 0xD1, 0x01);
+	mpMemLayerPBI = mpMemMan->CreateLayer(kATMemoryPri_PBI, handlers, 0xD1, 0x01);
 	mpMemMan->SetLayerName(mpMemLayerPBI, "MIO I/O");
 	mpMemMan->EnableLayer(mpMemLayerPBI, true);
 
@@ -522,6 +526,14 @@ void ATMIOEmulator::RemoveChildDevice(IATDevice *dev) {
 	}
 }
 
+void ATMIOEmulator::WritePBISelect(uint8 busData) {
+	WriteControl(0xD1FF, busData);
+}
+
+uint8 ATMIOEmulator::ReadPBIStatus(uint8 busData, bool debugOnly) {
+	return busData & (debugOnly ? (uint8)DebugReadControl(0xD1FF) : (uint8)ReadControl(0xD1FF));
+}
+
 void ATMIOEmulator::OnSCSIControlStateChanged(uint32 state) {
 	// Check for state changes:
 	//	- IO change -> flip data bus driver
@@ -602,21 +614,10 @@ sint32 ATMIOEmulator::OnDebugRead(void *thisptr0, uint32 addr) {
 	if ((addr - 0xD1C0) < 0x20)
 		return thisptr->mACIA.DebugReadByte(addr);
 
-	if ((addr - 0xD1E0) < 0x20) {
-		switch(addr & 3) {
-			case 0:		// reset SCSI bus
-				break;
-
-			case 1:
-				return thisptr->mDataIn;
-
-			case 2:
-				return thisptr->mStatus1;
-
-			case 3:
-				return thisptr->mStatus2;
-		}
-	}
+	// Decode $D1E0-D1FE. $D1FF is handled through the PBI manager for multiple
+	// PBI device support (e.g. U1MB).
+	if ((addr - 0xD1E0) < 0x1F)
+		return thisptr->DebugReadControl(addr);
 
 	return -1;
 }
@@ -624,32 +625,13 @@ sint32 ATMIOEmulator::OnDebugRead(void *thisptr0, uint32 addr) {
 sint32 ATMIOEmulator::OnRead(void *thisptr0, uint32 addr) {
 	const auto thisptr = (ATMIOEmulator *)thisptr0;
 
-	if ((addr - 0xD1C0) < 0x20)
+	if ((uint32)(addr - 0xD1C0) < 0x20)
 		return thisptr->mACIA.ReadByte(addr);
 
-	if ((addr - 0xD1E0) < 0x20) {
-		switch(addr & 3) {
-			case 0:		// reset SCSI bus
-				thisptr->mSCSIBus.SetControl(0, kATSCSICtrlState_RST, kATSCSICtrlState_RST);
-				break;
-
-			case 1: {
-				uint8 value = thisptr->mDataIn;
-
-				thisptr->mSCSIBus.SetControl(0, kATSCSICtrlState_ACK, kATSCSICtrlState_ACK);
-
-				return value;
-			}
-
-			case 2:
-				// clear RST
-				thisptr->mSCSIBus.SetControl(0, 0, kATSCSICtrlState_RST);
-				return thisptr->mStatus1;
-
-			case 3:
-				return thisptr->mStatus2;
-		}
-	}
+	// Decode $D1E0-D1FE. $D1FF is handled through the PBI manager for multiple
+	// PBI device support (e.g. U1MB).
+	if ((uint32)(addr - 0xD1E0) < 0x1F)
+		return thisptr->ReadControl(addr);
 
 	return -1;
 }
@@ -657,89 +639,137 @@ sint32 ATMIOEmulator::OnRead(void *thisptr0, uint32 addr) {
 bool ATMIOEmulator::OnWrite(void *thisptr0, uint32 addr, uint8 value) {
 	const auto thisptr = (ATMIOEmulator *)thisptr0;
 
-	if ((addr - 0xD1C0) < 0x20) {
+	if ((uint32)(addr - 0xD1C0) < 0x20) {
 		thisptr->mACIA.WriteByte(addr, value);
 		return false;
 	}
 
-	if ((addr - 0xD1E0) < 0x20) {
-		switch(addr & 3) {
-			case 0:		// RAM page A8-A15
-				thisptr->SetRAMPAGE((thisptr->mRAMPAGE & 0xF00) + value);
-				break;
-
-			case 1:
-				// Writing this register sets ACK.
-				// The MIO does not invert data for the SCSI bus, so we need to invert it here.
-				thisptr->mDataOut = value;
-
-				// check if REQ is set
-				if (thisptr->mStatus1 & 0x80) {
-					// nope -- don't assert ACK, only possibly output state
-					if (thisptr->mStatus1 & 0x04)
-						thisptr->mSCSIBus.SetControl(0, (~value & 0xff), 0xff);
-				} else {
-					// yes -- assert AC, and check output latch state to see if we are driving data bus
-					if (thisptr->mStatus1 & 0x04)
-						thisptr->mSCSIBus.SetControl(0, (~value & 0xff) + kATSCSICtrlState_ACK, 0xff + kATSCSICtrlState_ACK);
-					else
-						thisptr->mSCSIBus.SetControl(0, kATSCSICtrlState_ACK, kATSCSICtrlState_ACK);
-				}
-				break;
-
-			case 2:
-				// D0-D3 controls RAM A16-A19
-				thisptr->SetRAMPAGE((thisptr->mRAMPAGE & 0x0FF) + ((uint32)value << 8));
-
-				// D4 controls SCSI SEL
-				thisptr->mbSCSISelAsserted = (value & 0x10) != 0;
-				thisptr->mSCSIBus.SetControl(0, thisptr->mbSCSISelAsserted ? kATSCSICtrlState_SEL : 0, kATSCSICtrlState_SEL);
-
-				// D5=1 enables RAM access
-				thisptr->mbRAMEnabled = (value & 0x20) != 0;
-				thisptr->mpMemMan->EnableLayer(thisptr->mpMemLayerRAM, thisptr->mbRAMEnabled);
-
-				// D7 controls printer BUSY IRQ
-				thisptr->SetPrinterIRQEnabled((value & 0x80) != 0);
-
-				// D6 controls printer STROBE
-				if (value & 0x40) {
-					if (!thisptr->mbLastPrinterStrobe) {
-						uint8 c = thisptr->mDataOut;
-
-						g_ATLCParPrint("Sending byte to printer: $%02X\n", c);
-
-						if (auto *printer = thisptr->mParallelBus.GetChild<IATPrinterOutput>())
-							printer->WriteRaw(&c, 1);
-						else {
-							if (!thisptr->mpPrinterOutput)
-								thisptr->mpPrinterOutput = thisptr->GetService<IATPrinterOutputManager>()->CreatePrinterOutput(g_ATDeviceDefMIO.mpName);
-
-							thisptr->mpPrinterOutput->WriteRaw(&c, 1);
-						}
-					}
-				}
-
-				thisptr->mbLastPrinterStrobe = (value & 0x40) != 0;
-				break;
-
-			case 3:
-				{
-					// This is driven by the following logic:
-					// A11 = /D0 * /D2
-					// A12 = /D0 * /D1
-
-					static const sint8 kBankMap[] = { -1, 0, 1, 0, 2, 0, 0, 0, 3, 0, 1, 0, 2, 0, 0, 0 };
-
-					thisptr->SetPBIBANK(kBankMap[(value >> 2) & 15]);
-				}
-				break;
-		}
-
+	// Decode $D1E0-D1FE. $D1FF is handled through the PBI manager for multiple
+	// PBI device support (e.g. U1MB).
+	if ((uint32)(addr - 0xD1E0) < 0x1F) {
+		thisptr->WriteControl(addr, value);
 		return true;
 	}
 
 	return false;
+}
+
+sint32 ATMIOEmulator::DebugReadControl(uint32 addr) const {
+	switch(addr & 3) {
+		default:
+		case 0:		// reset SCSI bus
+			return -1;
+
+		case 1:
+			return mDataIn;
+
+		case 2:
+			return mStatus1;
+
+		case 3:
+			return mStatus2;
+	}
+}
+
+sint32 ATMIOEmulator::ReadControl(uint32 addr) {
+	switch(addr & 3) {
+		default:
+		case 0:		// reset SCSI bus
+			mSCSIBus.SetControl(0, kATSCSICtrlState_RST, kATSCSICtrlState_RST);
+			return -1;
+
+		case 1: {
+			uint8 value = mDataIn;
+
+			mSCSIBus.SetControl(0, kATSCSICtrlState_ACK, kATSCSICtrlState_ACK);
+
+			return value;
+		}
+
+		case 2:
+			// clear RST
+			mSCSIBus.SetControl(0, 0, kATSCSICtrlState_RST);
+			return mStatus1;
+
+		case 3:
+			return mStatus2;
+	}
+}
+
+void ATMIOEmulator::WriteControl(uint32 addr, uint8 value) {
+	switch(addr & 3) {
+		default:
+		case 0:		// RAM page A8-A15
+			SetRAMPAGE((mRAMPAGE & 0xF00) + value);
+			break;
+
+		case 1:
+			// Writing this register sets ACK.
+			// The MIO does not invert data for the SCSI bus, so we need to invert it here.
+			mDataOut = value;
+
+			// check if REQ is set
+			if (mStatus1 & 0x80) {
+				// nope -- don't assert ACK, only possibly output state
+				if (mStatus1 & 0x04)
+					mSCSIBus.SetControl(0, (~value & 0xff), 0xff);
+			} else {
+				// yes -- assert AC, and check output latch state to see if we are driving data bus
+				if (mStatus1 & 0x04)
+					mSCSIBus.SetControl(0, (~value & 0xff) + kATSCSICtrlState_ACK, 0xff + kATSCSICtrlState_ACK);
+				else
+					mSCSIBus.SetControl(0, kATSCSICtrlState_ACK, kATSCSICtrlState_ACK);
+			}
+			break;
+
+		case 2:
+			// D0-D3 controls RAM A16-A19
+			SetRAMPAGE((mRAMPAGE & 0x0FF) + ((uint32)value << 8));
+
+			// D4 controls SCSI SEL
+			mbSCSISelAsserted = (value & 0x10) != 0;
+			mSCSIBus.SetControl(0, mbSCSISelAsserted ? kATSCSICtrlState_SEL : 0, kATSCSICtrlState_SEL);
+
+			// D5=1 enables RAM access
+			mbRAMEnabled = (value & 0x20) != 0;
+			mpMemMan->EnableLayer(mpMemLayerRAM, mbRAMEnabled);
+
+			// D7 controls printer BUSY IRQ
+			SetPrinterIRQEnabled((value & 0x80) != 0);
+
+			// D6 controls printer STROBE
+			if (value & 0x40) {
+				if (!mbLastPrinterStrobe) {
+					uint8 c = mDataOut;
+
+					g_ATLCParPrint("Sending byte to printer: $%02X\n", c);
+
+					if (auto *printer = mParallelBus.GetChild<IATPrinterOutput>())
+						printer->WriteRaw(&c, 1);
+					else {
+						if (!mpPrinterOutput)
+							mpPrinterOutput = GetService<IATPrinterOutputManager>()->CreatePrinterOutput(g_ATDeviceDefMIO.mpName);
+
+						mpPrinterOutput->WriteRaw(&c, 1);
+					}
+				}
+			}
+
+			mbLastPrinterStrobe = (value & 0x40) != 0;
+			break;
+
+		case 3:
+			{
+				// This is driven by the following logic:
+				// A11 = /D0 * /D2
+				// A12 = /D0 * /D1
+
+				static const sint8 kBankMap[] = { -1, 0, 1, 0, 2, 0, 0, 0, 3, 0, 1, 0, 2, 0, 0, 0 };
+
+				SetPBIBANK(kBankMap[(value >> 2) & 15]);
+			}
+			break;
+	}
 }
 
 void ATMIOEmulator::OnACIAControlStateChanged(bool rts, bool dtr) {

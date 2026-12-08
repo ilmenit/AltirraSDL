@@ -484,7 +484,7 @@ const char *VDRegistryKeyIterator::Next() {
 
 ///////////////////////////////////////////////////////////////////////////////
 
-VDString VDRegistryAppKey::s_appbase;
+VDStringA VDRegistryAppKey::s_appbase;
 
 VDRegistryAppKey::VDRegistryAppKey() : VDRegistryKey(s_appbase.c_str()) {
 }

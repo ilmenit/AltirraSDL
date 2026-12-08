@@ -30,20 +30,22 @@ bool ATCompatDBHeader::Validate(size_t len) const {
 	VDASSERT(len >= sizeof(*this));
 
 	// check supported version
-	if ((mVersion & 0xFFFFFF00) != 0x0200)
+	if ((mVersion & 0xFFFFFF00) != 0x0300) {
+		VDFAIL("Version check failed");
 		return false;
+	}
 
 	// validate top-level tables
 	const void *tableBase = (const char *)this + sizeof(*this);
 	const size_t tableLen = len - sizeof(*this);
-	if (!mRuleSetTable.validate(tableBase, tableLen)) return false;
-	if (!mRuleTable.validate(tableBase, tableLen)) return false;
-	if (!mAliasTable.validate(tableBase, tableLen)) return false;
-	if (!mTitleTable.validate(tableBase, tableLen)) return false;
-	if (!mTagTable.validate(tableBase, tableLen)) return false;
-	if (!mTagIdTable.validate(tableBase, tableLen)) return false;
-	if (!mCharTable.validate(tableBase, tableLen)) return false;
-	if (!mLargeRuleDataTable.validate(tableBase, tableLen)) return false;
+	if (!mRuleSetTable.validate(tableBase, tableLen)) { VDFAIL("Rule set table validation failed"); return false; }
+	if (!mRuleTable.validate(tableBase, tableLen)) { VDFAIL("Rule table validation failed"); return false; }
+	if (!mAliasTable.validate(tableBase, tableLen)) { VDFAIL("Alias table validation failed"); return false; }
+	if (!mTitleTable.validate(tableBase, tableLen)) { VDFAIL("Title table validation failed"); return false; }
+	if (!mTagTable.validate(tableBase, tableLen)) { VDFAIL("Tag table validation failed"); return false; }
+	if (!mTagRefTable.validate(tableBase, tableLen)) { VDFAIL("Tag ref set table validation failed"); return false; }
+	if (!mCharTable.validate(tableBase, tableLen)) { VDFAIL("Char table validation failed"); return false; }
+	if (!mLargeRuleDataTable.validate(tableBase, tableLen)) { VDFAIL("Large rule set table validation failed"); return false; }
 
 	// validate data in each table
 	const uint32 numAliases = mAliasTable.size();
@@ -52,46 +54,51 @@ bool ATCompatDBHeader::Validate(size_t len) const {
 	const uint32 numTags = mTagTable.size();
 
 	for(const auto& ruleSet : mRuleSetTable) {
-		if (!ruleSet.mRules.validate(mRuleTable))
+		if (!ruleSet.mRules.validate(mRuleTable)) {
+			VDFAIL("Rule set validation failed");
 			return false;
+		}
 	}
 
 	for(const auto& rule : mRuleTable) {
-		if (rule.mAliasId >= numAliases)
+		if (rule.mAliasId >= numAliases || rule.mNextRuleId >= numRules) {
+			VDFAIL("Rule validation failed");
 			return false;
-
-		if (rule.mNextRuleId >= numRules)
-			return false;
+		}
 	}
 
 	for(const auto& alias : mAliasTable) {
-		if (alias.mTitleId >= numTitles)
+		if (alias.mTitleId >= numTitles || alias.mRuleCount > numRules) {
+			VDFAIL("Alias validation failed");
 			return false;
-
-		if (alias.mRuleCount > numRules)
-			return false;
+		}
 	}
 
 	for(const auto& title : mTitleTable) {
-		if (!title.mName.validate(mCharTable))
+		if (!title.mName.validate(mCharTable) || !title.mTagRefs.validate(mTagRefTable)) {
+			VDFAIL("Title validation failed");
 			return false;
-
-		if (!title.mTagIds.validate(mTagIdTable))
-			return false;
+		}
 	}
 
-	for(const auto& tagId : mTagIdTable) {
-		if (tagId >= numTags)
+	for(const auto& tagRef : mTagRefTable) {
+		if (tagRef.mTagIndex >= numTags || !tagRef.mExtendedDescription.validate(mCharTable)) {
+			VDFAIL("Tag reference validation failed");
 			return false;
+		}
 	}
 
 	for(const auto& tag : mTagTable) {
-		if (!tag.mKey.validate(mCharTable))
+		if (!tag.mKey.validate(mCharTable)) {
+			VDFAIL("Tag validation failed");
 			return false;
+		}
 	}
 
-	if (!mCharTable.empty() && mCharTable.back())
+	if (!mCharTable.empty() && mCharTable.back()) {
+		VDFAIL("Text table validation failed");
 		return false;
+	}
 
 	// all good
 	return true;
@@ -292,8 +299,13 @@ namespace {
 		"cart520016konechip",
 		"cart520016ktwochip",
 		"cart520032k",
+		"cartoss034m",
+		"cartoss043m",
+		"cartossm091",
 		"60hz",
 		"50hz",
+		"programseriousbug",
+		"baddump",
 	};
 
 	static_assert(vdcountof(kKnownTagNames) == kATCompatKnownTagCount - 1, "Known tag name list out of sync");
@@ -313,4 +325,15 @@ ATCompatKnownTag ATCompatGetKnownTagByKey(const char *key) {
 
 const char *ATCompatGetKeyForKnownTag(ATCompatKnownTag knownTag) {
 	return ((uint32)knownTag - 1) < kATCompatKnownTagCount ? kKnownTagNames[knownTag - 1] : nullptr;
+}
+
+bool ATCompatIsKnownTagFixableByConfig(ATCompatKnownTag knownTag) {
+	switch(knownTag) {
+		case kATCompatKnownTag_ProgramSeriousBug:
+		case kATCompatKnownTag_BadDump:
+			return false;
+
+		default:
+			return true;
+	}
 }
