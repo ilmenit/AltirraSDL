@@ -105,17 +105,17 @@
             android:exported="true"
             android:launchMode="singleTask">
 
-            <!-- Handle Atari file types -->
+            <!-- Providers can expose opaque content URIs for Atari files.
+                 Accept generic binary files and supported archive types.
+                 AltirraActivity validates the display name and file header. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="*/*" />
-                <data android:pathPattern=".*\\.xex" />
-                <data android:pathPattern=".*\\.atr" />
-                <data android:pathPattern=".*\\.car" />
-                <data android:pathPattern=".*\\.cas" />
-                <data android:pathPattern=".*\\.rom" />
-                <data android:pathPattern=".*\\.hyb" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip-compressed" />
+                <data android:mimeType="application/gzip" />
+                <data android:mimeType="application/x-gzip" />
             </intent-filter>
         </activity>
     </application>
