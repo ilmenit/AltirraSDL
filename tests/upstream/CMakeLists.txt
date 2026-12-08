@@ -85,6 +85,7 @@ endif()
 add_executable(altirra-test22-regression-test
     test22.cpp
     ${PROJECT_SOURCE_DIR}/src/ATTest/source/TestJson.cpp
+    ${PROJECT_SOURCE_DIR}/src/ATTest/source/TestSystem_String.cpp
     ${PROJECT_SOURCE_DIR}/src/Altirra/source/diskvirtimage.cpp
     ${PROJECT_SOURCE_DIR}/src/Altirra/source/diskvirtimagebase.cpp
     ${PROJECT_SOURCE_DIR}/src/Altirra/source/diskvirtimagesdfs.cpp

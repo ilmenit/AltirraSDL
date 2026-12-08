@@ -517,7 +517,7 @@ public:
 		: mFileStream(std::move(fs))
 	{
 		mpStream = &mFileStream;
-		mFileName =  name;
+		mFileName = name;
 	}
 
 	ATVFSFileViewDirect(const wchar_t *path, bool write, bool update)
@@ -536,11 +536,15 @@ public:
 		return (mFileStream.getAttributes() & kVDFileAttr_ReadOnly) != 0;
 	}
 
+	bool IsSourceAlwaysReadOnly() const override {
+		return false;
+	}
+
 private:
 	VDFileStream mFileStream;
 };
 
-class ATVFSFileViewGZip : public ATVFSFileView {
+class ATVFSFileViewGZip : public ATVFSReadOnlyFileView {
 public:
 	ATVFSFileViewGZip(ATVFSFileView *view)
 		: mMemoryStream(nullptr, 0)
@@ -578,8 +582,6 @@ public:
 		mMemoryStream = VDMemoryStream(mBuffer.data(), size);
 	}
 
-	bool IsSourceReadOnly() const override { return true; }
-
 private:
 	vdfastvector<uint8> mBuffer;
 	VDMemoryStream mMemoryStream;
@@ -607,7 +609,7 @@ vdrefptr<IATVFSZipArchive> ATVFSOpenZipArchiveFromView(ATVFSFileView& view) {
 	return vdrefptr<IATVFSZipArchive>(new ATVFSZipArchive(view));
 }
 
-class ATVFSFileViewZip final : public ATVFSFileView {
+class ATVFSFileViewZip final : public ATVFSReadOnlyFileView {
 public:
 	ATVFSFileViewZip(ATVFSZipArchive& zipArch, vdfastvector<uint8>&& buffer, const wchar_t *fileName)
 		: mMemoryStream(nullptr, 0)
@@ -619,8 +621,6 @@ public:
 		mpStream = &mMemoryStream;
 		mFileName = fileName;
 	}
-
-	bool IsSourceReadOnly() const override { return true; }
 
 private:
 	vdfastvector<uint8> mBuffer;
@@ -667,6 +667,18 @@ vdrefptr<ATVFSFileView> ATVFSFileView::TryOpenSibling(const wchar_t *name) const
 
 	return nullptr;
 }
+
+////////////////////////////////////////////////////////////////////////////////
+
+bool ATVFSReadOnlyFileView::IsSourceReadOnly() const {
+	return true;
+}
+
+bool ATVFSReadOnlyFileView::IsSourceAlwaysReadOnly() const {
+	return true;
+}
+
+////////////////////////////////////////////////////////////////////////////////
 
 void ATVFSOpenFileView(const wchar_t *vfsPath, bool write, ATVFSFileView **viewOut) {
 	ATVFSOpenFileView(vfsPath, write, false, viewOut);
@@ -769,14 +781,12 @@ vdrefptr<ATVFSFileView> ATVFSOpenFileView(const wchar_t *vfsPath, const ATVFSPar
 	return view;
 }
 
-class ATVFSWrappedStreamView final : public ATVFSFileView {
+class ATVFSWrappedStreamView final : public ATVFSReadOnlyFileView {
 public:
-	ATVFSWrappedStreamView(IVDRandomAccessStream& stream, const wchar_t *imagePath) {
+	ATVFSWrappedStreamView(IVDRandomAccessStream& stream, const wchar_t *imageName) {
 		mpStream = &stream;
-		mFileName = imagePath;
+		mFileName = imageName;
 	}
-
-	bool IsSourceReadOnly() const override { return true; }
 };
 
 vdrefptr<ATVFSFileView> ATVFSWrapStream(IVDRandomAccessStream& stream, const wchar_t *imagePath) {

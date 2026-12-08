@@ -25,6 +25,9 @@
 #include "../romdata/audio_samples.h"
 #include "../romdata/romset_readme.h"
 #include "../romdata/dbghelp.h"
+#include "../romdata/compatdb_data.h"
+#include "../romdata/rs232handler_rom.h"
+#include "../romdata/rs232relocator_rom.h"
 
 // ---- ATProcessEfficiencyMode enum table ----
 // Required by options.cpp (ATOptionsExchangeEnum). The full GUI build
@@ -60,6 +63,8 @@ namespace {
 		{ IDR_KERNELXL, EmbeddedKind::Kernel, kernelxl_rom, kernelxl_rom_len },
 		{ IDR_NOKERNEL, EmbeddedKind::Kernel, nokernel_rom, nokernel_rom_len },
 		{ IDR_BASIC,    EmbeddedKind::Kernel, atbasic_rom,  atbasic_rom_len  },
+		{ IDR_850RELOCATOR, EmbeddedKind::Kernel, rs232relocator_rom, rs232relocator_rom_len },
+		{ IDR_850HANDLER, EmbeddedKind::Kernel, rs232handler_rom, rs232handler_rom_len },
 
 		{ IDR_DISK_SPIN,            EmbeddedKind::Stuff, audio_disk_spin,            audio_disk_spin_len            },
 		{ IDR_TRACK_STEP,           EmbeddedKind::Stuff, audio_track_step,           audio_track_step_len           },
@@ -78,6 +83,7 @@ namespace {
 		{ IDR_PRINTER_1020_PENDOWN,     EmbeddedKind::Stuff, audio_printer_1020_pendown,     audio_printer_1020_pendown_len     },
 		{ IDR_PRINTER_1020_PENUP,       EmbeddedKind::Stuff, audio_printer_1020_penup,       audio_printer_1020_penup_len       },
 		{ IDR_ROMSETREADME,         EmbeddedKind::Stuff, romset_readme,              romset_readme_len              },
+		{ IDR_COMPATDB,             EmbeddedKind::Stuff, compatdb_data, compatdb_data_len },
 		{ IDR_DEBUG_HELP,           EmbeddedKind::Stuff, dbghelp,                    dbghelp_len                    },
 	};
 

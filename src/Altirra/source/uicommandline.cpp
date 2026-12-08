@@ -573,8 +573,8 @@ void ATUICommandLineProcessor::Run() {
 		if (mCmdLine.FindAndRemoveSwitch(L"nopclink")) {
 			g_sim.GetDeviceManager()->RemoveDevice("pclink");
 		} else if (mCmdLine.FindAndRemoveSwitch(L"pclink", arg)) {
-			VDStringRefW tokenizer(arg);
-			VDStringRefW mode;
+			VDStringSpanW tokenizer(arg);
+			VDStringSpanW mode;
 
 			if (!tokenizer.split(',', mode))
 				throw VDException(L"Invalid PCLink mount string: %ls", arg);
@@ -877,12 +877,12 @@ void ATUICommandLineProcessor::HandleClearDevices() {
 
 void ATUICommandLineProcessor::HandleAddDevice(const wchar_t *arg) {
 	auto& dm = *g_sim.GetDeviceManager();
-	VDStringRefW params(arg);
-	VDStringRefW tag;
+	VDStringSpanW params(arg);
+	VDStringSpanW tag;
 
 	if (!params.split(L',', tag)) {
 		tag = params;
-		params.clear();
+		params = {};
 	}
 
 	// parse parameters, if any
@@ -919,12 +919,12 @@ void ATUICommandLineProcessor::HandleAddDevice(const wchar_t *arg) {
 
 void ATUICommandLineProcessor::HandleSetDevice(const wchar_t *arg) {
 	auto& dm = *g_sim.GetDeviceManager();
-	VDStringRefW params(arg);
-	VDStringRefW tag;
+	VDStringSpanW params(arg);
+	VDStringSpanW tag;
 
 	if (!params.split(L',', tag)) {
 		tag = params;
-		params.clear();
+		params = {};
 	}
 
 	// parse parameters, if any

@@ -139,6 +139,15 @@ enum ATCartridgeMode : uint32 {
 	kATCartridgeMode_RamCart_16M,
 	kATCartridgeMode_RamCart_32M,
 	kATCartridgeMode_SiDiCar_32K,
+
+	// AtariMax 512K Hybrid 8K/8K mode. 512K image with 8K banks selected by access to
+	// $BFC0-BFFD, $4000-5FFF writes bank, $6000-7FFF reads bank, $8000-BFFF reads top
+	// 16K.
+	//
+	// Reference: https://forums.atariage.com/topic/221479-5200-ultimate-sd-cart-hybrid-8k-write8k-read-mode
+	//
+	kATCartridgeMode_5200_UltSD_Hybrid_512K,
+
 	kATCartridgeModeCount
 };
 

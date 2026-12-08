@@ -41,7 +41,7 @@ public:
 	void Init(
 		const char *shaderPath,
 		const VDDisplayCustomShaderProps& propLookup,
-		const vdhashmap<VDStringA, uint32>& customTextureLookup,
+		const vdhashmap<VDStringA, uint32, vdhash<VDStringA>, vdstringpred>& customTextureLookup,
 		vdspan<const TextureSpec> customTextures,
 		vdspan<const bool> passInputsFiltered,
 		const wchar_t *basePath,
@@ -123,7 +123,7 @@ private:
 		VDDCustomEffectCompilerD3D& compiler,
 		bool isPixelShader,
 		const void *shader, size_t shaderSize, ShaderInfo& shaderInfo,
-		const vdhashmap<VDStringA, uint32>& customTextureLookup,
+		const vdhashmap<VDStringA, uint32, vdhash<VDStringA>, vdstringpred>& customTextureLookup,
 		vdspan<const TextureSpec> customTextures,
 		vdspan<uint32> maxPrevFrames, VDDCustomEffectVarStorage& varStorage);
 
@@ -191,7 +191,7 @@ private:
 
 	vdvector<VDDTexSpecView<const VDDCustomEffectPassD3D11::TextureSpec>> mTexSpecGrid;
 
-	vdhashmap<VDStringA, uint32> mCustomTextureLookup;
+	vdhashmap<VDStringA, uint32, vdhash<VDStringA>, vdstringpred> mCustomTextureLookup;
 	vdvector<VDDCustomEffectPassD3D11::TextureSpec> mCustomTextures;
 
 	vdrefptr<IVDTSamplerState> mpSSBorderPoint;

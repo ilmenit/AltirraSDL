@@ -430,4 +430,38 @@ constexpr float VDCxExp(float v) {
 	return VDCxNarrowToFloat(r);
 }
 
+template<typename T, size_t N>
+struct VDCxLiteralString {
+	using value_type = T;
+	using reference = T&;
+	using const_reference = const T&;
+	using iterator = T *;
+	using const_iterator = const T *;
+	using difference_type = size_t;
+	using size_type = size_t;
+
+	consteval VDCxLiteralString(const T (&str)[N]) {
+		for(size_t i = 0; i < N; ++i)
+			mStr[i] = str[i];
+
+		mStr[N - 1] = 0;
+	}
+
+	constexpr bool empty() const { return N == 1; }
+	constexpr const T *c_str() const { return mStr; }
+	constexpr const T *data() const { return mStr; }
+	constexpr size_t size() const { return N - 1; }
+
+	constexpr const T *begin() const { return mStr; }
+	constexpr const T *end() const { return &mStr[N - 1]; }
+
+	constexpr const T *cbegin() const { return mStr; }
+	constexpr const T *cend() const { return &mStr[N - 1]; }
+
+	constexpr bool operator==(const VDCxLiteralString&) const = default;
+	constexpr auto operator<=>(const VDCxLiteralString&) const = default;
+
+	T mStr[N] {};
+};
+
 #endif

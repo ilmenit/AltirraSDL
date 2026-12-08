@@ -175,6 +175,8 @@ typedef	struct VDGUIHandleType *VDGUIHandle;
 	#define VDCDECL				__cdecl
 	#define VD_CPU_TARGET(exts)
 	#define VD_CPU_TARGET_LAMBDA(exts)
+
+	#define VD_USES_FORMATF(stdFunc, formatArgPos, varArgPos)
 #elif defined(VD_COMPILER_CLANG_OR_GCC)
 	// AltirraSDL: on non-Windows GCC/Clang, __cdecl and __declspec are not
 	// keywords; neutralize them so shared headers that sprinkle these
@@ -201,6 +203,7 @@ typedef	struct VDGUIHandleType *VDGUIHandle;
 	#endif
 	#define VD_CPU_TARGET(exts)	[[gnu::target(exts)]]
 	#define VD_CPU_TARGET_LAMBDA(exts)	__attribute__((target(exts)))
+	#define VD_USES_FORMATF(stdFunc, formatArgPos, varArgPos) [[gnu::format(stdFunc, formatArgPos, varArgPos)]]
 #else
 	#define VDINTERFACE
 	#define VDNORETURN
@@ -208,6 +211,7 @@ typedef	struct VDGUIHandleType *VDGUIHandle;
 	#define VDFORCEINLINE
 	#define VDALIGN(alignment)
 	#define VDCDECL
+	#define VD_USES_FORMATF(stdFunc, formatArgPos, varArgPos)
 #endif
 
 // MSVC ignores no_unique_address, but requires msvc::no_unique_address.
@@ -274,29 +278,46 @@ extern void VDDebugPrint(const char *format, ...);
 		};
 	}
 
-	#define VDFAIL(str)			if (VDAssert(#str, __FILE__, __LINE__) == kVDAssertBreak) { VDBREAK; } else ((void)0)
-	#define VDASSERT(exp)		if (!(exp)) {			\
+	// do..while is needed to dodge -Wdangling-else on Clang, but generates
+	// extra code chaff in MSVC
+	#ifdef VD_COMPILER_MSVC
+		#define VDASSERT_BEGIN
+		#define VDASSERT_END
+	#else
+		#define VDASSERT_BEGIN do {
+		#define VDASSERT_END ;} while(false)
+	#endif
+
+	#define VDFAIL(str)			VDASSERT_BEGIN \
+								if (VDAssert(#str, __FILE__, __LINE__) == kVDAssertBreak) { VDBREAK; } else ((void)0) \
+								VDASSERT_END
+
+	#define VDASSERT(exp)		VDASSERT_BEGIN \
+								if (!(exp)) {			\
 									if consteval {		\
-										throw;			\
+										*(char *)0 = 0;			\
 									} else {			\
 										if (VDAssert  (#exp, __FILE__, __LINE__) == kVDAssertBreak) {	\
 											VDBREAK;	\
 										}				\
 									}					\
-								} else ((void)0)
+								} else ((void)0) \
+								VDASSERT_END
 
-	#define VDASSERTPTR(exp) 	if (!(exp)) {			\
+	#define VDASSERTPTR(exp) 	VDASSERT_BEGIN \
+								if (!(exp)) {			\
 									if consteval {		\
-										throw;			\
+										*(char *)0 = 0;			\
 									} else {			\
 										if (VDAssertPtr(#exp, __FILE__, __LINE__) == kVDAssertBreak) {	\
 											VDBREAK;	\
 										}				\
 									}					\
-								} else ((void)0)
+								} else ((void)0) \
+								VDASSERT_END
 
-	#define VDVERIFY(exp)		if (!(exp) && VDAssert   (#exp, __FILE__, __LINE__) == kVDAssertBreak) { VDBREAK; } else ((void)0)
-	#define VDVERIFYPTR(exp) 	if (!(exp) && VDAssertPtr(#exp, __FILE__, __LINE__) == kVDAssertBreak) { VDBREAK; } else ((void)0)
+	#define VDVERIFY(exp)		VDASSERT_BEGIN if (!(exp) && VDAssert   (#exp, __FILE__, __LINE__) == kVDAssertBreak) { VDBREAK; } else ((void)0) VDASSERT_END
+	#define VDVERIFYPTR(exp) 	VDASSERT_BEGIN if (!(exp) && VDAssertPtr(#exp, __FILE__, __LINE__) == kVDAssertBreak) { VDBREAK; } else ((void)0) VDASSERT_END
 
 	#define VDINLINEASSERT(exp)			((exp)||(VDAssertHelper<__LINE__>(#exp, __FILE__),false))
 	#define VDINLINEASSERTFALSE(exp)	((exp)&&(VDAssertHelper<__LINE__>("!("#exp")", __FILE__),true))

@@ -670,3 +670,40 @@ The new constexpr command factories contain no static local declarations.
 No aggregate `emplace_back`, intrinsic guards or native path semantics change.
 The added standalone fixture includes `stdafx.h` first. Source snapshots
 remain untouched; generated ROMs and listings live under `build/_scratch`.
+
+## Test30 local merge notes
+
+The test29 → test30 source delta modifies 116 files and adds eight, with
+no removals. Test30 archive SHA-256:
+`e151ce3f6a2e1df2747b0a7d94e313f39c0da89ab6689fc646f39370fdc6e263`.
+The three-way report is `syncing-with-upstream/reports/4.50-test29__to__4.50-test30/`.
+
+- Preserve the fork's VBXE initial raycast coordinates and snapshot fields.
+  They are still used by blit initialization, execution and restore.
+- Keep file-backed disk updates independent of the display name. Archive
+  and borrowed-stream views remain permanently read-only. Preserve the
+  original name for simulator loads that start with a borrowed stream.
+- The 5200 Hybrid cold reset copies into existing cartridge RAM. A bank is
+  already mapped into that allocation. RAMCart and SiDiCar writable images
+  and Telelink II EEPROM remain persistent across resets.
+- Preserve the portable formatting implementations when resyncing
+  `VDString.cpp`. POSIX `vsnprintf` may report a length beyond the buffer
+  after truncation. Each formatting attempt needs its own `va_list` copy.
+  Empty string spans can have null storage. Skip the C library calls when
+  their range is empty, including search, comparison and copy. The shared
+  string regression runs in Linux, Windows and macOS CI.
+- The new compatibility database includes diagnosis text and mapper hints.
+  SDL embeds the same compiled database and keeps the editor's extended
+  descriptions. Recompile older external engine databases from their editable
+  source in the compatibility database editor for the upstream v3 format.
+- Rebuilt both 850 firmware payloads with MADS and ATCompiler's
+  `makereloc` procedure. The SDL and headless resource tables now expose
+  them. Regenerated the embedded debugger help. The system kernel version
+  and ROM sources did not change.
+- The AVX2 dot-mask sampler keeps the subpixel advance and the fork's
+  AVX2+FMA dispatch check. The upstream NEON path is selected on ARM64.
+  SDL's display shaders keep their physical-pixel mask anchoring.
+
+No added constexpr locals require P2647. The new `emplace_back` calls use
+default construction, an already-built object or a non-aggregate type.
+The imported standalone string fixture includes `stdafx.h` first.

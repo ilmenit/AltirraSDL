@@ -41,9 +41,11 @@ int VDTextWToA(char *dst, int max_dst, const wchar_t *src, int max_src = -1);
 int VDTextAToW(wchar_t *dst, int max_dst, const char *src, int max_src = -1);
 
 VDStringA VDTextWToA(const wchar_t *src, int length = -1);
-VDStringA VDTextWToA(const VDStringW& sw);
+VDStringA VDTextWToA(const VDStringW& s);
+VDStringA VDTextWToA(const VDStringSpanW& s);
 VDStringW VDTextAToW(const char *src, int length = -1);
-VDStringW VDTextAToW(const VDStringA& sw);
+VDStringW VDTextAToW(const VDStringA& s);
+VDStringW VDTextAToW(const VDStringSpanA& s);
 
 // Convert wide chars to UTF-8.
 // Directly returns number of bytes emitted and indirectly returns number of source

@@ -186,6 +186,7 @@
 #define IDR_PRINTER_1020_PENDOWN        281
 #define IDR_PRINTER_1020_PENUP          282
 #define IDR_DBGBREAKPOINTS_ACCEL        283
+#define IDD_COMPATDB_EDITTAG            284
 #define IDI_DISK                        500
 #define IDI_TAPE                        501
 #define IDI_XEX                         502
@@ -1555,7 +1556,7 @@
 #ifdef APSTUDIO_INVOKED
 #ifndef APSTUDIO_READONLY_SYMBOLS
 #define _APS_NO_MFC                     1
-#define _APS_NEXT_RESOURCE_VALUE        284
+#define _APS_NEXT_RESOURCE_VALUE        285
 #define _APS_NEXT_COMMAND_VALUE         40843
 #define _APS_NEXT_CONTROL_VALUE         1432
 #define _APS_NEXT_SYMED_VALUE           113

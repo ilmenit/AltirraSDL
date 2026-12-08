@@ -43,11 +43,16 @@ const wchar_t *ATUICompatGetKnownTagDisplayName(ATCompatKnownTag knownTag) {
 		L"Requires writable disk",
 		L"Incompatible with floating data bus",
 		L"Cart: Use 5200 8K mapper",
-		L"Cart: Use 5200 one-chip 16K mapper",
 		L"Cart: Use 5200 two-chip 16K mapper",
+		L"Cart: Use 5200 one-chip 16K mapper",
 		L"Cart: Use 5200 32K mapper",
+		L"Cart: Use OSS 034M mapper",
+		L"Cart: Use OSS 043M mapper",
+		L"Cart: Use OSS M091 mapper",
 		L"Requires 60Hz (NTSC ANTIC)",
 		L"Requires 50Hz (PAL ANTIC)",
+		L"Program has a known serious bug",
+		L"Bad dump"
 	};
 
 	static_assert(vdcountof(kKnownTagNames) == (size_t)kATCompatKnownTagCount - 1);
@@ -61,7 +66,7 @@ const wchar_t *ATUICompatGetKnownTagDisplayName(ATCompatKnownTag knownTag) {
 
 class ATUIDialogCompatWarning final : public VDDialogFrameW32 {
 public:
-	ATUIDialogCompatWarning(const ATCompatDBTitle *title, const ATCompatKnownTag *tags, size_t numTags);
+	ATUIDialogCompatWarning(const ATCompatDBTitle *title, vdspan<const ATCompatFoundIssue> issues);
 
 private:
 	bool OnLoaded() override;
@@ -71,44 +76,80 @@ private:
 	void OnPause();
 	void OnIgnore();
 
-	const ATCompatKnownTag *mpTags;
-	const size_t mNumTags;
+	vdspan<const ATCompatFoundIssue> mIssues;
 	const ATCompatDBTitle *mpTitle;
+	bool mbCanAdjust = false;
 
 	VDUIProxyButtonControl mButtonAutoAdjust;
 	VDUIProxyButtonControl mButtonPause;
 	VDUIProxyButtonControl mButtonIgnore;
+	VDUIProxyRichEditControl mDiagnosisView;
 };
 
-ATUIDialogCompatWarning::ATUIDialogCompatWarning(const ATCompatDBTitle *title, const ATCompatKnownTag *tags, size_t numTags)
+ATUIDialogCompatWarning::ATUIDialogCompatWarning(const ATCompatDBTitle *title, vdspan<const ATCompatFoundIssue> issues)
 	: VDDialogFrameW32(IDD_COMPATIBILITY)
-	, mpTags(tags)
-	, mNumTags(numTags)
+	, mIssues(issues)
 	, mpTitle(title)
 {
 	mButtonAutoAdjust.SetOnClicked([this] { OnAutoAdjust(); });
 	mButtonPause.SetOnClicked([this] { OnPause(); });
 	mButtonIgnore.SetOnClicked([this] { OnIgnore(); });
+
+	for(const auto& issue : mIssues) {
+		if (ATCompatIsKnownTagFixableByConfig(issue.mKnownTag)) {
+			mbCanAdjust = true;
+			break;
+		}
+	}
 }
 
 bool ATUIDialogCompatWarning::OnLoaded() {
 	AddProxy(&mButtonAutoAdjust, IDC_AUTOADJUST);
 	AddProxy(&mButtonPause, IDC_PAUSE);
 	AddProxy(&mButtonIgnore, IDC_IGNORE);
+	AddProxy(&mDiagnosisView, IDC_DIAGNOSIS);
 
-	VDStringW text;
-	text.sprintf(L"The title \"%ls\" being booted has compatibility issues with current settings:\r\n\r\n",
-		VDTextU8ToW(VDStringSpanA(mpTitle->mName.c_str())).c_str());
+	mButtonAutoAdjust.SetVisible(mbCanAdjust);
 
-	for(size_t i = 0; i < mNumTags; ++i) {
-		text += L"\u00A0\u00A0\u00A0\u00A0\u25CF\u00A0";
-		text += ATUICompatGetKnownTagDisplayName(mpTags[i]);
-		text += L"\r\n";
+	VDStringW textw;
+	VDStringA rtf;
+
+	rtf = R"---({\rtf1\ansi\ansicpg1252 )---";
+
+	textw.sprintf(
+		mbCanAdjust
+			? L"The title \"%ls\" being booted has compatibility issues with current settings:"
+			: L"The title \"%ls\" being booted has compatibility issues:"
+		, VDTextU8ToW(VDStringSpanA(mpTitle->mName.c_str())).c_str()
+	);
+
+	mDiagnosisView.AppendEscapedRTF(rtf, textw.c_str());
+
+	rtf += "\\par ";
+	rtf += "\\par ";
+
+	rtf.append("{{\\*\\pn\\pnlvlblt\\pnindent0{\\pntxtb\\u183?}}\\fi-240\\li340 ");
+
+	for(const ATCompatFoundIssue& issue : mIssues) {
+		if (!issue.mExtendedDescription.empty())
+			mDiagnosisView.AppendEscapedRTF(rtf, issue.mExtendedDescription.c_str());
+		else
+			mDiagnosisView.AppendEscapedRTF(rtf, ATUICompatGetKnownTagDisplayName(issue.mKnownTag));
+
+		rtf += "\\par";
 	}
 
-	text += L"\r\nDo you want to automatically adjust emulation settings for better compatibility?";
+	rtf += "}";
 
-	SetControlText(IDC_DIAGNOSIS, text.c_str());
+	if (mbCanAdjust) {
+		rtf += "\\par ";
+		mDiagnosisView.AppendEscapedRTF(rtf, L"Do you want to automatically adjust emulation settings for better compatibility?");
+	}
+
+	rtf += "}";
+
+	mDiagnosisView.SetReadOnlyBackground();
+	mDiagnosisView.SetTextRTF(rtf.c_str());
 
 	SetFocusToControl(IDC_PAUSE);
 	return true;
@@ -127,6 +168,9 @@ void ATUIDialogCompatWarning::OnDataExchange(bool write) {
 }
 
 void ATUIDialogCompatWarning::OnAutoAdjust() {
+	if (!mbCanAdjust)
+		return;
+
 	OnDataExchange(true);
 	End(kATUICompatAction_AutoAdjust);
 }
@@ -143,8 +187,8 @@ void ATUIDialogCompatWarning::OnIgnore() {
 
 ///////////////////////////////////////////////////////////////////////////
 
-ATUICompatAction ATUIShowDialogCompatWarning(VDGUIHandle hParent, const ATCompatDBTitle *title, const ATCompatKnownTag *tags, size_t numTags) {
-	ATUIDialogCompatWarning dlg(title, tags, numTags);
+ATUICompatAction ATUIShowDialogCompatWarning(VDGUIHandle hParent, const ATCompatDBTitle *title, const ATCompatFoundIssue *issues, size_t numIssues) {
+	ATUIDialogCompatWarning dlg(title, vdspan(issues, numIssues));
 
 	return (ATUICompatAction)dlg.ShowDialog(hParent);
 }

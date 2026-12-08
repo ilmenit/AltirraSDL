@@ -42,6 +42,7 @@
     <ClCompile Include="source\TestSystem_Int128.cpp" />
     <ClCompile Include="source\TestSystem_Math.cpp" />
     <ClCompile Include="source\TestSystem_FastVector.cpp" />
+    <ClCompile Include="source\TestSystem_String.cpp" />
     <ClCompile Include="source\TestSystem_VecMath.cpp" />
     <ClCompile Include="source\TestSystem_Vector.cpp" />
     <ClCompile Include="source\TestSystem_Zip.cpp" />

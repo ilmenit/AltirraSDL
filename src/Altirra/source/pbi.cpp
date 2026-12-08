@@ -38,7 +38,7 @@ void ATPBIManager::Init(ATMemoryManager *memman, ATIRQController *irqc) {
 	handlers.mbPassReads = true;
 	handlers.mbPassWrites = true;
 	handlers.mpThis = this;
-	handlers.mpWriteHandler = OnControlWrite;
+	handlers.BindWriteHandler<&ATPBIManager::OnControlWrite>();
 	mpMemLayerPBISel = mpMemMan->CreateLayer(kATMemoryPri_PBISelect, handlers, 0xD1, 0x01);
 	mpMemMan->SetLayerName(mpMemLayerPBISel, "PBI shared select register");
 	mpMemMan->EnableLayer(mpMemLayerPBISel, kATMemoryAccessMode_CPUWrite, true);
@@ -48,8 +48,8 @@ void ATPBIManager::Init(ATMemoryManager *memman, ATIRQController *irqc) {
 	handlers2.mbPassReads = true;
 	handlers2.mbPassWrites = true;
 	handlers2.mpThis = this;
-	handlers2.mpDebugReadHandler = OnControlDebugRead;
-	handlers2.mpReadHandler = OnControlRead;
+	handlers2.BindDebugReadHandler<&ATPBIManager::OnControlDebugRead>();
+	handlers2.BindReadHandler<&ATPBIManager::OnControlRead>();
 	mpMemLayerPBIIRQ = mpMemMan->CreateLayer(kATMemoryPri_PBIIRQ, handlers2, 0xD1, 0x01);
 	mpMemMan->SetLayerName(mpMemLayerPBIIRQ, "PBI shared IRQ register");
 	mpMemMan->SetLayerModes(mpMemLayerPBIIRQ, kATMemoryAccessMode_0);
@@ -59,14 +59,17 @@ void ATPBIManager::Init(ATMemoryManager *memman, ATIRQController *irqc) {
 }
 
 void ATPBIManager::Shutdown() {
-	if (mpIRQController) {
-		mpIRQController->FreeIRQ(mPBIIRQ);
-		mpIRQController = nullptr;
-	}
-
 	if (mpSelDevice) {
 		mpSelDevice->SelectPBIDevice(false);
 		mpSelDevice = nullptr;
+	}
+
+	mDevices.clear();
+	mRawDevices.clear();
+
+	if (mpIRQController) {
+		mpIRQController->FreeIRQ(mPBIIRQ);
+		mpIRQController = nullptr;
 	}
 
 	if (mpMemLayerPBISel) {
@@ -108,6 +111,21 @@ void ATPBIManager::RemoveDevice(IATPBIDevice *dev) {
 	RebuildSelList();
 }
 
+void ATPBIManager::AddRawDevice(IATPBIRawDevice& dev) {
+	mRawDevices.push_back(&dev);
+
+	RebuildSelList();
+}
+
+void ATPBIManager::RemoveRawDevice(IATPBIRawDevice& dev) {
+	auto it = std::find(mRawDevices.begin(), mRawDevices.end(), &dev);
+
+	if (it != mRawDevices.end()) {
+		mRawDevices.erase(it);
+		RebuildSelList();
+	}
+}
+
 void ATPBIManager::DeselectSelf(IATPBIDevice *dev) {
 	if (mpSelDevice == dev)
 		Select(0);
@@ -145,6 +163,9 @@ void ATPBIManager::Select(uint8 selval) {
 
 	mSelRegister = selval;
 
+	for(IATPBIRawDevice *p : mRawDevices)
+		p->WritePBISelect(selval);
+
 	IATPBIDevice *sel = nullptr;
 
 	if (selval)
@@ -162,19 +183,21 @@ void ATPBIManager::Select(uint8 selval) {
 }
 
 uint8 ATPBIManager::ReadStatus() {
-	uint8 busData = mpMemMan->ReadFloatingDataBus();
-
-	for(auto *p : mDevices)
-		busData = p->ReadPBIStatus(busData, false);
-
-	return busData;
+	return InternalReadStatus(false);
 }
 
 uint8 ATPBIManager::DebugReadStatus() const {
+	return InternalReadStatus(true);
+}
+
+uint8 ATPBIManager::InternalReadStatus(bool debugOnly) const {
 	uint8 busData = mpMemMan->ReadFloatingDataBus();
 
+	for(auto *p : mRawDevices)
+		busData = p->ReadPBIStatus(busData, debugOnly);
+
 	for(auto *p : mDevices)
-		busData = p->ReadPBIStatus(busData, true);
+		busData = p->ReadPBIStatus(busData, debugOnly);
 
 	return busData;
 }
@@ -210,28 +233,29 @@ void ATPBIManager::RebuildSelList() {
 	}
 
 	const bool haveDevices = !mDevices.empty();
+	const bool haveRawDevices = !mRawDevices.empty();
 
-	mpMemMan->SetLayerModes(mpMemLayerPBISel, haveDevices ? kATMemoryAccessMode_W : kATMemoryAccessMode_0);
-	mpMemMan->SetLayerModes(mpMemLayerPBIIRQ, haveIrqDevices ? kATMemoryAccessMode_AR : kATMemoryAccessMode_0);
+	mpMemMan->SetLayerModes(mpMemLayerPBISel, haveRawDevices || haveDevices ? kATMemoryAccessMode_W : kATMemoryAccessMode_0);
+	mpMemMan->SetLayerModes(mpMemLayerPBIIRQ, haveRawDevices || haveIrqDevices ? kATMemoryAccessMode_AR : kATMemoryAccessMode_0);
 }
 
-sint32 ATPBIManager::OnControlDebugRead(void *thisptr, uint32 addr) {
+sint32 ATPBIManager::OnControlDebugRead(uint32 addr) const {
 	if (addr == 0xD1FF)
-		return ((ATPBIManager *)thisptr)->DebugReadStatus();
+		return DebugReadStatus();
 
 	return -1;
 }
 
-sint32 ATPBIManager::OnControlRead(void *thisptr, uint32 addr) {
+sint32 ATPBIManager::OnControlRead(uint32 addr) {
 	if (addr == 0xD1FF)
-		return ((ATPBIManager *)thisptr)->ReadStatus();
+		return ReadStatus();
 
 	return -1;
 }
 
-bool ATPBIManager::OnControlWrite(void *thisptr, uint32 addr, uint8 value) {
+bool ATPBIManager::OnControlWrite(uint32 addr, uint8 value) {
 	if (addr == 0xD1FF) {
-		((ATPBIManager *)thisptr)->Select(value);
+		Select(value);
 		return true;
 	}
 

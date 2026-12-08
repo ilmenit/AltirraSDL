@@ -7,6 +7,7 @@ This prerelease version:
    * AltirraOS: Math pack rewritten to better match standard math pack results and for TurboBasic XL compatibility.
    * Cartridge: The CAR header checksum is now ignored if it is zero.
    * Cartridge: The!Cart emulation now supports mode 37 (MegaCart 4M) from newest CPLD firmware.
+   * Cartridge: Added 5200 Ultimate SD cart's 512K Hybrid 8K/8K mode.
    * Cassette: Tape Control dialog is now resizable and has options to load/save/unload tapes.
    * Command Line: Added /cmd and /cmd1 switches for invoking UI commands from the command line.
    * Command Line: /adddevice and /setdevice can now take a 'parent' property to add or reconfigure child devices.
@@ -22,8 +23,12 @@ This prerelease version:
    * Debugger: ln command has options for specific read/write/execute symbol lookups.
    * Debugger: .vbxe_bl now has an option to raise the max blit list length.
    * Debugger: Debug display now has partial support for P/M graphics and mid-screen color changes.
+   * Debugger: Improved command alias support for escaping and parameter substitution.
+   * Debugger: Added bindable UI commands to run to next frame or vertical blank.
+   * Debugger: Added bindable UI commands for .customcmd1-5.
    * Devices: Added Karin Maxi Drive.
    * Devices: Add Device UI now has a checkbox to show all devices for browsing.
+   * Devices: Improved compatibility of built-in 850 handler relocator by matching zero page usage.
    * Disk: Added option to reinterleave disks to 815 16:1 DD interleave.
    * Disk: Added support for MyDOS virtual disks with larger than single density capacity.
    * Disk: Added support for SpartaDOS virtual disks with 256 byte sectors.
@@ -57,6 +62,7 @@ This prerelease version:
    * Cartridge: Added DCart to cartridge type autodetection list.
    * Cartridge: Fixed SDX 64K derived cartridge types to allow bank switching by CCTL reads.
    * Cartridge: Fixed Telelink II cartridge EEPROM to only respond at $9000-9FFF.
+   * Cartridge: Cartridge RAM is now cleared on cold start.
    * Command Line: Fixed 5200 cartridges not loading if passed on the command line without /cart.
    * CPU: 65C816 COP now resets program bank correctly in emulation mode.
    * CPU: Fixed spurious interrupts after SEI in 65C816 native mode.
@@ -70,6 +76,7 @@ This prerelease version:
    * Devices: Fixed Rapidus $4000-7FFF fast read shadow not toggling reliably on PORTB extended RAM accesses.
    * Devices: Standard device emulators now support SIO timeouts where implemented by the original devices.
    * Devices: Fixed erroneous control signal inputs on 850 full emulation serial port 1.
+   * Devices: MIO can now coexist with U1MB PBI ID 0 or 6.
    * Disk: Adjusted XF551 style high speed timing on generic emulation profile and split XF551/USD high speed timings.
    * Disk: Standard disk emulator now turns on motor on disk change for 1050 and Indus GT profiles to emulate density detection.
    * Disk: Fixed Percom AT-88/AT-88SPD not saving 1795 FDC setting.
@@ -81,6 +88,7 @@ This prerelease version:
    * Display: Fixed artifacting and filtering modes not being updated properly when using the toggle NTSC/PAL buttons.
    * HDevice: Fixed a crash when write errors occurred during close operation.
    * HDevice: Fixed matching of filenames with no extension in long filename mode.
+   * Input: Fixed an issue with 5200 top button sticking after Shift+F5 cold reset with default controller input map.
    * Printer: Fixed extraneous blank line on 825, 1025, and 1029 when printing an exactly full line.
    * Printer: Improved accuracy of 1020 command parsing and plot behavior.
    * Printer: Fixed crash when printing long underlined lines on a 1029.

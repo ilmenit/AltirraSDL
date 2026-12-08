@@ -98,7 +98,7 @@ static const VDStringW& GetConfigPath() {
 static IVDRegistryProvider *g_pRegistryProvider;
 static VDRegistryProviderMemory *g_pMemoryProvider;
 
-VDString VDRegistryAppKey::s_appbase;
+VDStringA VDRegistryAppKey::s_appbase;
 
 IVDRegistryProvider *VDGetDefaultRegistryProvider() {
 	// Create the memory provider once and load persisted settings into it

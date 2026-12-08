@@ -84,6 +84,9 @@ struct ATDBString {
 	}
 
 	bool validate(const void *base, size_t len) const {
+		if (mOffset == 1)
+			return true;
+
 		uintptr p = (uintptr)&mOffset + (uintptr)mOffset;
 		uintptr offset = p - (uintptr)base;
 
@@ -99,9 +102,14 @@ struct ATCompatDBTag {
 	ATDBString mKey;
 };
 
+struct ATCompatDBTagRef {
+	uint32 mTagIndex;
+	ATDBString mExtendedDescription;
+};
+
 struct ATCompatDBTitle {
 	ATDBString mName;
-	ATDBVector<uint32> mTagIds;
+	ATDBVector<ATCompatDBTagRef> mTagRefs;
 };
 
 enum ATCompatRuleType {
@@ -147,7 +155,7 @@ struct ATCompatDBHeader {
 	ATDBVector<ATCompatDBAlias> mAliasTable;
 	ATDBVector<ATCompatDBTitle> mTitleTable;
 	ATDBVector<ATCompatDBTag> mTagTable;
-	ATDBVector<uint32> mTagIdTable;
+	ATDBVector<ATCompatDBTagRef> mTagRefTable;
 	ATDBVector<char> mCharTable;
 	ATDBVector<uint32> mLargeRuleDataTable;
 
@@ -179,13 +187,19 @@ enum ATCompatKnownTag {
 	kATCompatKnownTag_Cart520016KTwoChip,
 	kATCompatKnownTag_Cart520016KOneChip,
 	kATCompatKnownTag_Cart520032K,
+	kATCompatKnownTag_Cart_OSS_034M,
+	kATCompatKnownTag_Cart_OSS_043M,
+	kATCompatKnownTag_Cart_OSS_M091,
 	kATCompatKnownTag_60Hz,
 	kATCompatKnownTag_50Hz,
+	kATCompatKnownTag_ProgramSeriousBug,
+	kATCompatKnownTag_BadDump,
 	kATCompatKnownTagCount,	
 };
 
 ATCompatKnownTag ATCompatGetKnownTagByKey(const char *s);
 const char *ATCompatGetKeyForKnownTag(ATCompatKnownTag knownTag);
+bool ATCompatIsKnownTagFixableByConfig(ATCompatKnownTag knownTag);
 
 class ATCompatDBView {
 public:

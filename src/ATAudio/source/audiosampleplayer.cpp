@@ -441,15 +441,13 @@ bool ATAudioSamplePlayer::WriteAsyncAudio(const ATAudioAsyncMixInfo& mixInfo) {
 					newSrcSubOffset = (uint32)srcSampleDelayLo;
 				}
 
-				VDASSERT(newSrcOffset < srcLen);
-
 				if (newSrcOffset) {
 					// if looping is enabled, wrap offset within loop
 					if (s->mbLooping)
 						newSrcOffset %= s->mLength;
 
 					// if we skipped everything, skip the sound -- this can happen if it only has
-					// a fractional sample left
+					// a fractional sample left or there was a gap in mixing
 					if (srcLen && newSrcOffset >= srcLen) {
 						soundExpired = true;
 						continue;

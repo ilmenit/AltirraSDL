@@ -22,11 +22,13 @@
 
 ATConfigVarInt32 g_ATCVCartType_MaxFlash128KMyIDE("cart.cartype.maxflash128k_myide", 0);
 ATConfigVarInt32 g_ATCVCartType_BountyBob5200Alt("cart.cartype.bb5200_alt", 0);
+ATConfigVarInt32 g_ATCVCartType_5200UltSDHybrid512K("cart.cartype.5200ultsd_hyb_512k", 0);
 
 ATCartridgeMode ATGetCartridgeModeForMapper(int mapper) {
 	if (mapper) {
 		if (mapper == g_ATCVCartType_MaxFlash128KMyIDE	) return kATCartridgeMode_MaxFlash_128K_MyIDE;
 		if (mapper == g_ATCVCartType_BountyBob5200Alt	) return kATCartridgeMode_BountyBob5200Alt;
+		if (mapper == g_ATCVCartType_5200UltSDHybrid512K) return kATCartridgeMode_5200_UltSD_Hybrid_512K;
 	}
 
 	switch(mapper) {
@@ -281,6 +283,8 @@ int ATGetCartridgeMapperForMode(ATCartridgeMode mode, uint32 size) {
 
 		case kATCartridgeMode_JRC6_64K:					return 160;
 
+		case kATCartridgeMode_5200_UltSD_Hybrid_512K:	return g_ATCVCartType_5200UltSDHybrid512K;
+
 		default:
 			return 0;
 	}
@@ -301,6 +305,7 @@ bool ATIsCartridge5200Mode(ATCartridgeMode cartmode) {
 		case kATCartridgeMode_5200_512K_32KBanks:
 		case kATCartridgeMode_BountyBob5200:
 		case kATCartridgeMode_BountyBob5200Alt:
+		case kATCartridgeMode_5200_UltSD_Hybrid_512K:
 			cartIs5200 = true;
 			break;
 	}
@@ -426,6 +431,7 @@ uint32 ATGetImageSizeForCartridgeType(ATCartridgeMode mode) {
 		case kATCartridgeMode_JAtariCart_512K:		return 0x80000;
 		case kATCartridgeMode_JAtariCart_1024K:		return 0x100000;
 		case kATCartridgeMode_DCart:				return 0x80000;
+		case kATCartridgeMode_5200_UltSD_Hybrid_512K:		return 0x80000;
 
 		default:
 			return 0;

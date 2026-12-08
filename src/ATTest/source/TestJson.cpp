@@ -258,10 +258,12 @@ namespace {
 		return VerifyParseFail(str, strlen(str));
 	}
 
+	[[maybe_unused]]
 	bool VerifyParseFail(const char8_t *str) {
 		return VerifyParseFail((const char *)str, std::char_traits<char8_t>::length(str) * sizeof(char8_t));
 	}
 
+	[[maybe_unused]]
 	bool VerifyParseFail(const char16_t *str) {
 		return VerifyParseFail((const char *)str, std::char_traits<char16_t>::length(str) * sizeof(char16_t));
 	}

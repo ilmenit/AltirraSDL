@@ -227,25 +227,43 @@
         warmstart .warmreset   Warm-reset the simulation
         help      .help        Display command help
 
-^ ac, al, as  Manage command aliases
+^ ac, al  Manage command aliases
 > ac   Clear all command aliases
 > al   List command aliases
-> as   Set or unset command alias
 
-    Set, clear, or list aliases for debugger commands.
-    
+    Clear, or list aliases for debugger commands.
+
         ac                    (Clear all aliases)
         al                    (List aliases)
-        as <alias> <command>  (Set an alias)
+
+    To access the ac or al commands if an alias has been set for those names,
+    prefix it with a backtick: `ac.
+
+    See also: as (set or clear command aliases), ap (add command alias pattern)
+
+> as   Set or unset command alias
+
+    Set or clear aliases for debugger commands.
+
+        as <alias> <command> [<args>...]   (Set an alias)
         as <alias>            (Unset an alias)
         
     Allows you to set alternate name aliases for commands. If an alias is set
     with the same name as a standard debugger command, the alias takes
     precedence. An alias always redirects to a standard command; an alias
     cannot point to another alias.
+
+    If additional arguments are specified, those arguments passed through to
+    the aliased command.
+
+    To create an alias that takes arguments, use the ap (add command alias
+    pattern) command.
     
     To access a command that is blocked by an alias, prefix the command name
     with a backtick (`).
+
+    See also: ac (clear all aliases), al (list aliases), ap (add command
+    alias pattern).
 
 + ap   Add command alias pattern
 
@@ -290,6 +308,11 @@
            Matches the command "foo" with exactly two arguments and the second
            argument prefixed with L, and executes "bar" with the second
            argument stripped of its prefix.
+
+        ap "foo %1 %2" \"bar \"%1.%2\""
+
+           Matches the command "foo" with exactly two arguments and executes
+           the command "bar" with the two combined into a quoted string.
            
     See also: ac, al, as
 
@@ -1498,6 +1521,22 @@
 
     Displays the status of a custom device, including global variables and
     thread call stacks.
+
+^ .customcmd1-5     UI-bindable custom command aliases
++ .customcmd1       UI-bindable custom command alias
+
+    Reserved command name for custom UI-bindable command aliases.
+
+      .customcmd1
+      ...
+      .customcmd5
+
+    These commands are not implemented by the debugger, but are reserved for
+    command aliases set by the as/ap commands. The UI commands
+    Debug.CustomCommand1 through Debug.CustomCommand5 can in turn invoke these
+    command aliases, and can be bound to keyboard shortcuts.
+
+    See also: as, ap
 
 + .devices     List attached devices
 

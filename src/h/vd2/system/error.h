@@ -34,6 +34,7 @@
 #include <exception>
 #include <type_traits>
 #include <vd2/system/vdtypes.h>
+#include <vd2/system/vdstring_common.h>
 
 class VDException;
 
@@ -42,9 +43,6 @@ using VDExceptionPostContext = struct HWND__ *;
 #else
 using VDExceptionPostContext = void *;
 #endif
-
-template<typename T>
-concept VDPrintfCompatible = (std::is_arithmetic_v<std::decay_t<T>> || std::is_pointer_v<std::decay_t<T>> || std::is_enum_v<std::decay_t<T>>);
 
 ///////////////////////////////////////////////////////////////////////////
 //	VDException
@@ -66,7 +64,7 @@ public:
 
 	template<typename... Args>
 	VDException(const char *format, Args&& ...args) {
-		constexpr bool validParams = (VDPrintfCompatible<Args> && ...);
+		constexpr bool validParams = (VDPrintfArgCompatible<Args> && ...);
 
 		if constexpr(validParams)
 			setf(format, std::forward<Args>(args)...);
@@ -76,7 +74,7 @@ public:
 
 	template<typename... Args>
 	VDException(const wchar_t *format, Args&& ...args) {
-		constexpr bool validParams = (VDPrintfCompatible<Args> && ...);
+		constexpr bool validParams = (VDPrintfArgCompatible<Args> && ...);
 
 		if constexpr(validParams)
 			wsetf(format, std::forward<Args>(args)...);

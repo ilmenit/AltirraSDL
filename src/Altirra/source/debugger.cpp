@@ -176,8 +176,8 @@ int ATDebuggerParseArgv(const char *s, vdfastvector<char>& tempstr, vdfastvector
 	return (int)argc;
 }
 
-void ATDebuggerSerializeArgv(VDStringA& dst, int argc, const char *const *argv) {
-	for(int i=0; i<argc; ++i) {
+void ATDebuggerSerializeArgv(VDStringA& dst, size_t argc, const char *const *argv) {
+	for(size_t i=0; i<argc; ++i) {
 		if (i)
 			dst += ' ';
 
@@ -273,8 +273,8 @@ public:
 	void Run(ATDebugSrcMode sourceMode) override;
 	void RunTraced() override;
 	void RunToScanline(int scan);
-	void RunToVBI();
-	void RunToEndOfFrame(bool quiet = false);
+	void RunToVBI() override;
+	void RunToEndOfFrame(bool quiet = false) override;
 	void RunCycles(uint32 cycles);
 	void StepInto(ATDebugSrcMode sourceMode, const ATDebuggerStepRange *stepRanges = NULL, uint32 stepRangeCount = 0) override;
 	void StepOver(ATDebugSrcMode sourceMode, const ATDebuggerStepRange *stepRanges = NULL, uint32 stepRangeCount = 0) override;
@@ -468,9 +468,14 @@ public:
 
 	void DefineCommands(const ATDebuggerCmdDef *defs, size_t numDefs) override;
 
+	struct AliasInfo {
+		VDStringA mArgsPattern;
+		VDStringA mResultPattern;
+	};
+
 	bool IsCommandAliasPresent(const char *alias) const override;
-	bool MatchCommandAlias(const char *alias, const char *const *argv, int argc, vdfastvector<char>& tempstr, vdfastvector<const char *>& argptrs) const;
-	const char *GetCommandAlias(const char *alias, const char *args) const override;
+	bool MatchCommandAlias(const char *alias, vdspan<const char *> args, vdfastvector<char>& tempstr, vdfastvector<const char *>& argptrs) const;
+	const AliasInfo *GetCommandAlias(const char *alias, const char *args) const;
 	void SetCommandAlias(const char *alias, const char *args, const char *command) override;
 	void ListCommandAliases() override;
 	void ClearCommandAliases() override;
@@ -757,12 +762,12 @@ protected:
 	std::deque<VDStringA> mCommandQueue;
 
 	struct AliasSorter;
-	typedef vdvector<std::pair<VDStringA, VDStringA> > AliasList;
+	typedef vdvector<AliasInfo> AliasList;
 
 	typedef vdhashmap<VDStringA, AliasList, vdhash<VDStringA>, vdstringpred> Aliases;
 	Aliases mAliases;
 
-	typedef vdhashmap<VDStringA, void (*)(ATDebuggerCmdParser&)> Commands;
+	typedef vdhashmap<VDStringA, void (*)(ATDebuggerCmdParser&), vdhash<VDStringA>, vdstringpred> Commands;
 	Commands mCommands;
 
 	typedef std::deque<VDStringA> OnExeCmds;
@@ -1541,7 +1546,7 @@ uint32 ATDebugger::SetConditionalBreakpoint(ATDebugExpNode *exp0, const char *co
 		sint32 v;
 
 		if (exp->Evaluate(v, ATDebugExpEvalContext())) {
-			VDString s;
+			VDStringA s;
 
 			exp->ToString(s);
 
@@ -2538,7 +2543,7 @@ void ATDebugger::DumpState(bool verbose, const ATCPUExecState *state) {
 			state = &tstate;
 		}
 
-		VDString s;
+		VDStringA s;
 
 		// The target may be time skewed, so we have to emit the timestamp ourselves.
 		ATCPUTimestampDecoder timestamp = g_sim.GetTimestampDecoder();
@@ -4111,53 +4116,50 @@ bool ATDebugger::IsCommandAliasPresent(const char *alias) const {
 	return mAliases.find_as(alias) != mAliases.end();
 }
 
-bool ATDebugger::MatchCommandAlias(const char *alias, const char *const *argv, int argc, vdfastvector<char>& tempstr, vdfastvector<const char *>& argptrs) const {
+bool ATDebugger::MatchCommandAlias(const char *alias, vdspan<const char *> args, vdfastvector<char>& tempstr, vdfastvector<const char *>& argptrs) const {
 	Aliases::const_iterator it = mAliases.find_as(alias);
 
 	if (it == mAliases.end())
 		return false;
 
-	AliasList::const_iterator it2(it->second.begin()), it2End(it->second.end());
+	VDStringSpanA patargs[10];
 
-	VDStringRefA patargs[10];
-
-	for(; it2 != it2End; ++it2) {
-		VDStringRefA argpat(it2->first.c_str());
-		VDStringRefA pattoken;
+	for(const auto& aliasInfo : it->second) {
+		VDStringSpanA argpat(aliasInfo.mArgsPattern.c_str());
+		VDStringSpanA pattoken;
 
 		uint32 patargsvalid = 0;
-		const char *const *wildargs = NULL;
+		vdspan<const char *> argsLeft = args;
+		vdspan<const char *> wildargs;
 
-		int patidx = 0;
 		bool valid = true;
 
 		while(!argpat.empty()) {
 			if (!argpat.split(' ', pattoken)) {
 				pattoken = argpat;
-				argpat.clear();
+				argpat = {};
 			}
 
 			// check for wild pattern
 			if (pattoken == "%*") {
-				wildargs = argv + patidx;
-				patidx = argc;
+				wildargs = argsLeft;
+				argsLeft = {};
 				break;
 			}
 
 			// check for insufficient arguments
-			if (patidx >= argc) {
+			if (argsLeft.empty()) {
 				valid = false;
 				break;
 			}
 
 			// match pattern
-			VDStringRefA::const_iterator itPatToken(pattoken.begin()), itPatTokenEnd(pattoken.end());
-			const char *s = argv[patidx];
+			const char *s = argsLeft.front();
+			argsLeft = argsLeft.subspan(1);
 
 			bool percent = false;
-			while(itPatToken != itPatTokenEnd) {
-				char c = *itPatToken++;
 
+			for(char c : pattoken) {
 				if (c == '%') {
 					percent = !percent;
 
@@ -4167,7 +4169,7 @@ bool ATDebugger::MatchCommandAlias(const char *alias, const char *const *argv, i
 					if (c >= '0' && c <= '9') {
 						patargsvalid |= 1 << (c - '0');
 
-						patargs[c - '0'] = s;
+						patargs[c - '0'] = VDStringSpanA(s);
 						percent = false;
 						break;
 					} else {
@@ -4189,35 +4191,31 @@ bool ATDebugger::MatchCommandAlias(const char *alias, const char *const *argv, i
 
 			if (!valid)
 				break;
-
-			++patidx;
 		}
 
 		// check for extra args
-		if (argc != patidx)
+		if (!argsLeft.empty())
 			continue;
 
 		if (!valid)
 			continue;
 
 		// We have a match -- apply result template.
-		VDStringRefA tmpl(it2->second.c_str());
-		VDStringRefA tmpltoken;
-
 		vdfastvector<int> argoffsets;
+		vdfastvector<const char *> resultArgs;
+		vdfastvector<char> tempResultStr;
+		ATDebuggerParseArgv(aliasInfo.mResultPattern.c_str(), tempResultStr, resultArgs);
 
-		while(!tmpl.empty()) {
-			if (!tmpl.split(' ', tmpltoken)) {
-				tmpltoken = tmpl;
-				tmpl.clear();
-			}
+		for(const char *tmplarg : resultArgs) {
+			if (!tmplarg)
+				break;
+
+			VDStringSpanA tmpltoken(tmplarg);
 
 			if (tmpltoken == "%*") {
-				if (wildargs) {
-					while(const char *arg = *wildargs++) {
-						argoffsets.push_back((int)tempstr.size());
-						tempstr.insert(tempstr.end(), arg, arg + strlen(arg) + 1);
-					}
+				for(const char *arg : wildargs) {
+					argoffsets.push_back((int)tempstr.size());
+					tempstr.insert(tempstr.end(), arg, arg + strlen(arg) + 1);
 				}
 
 				continue;
@@ -4225,29 +4223,24 @@ bool ATDebugger::MatchCommandAlias(const char *alias, const char *const *argv, i
 
 			argoffsets.push_back((int)tempstr.size());
 
-			VDStringRefA::const_iterator itTmplToken(tmpltoken.begin()), itTmplTokenEnd(tmpltoken.end());
-
 			bool percent = false;
-			for(; itTmplToken != itTmplTokenEnd; ++itTmplToken) {
-				char c = *itTmplToken;
 
-				if (c == '%') {
-					percent = !percent;
-
-					if (percent)
-						continue;
-				}
-
+			for(char c : tmpltoken) {
 				if (percent) {
+					percent = false;
+
 					if (c >= '0' && c <= '9') {
 						int idx = c - '0';
 
 						if (patargsvalid & (1 << idx)) {
-							const VDStringRefA& insarg = patargs[idx];
+							const VDStringSpanA& insarg = patargs[idx];
 							tempstr.insert(tempstr.end(), insarg.begin(), insarg.end());
 						}
-					}
 
+						continue;
+					}
+				} else if (c == '%') {
+					percent = true;
 					continue;
 				}
 
@@ -4259,14 +4252,11 @@ bool ATDebugger::MatchCommandAlias(const char *alias, const char *const *argv, i
 
 		argptrs.reserve(argoffsets.size() + 1);
 
-		for(vdfastvector<int>::const_iterator itOff(argoffsets.begin()), itOffEnd(argoffsets.end());
-			itOff != itOffEnd;
-			++itOff)
-		{
-			argptrs.push_back(tempstr.data() + *itOff);
+		for(int argoffset : argoffsets) {
+			argptrs.push_back(tempstr.data() + argoffset);
 		}
 
-		argptrs.push_back(NULL);
+		argptrs.push_back(nullptr);
 
 		return true;
 	}
@@ -4275,17 +4265,15 @@ bool ATDebugger::MatchCommandAlias(const char *alias, const char *const *argv, i
 	return true;
 }
 
-const char *ATDebugger::GetCommandAlias(const char *alias, const char *args) const {
-	Aliases::const_iterator it = mAliases.find_as(alias);
+const ATDebugger::AliasInfo *ATDebugger::GetCommandAlias(const char *alias, const char *args) const {
+	auto it = mAliases.find_as(alias);
 
 	if (it == mAliases.end())
 		return NULL;
 
-	AliasList::const_iterator it2(it->second.begin()), it2End(it->second.end());
-
-	for(; it2 != it2End; ++it2) {
-		if (it2->first == args)
-			return it2->second.c_str();
+	for(const auto& info : it->second) {
+		if (info.mArgsPattern == args)
+			return &info;
 	}
 
 	return NULL;
@@ -4296,19 +4284,19 @@ void ATDebugger::SetCommandAlias(const char *alias, const char *args, const char
 		Aliases::iterator it(mAliases.insert_as(alias).first);
 
 		if (args) {
-			AliasList::iterator it2(it->second.begin()), it2End(it->second.end());
-
-			for(; it2 != it2End; ++it2) {
-				if (it2->first == args)
+			for(AliasInfo& info : it->second) {
+				if (info.mArgsPattern == args) {
+					info.mResultPattern = command;
 					return;
+				}
 			}
-
-			it->second.push_back(AliasList::value_type(VDStringA(args), VDStringA(command)));
 		} else {
-			it->second.resize(1);
-			it->second.back().first = "%*";
-			it->second.back().second = command;
+			it->second.clear();
 		}
+
+		AliasInfo& info = it->second.emplace_back();
+		info.mArgsPattern = args ? args : "%*";
+		info.mResultPattern = command;
 	} else {
 		Aliases::iterator it(mAliases.find_as(alias));
 
@@ -4317,7 +4305,7 @@ void ATDebugger::SetCommandAlias(const char *alias, const char *args, const char
 				AliasList::iterator it2(it->second.begin()), it2End(it->second.end());
 
 				for(; it2 != it2End; ++it2) {
-					if (it2->first == args) {
+					if (it2->mArgsPattern == args) {
 						it->second.erase(it2);
 
 						if (it->second.empty())
@@ -4367,16 +4355,16 @@ void ATDebugger::ListCommandAliases() {
 	{
 		const AliasList& al = *it->second;
 
-		for(AliasList::const_iterator it2(al.begin()), it2End(al.end()); it2 != it2End; ++it2) {
+		for(auto it2 = al.begin(), it2End = al.end(); it2 != it2End; ++it2) {
 			s = it->first;
 			s += ' ';
-			s += it2->first;
+			s += it2->mArgsPattern;
 
 			if (s.size() < 10)
 				s.resize(10, ' ');
 
 			s += " -> ";
-			s += it2->second;
+			s += it2->mResultPattern;
 			s += '\n';
 
 			ATConsoleWrite(s.c_str());
@@ -5597,6 +5585,10 @@ const char *ATDebuggerCmdParser::GetNextArgument() {
 	return s;
 }
 
+vdspan<const char * const> ATDebuggerCmdParser::GetRemainingArguments() const {
+	return mArgs;
+}
+
 ATDebuggerCmdParser& ATDebuggerCmdParser::operator>>(ATDebuggerCmdSwitch& sw) {
 	for(Args::iterator it(mArgs.begin()), itEnd(mArgs.end()); it != itEnd; ++it) {
 		const char *s = *it;
@@ -6172,7 +6164,7 @@ ATDebuggerCmdParser& ATDebuggerCmdParser::operator>>(int) {
 }
 
 void ATDebuggerSerializeArgv(VDStringA& dst, const ATDebuggerCmdParser& parser) {
-	ATDebuggerSerializeArgv(dst, (int)parser.GetArgumentCount(), parser.GetArguments());
+	ATDebuggerSerializeArgv(dst, parser.GetArgumentCount(), parser.GetArguments());
 
 }
 
@@ -13425,17 +13417,29 @@ void ATConsoleCmdAliasSet(ATDebuggerCmdParser& parser) {
 	ATDebuggerCmdName alias(true);
 	ATDebuggerCmdName command(false);
 
-	parser >> alias >> command >> 0;
+	parser >> alias >> command;
 
 	if (!IsValidAliasName(*alias))
 		throw MyError("Invalid alias name: %s\n", alias->c_str());
 
 	const bool existing = g_debugger.IsCommandAliasPresent(alias->c_str());
 
-	VDStringA aliascmd(command->c_str());
-	aliascmd += " %*";
-
 	if (command.IsValid()) {
+		const auto& resultArgs = parser.GetRemainingArguments();
+		VDStringA aliascmd = *command;
+
+		if (aliascmd.size() >= 2 && aliascmd.starts_with('"') && aliascmd.ends_with('"')) {
+			aliascmd.pop_back();
+			aliascmd.erase(aliascmd.begin());
+		}
+
+		if (resultArgs.empty())
+			aliascmd += " %*";
+		else {
+			aliascmd += " ";
+			ATDebuggerSerializeArgv(aliascmd, resultArgs.size(), resultArgs.data());
+		}
+
 		g_debugger.SetCommandAlias(alias->c_str(), NULL, aliascmd.c_str());
 
 		ATConsolePrintf(existing ? "Redefined alias: %s.\n" : "Defined alias: %s.\n", alias->c_str());
@@ -13454,12 +13458,12 @@ void ATConsoleCmdAliasPattern(ATDebuggerCmdParser& parser) {
 
 	parser >> aliaspat >> aliastmpl >> 0;
 
-	VDStringRefA patname;
-	VDStringRefA patargs(*aliaspat);
+	VDStringSpanA patname;
+	VDStringSpanA patargs(*aliaspat);
 
 	if (!patargs.split(' ', patname)) {
 		patname = patargs;
-		patargs.clear();
+		patargs = {};
 	}
 
 	VDStringA alias(patname);
@@ -13591,7 +13595,7 @@ void ATConsoleExecuteCommand(const char *s, bool echo) {
 		vdfastvector<char> tempstr2;
 		vdfastvector<const char *> argptrs2;
 
-		if (g_debugger.MatchCommandAlias(cmd, argv+1, argc-1, tempstr2, argptrs2)) {
+		if (g_debugger.MatchCommandAlias(cmd, vdspan(argv+1, argc-1), tempstr2, argptrs2)) {
 			if (argptrs2.empty()) {
 				ATConsolePrintf("Incorrect parameters for alias '%s'.\n", cmd);
 				return;

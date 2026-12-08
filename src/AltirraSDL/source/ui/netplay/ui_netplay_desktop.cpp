@@ -1531,10 +1531,10 @@ namespace {
 
 	static const SDL_DialogFileFilter kAddOfferFilters[] = {
 		{ "Game images",
-		  "atr;xex;bin;car;rom;a52;a8s;exe;com;ucf;pro;xfd;atx;dcm;zip;cas" },
+		  "atr;xex;bin;car;rom;a52;hyb;a8s;exe;com;ucf;pro;xfd;atx;dcm;zip;cas" },
 		{ "Disk images", "atr;xfd;atx;dcm;pro" },
 		{ "Executables", "xex;exe;com;ucf;a8s" },
-		{ "Cartridges",  "bin;car;rom;a52" },
+		{ "Cartridges",  "bin;car;rom;a52;hyb" },
 		{ "Cassette",    "cas" },
 		{ "All files",   "*" },
 	};

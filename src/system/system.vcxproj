@@ -127,6 +127,13 @@
     <ClInclude Include="..\h\vd2\system\vdstl_ilist.h" />
     <ClInclude Include="..\h\vd2\system\vdstl_span.h" />
     <ClInclude Include="..\h\vd2\system\vdstl_structex.h" />
+    <ClInclude Include="..\h\vd2\system\vdstring_common.h" />
+    <ClInclude Include="..\h\vd2\system\vdstring_common_narrow.h" />
+    <ClInclude Include="..\h\vd2\system\vdstring_narrow.h" />
+    <ClInclude Include="..\h\vd2\system\vdstring_span_narrow.h" />
+    <ClInclude Include="..\h\vd2\system\vdstring_common_wide.h" />
+    <ClInclude Include="..\h\vd2\system\vdstring_span_wide.h" />
+    <ClInclude Include="..\h\vd2\system\vdstring_wide.h" />
     <ClInclude Include="..\h\vd2\system\vecmath.h" />
     <ClInclude Include="..\h\VD2\system\strutil.h" />
     <ClInclude Include="..\h\VD2\system\text.h" />

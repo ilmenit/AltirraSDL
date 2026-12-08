@@ -435,6 +435,8 @@ public:
 	inline void Transfer(const char *key, const double *p);
 	inline void Transfer(const char *key, const VDStringSpanA *p);
 	inline void Transfer(const char *key, const VDStringSpanW *p);
+	inline void Transfer(const char *key, const VDStringA *p);
+	inline void Transfer(const char *key, const VDStringW *p);
 
 	template<typename T> requires std::is_convertible_v<T *, const IATSerializable *>
 	void Transfer(const char *key, T *const *p) {
@@ -602,6 +604,8 @@ template<> void ATSerializer::Write<double>(const char *key, double v);
 template<> void ATSerializer::Write<ATSerializationObjectId>(const char *key, ATSerializationObjectId v);
 template<> void ATSerializer::Write<const VDStringSpanA&>(const char *key, const VDStringSpanA& v);
 template<> void ATSerializer::Write<const VDStringSpanW&>(const char *key, const VDStringSpanW& v);
+template<> void ATSerializer::Write<const VDStringA&>(const char *key, const VDStringA& v);
+template<> void ATSerializer::Write<const VDStringW&>(const char *key, const VDStringW& v);
 
 template<typename T>
 void ATSerializer::WriteEnum(const char *key, T v) {
@@ -610,6 +614,8 @@ void ATSerializer::WriteEnum(const char *key, T v) {
 
 inline void ATSerializer::Transfer(const char *key, const VDStringSpanA *p) { Write<const VDStringSpanA&>(key, *p); }
 inline void ATSerializer::Transfer(const char *key, const VDStringSpanW *p) { Write<const VDStringSpanW&>(key, *p); }
+inline void ATSerializer::Transfer(const char *key, const VDStringA *p) { Write<const VDStringA&>(key, *p); }
+inline void ATSerializer::Transfer(const char *key, const VDStringW *p) { Write<const VDStringW&>(key, *p); }
 inline void ATSerializer::Transfer(const char *key, const bool *p) { Write(key, *p); }
 inline void ATSerializer::Transfer(const char *key, const uint8 *p) { Write(key, *p); }
 inline void ATSerializer::Transfer(const char *key, const sint8 *p) { Write(key, *p); }

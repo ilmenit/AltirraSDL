@@ -25,12 +25,18 @@ siov = $e459
 KnownRTS = $e4c0
 
 ;==========================================================================
-
-		org		$00ea
+; Page zero usage
+;
+; Notes:
+;	- Ice-T is sensitive to page zero usage when it loads RS232.COM as
+;	  part of startup. We now mimic the behavior of the original handler,
+;	  which modifies $80/81 as part of its startup.
+;
+		org		$0080
 		opt		o-
-relocad	dta		a(0)		;this has to be at $EA (nop)
-basead	dta		a(0)
+relocad	dta		a(0)
 
+;==========================================================================
 		org		$0500
 		opt		o+h-f+
 
@@ -80,18 +86,19 @@ dl_ok:
 		;relocate high bytes
 		_ASSERT	((FetchDest ^ GetByte)&$ff00)==0, "fetch routines must be in the same page"
 		mva		#<GetByte Relocate.fetch_routine
-		lda		#{nop}
+		lda		#{bit $00}
 		sta		Relocate.lo_write_op
 		jsr		Relocate
 		
 		;execute init
-		jmp		(basead)
+		jmp		0
+basead = *-2
 
 ;==========================================================================
 ; Apply relocations.
 ;
 ; Inputs:
-;	X = 0 for low/word relocations, 2 for high byte relocations
+;	X = 0
 ;	Y = 1
 ;
 ; Outputs:
@@ -128,7 +135,7 @@ next_addr_done:
 		jsr		FetchDest			;get dest lo (lo/word), get stream byte (hi)
 fetch_routine = *-2
 		adc		basead
-		sta		(relocad,x)			;turned into nop/nop for (hi)
+		sta		(relocad,x)			;turned into bit $80 for (hi)
 lo_write_op = *-2
 		lda		(relocad),y
 		adc		basead+1

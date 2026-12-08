@@ -289,7 +289,7 @@ int ATTestMain(int argc, wchar_t **argv) {
 				break;
 			}
 
-			VDStringW testName = test;
+			VDStringW testName { test };
 			VDStringW testArgs;
 			auto splitPt = test.find(L':');
 

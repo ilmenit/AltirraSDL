@@ -216,6 +216,7 @@ namespace {
 		return x < (uintptr)y.pBlock;
 	}
 
+	[[maybe_unused]]
 	bool operator<(const BlockInfo& x, uintptr y) {
 		return (uintptr)x.pBlock < y;
 	}

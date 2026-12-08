@@ -330,6 +330,16 @@ template<> void ATSerializer::Write<const VDStringSpanW&>(const char *key, const
 	mOutput.WriteStringW(v);
 }
 
+template<> void ATSerializer::Write<const VDStringA&>(const char *key, const VDStringA& v) {
+	mOutput.CreateMember(key);
+	mOutput.WriteStringA(VDStringSpanA(v));
+}
+
+template<> void ATSerializer::Write<const VDStringW&>(const char *key, const VDStringW& v) {
+	mOutput.CreateMember(key);
+	mOutput.WriteStringW(VDStringSpanW(v));
+}
+
 void ATSerializer::Transfer(const char *key, const char *p, size_t n) {
 	mOutput.CreateMember(key);
 	mOutput.OpenArray(true);

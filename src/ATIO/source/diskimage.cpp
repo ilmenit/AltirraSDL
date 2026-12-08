@@ -276,7 +276,7 @@ public:
 	void Init(uint32 sectorCount, uint32 bootSectorCount, uint32 sectorSize);
 	void Init(const ATDiskGeometryInfo& geometry);
 	void Load(const wchar_t *s);
-	void Load(const wchar_t *origPath, const wchar_t *imagePath, IVDRandomAccessStream& stream);
+	void Load(const wchar_t *origPath, const wchar_t *imagePath, bool hasWritableSourceType, IVDRandomAccessStream& stream);
 
 	void *AsInterface(uint32 id) override;
 
@@ -472,10 +472,10 @@ void ATDiskImage::Load(const wchar_t *s) {
 	vdrefptr<ATVFSFileView> view;
 	
 	ATVFSOpenFileView(s, false, ~view);
-	Load(s, view->GetFileName(), view->GetStream());
+	Load(s, view->GetFileName(), !view->IsSourceAlwaysReadOnly(), view->GetStream());
 }
 
-void ATDiskImage::Load(const wchar_t *origPath, const wchar_t *imagePath, IVDRandomAccessStream& stream) {
+void ATDiskImage::Load(const wchar_t *origPath, const wchar_t *imagePath, bool hasWritableSourceType, IVDRandomAccessStream& stream) {
 	sint64 fileSize = stream.Length();
 	const wchar_t *ext = VDFileSplitExt(imagePath ? imagePath : origPath);
 
@@ -542,10 +542,7 @@ void ATDiskImage::Load(const wchar_t *origPath, const wchar_t *imagePath, IVDRan
 
 	mbDirty = false;
 	mbDiskFormatDirty = false;
-	mbHasDiskSource = true;
-
-	if (!origPath || (imagePath && wcscmp(origPath, imagePath)))
-		mImageFormat = kATDiskImageFormat_None;
+	mbHasDiskSource = hasWritableSourceType;
 }
 
 class ATInvalidDiskFormatException : public MyError {
@@ -3165,10 +3162,10 @@ void ATLoadDiskImage(const wchar_t *path, IATDiskImage **ppImage) {
 	*ppImage = diskImage.release();
 }
 
-void ATLoadDiskImage(const wchar_t *origPath, const wchar_t *imagePath, IVDRandomAccessStream& stream, IATDiskImage **ppImage) {
+void ATLoadDiskImage(const wchar_t *origPath, const wchar_t *imagePath, bool writableSourceType, IVDRandomAccessStream& stream, IATDiskImage **ppImage) {
 	vdrefptr<ATDiskImage> diskImage(new ATDiskImage);
 
-	diskImage->Load(origPath, imagePath, stream);
+	diskImage->Load(origPath, imagePath, writableSourceType, stream);
 
 	*ppImage = diskImage.release();
 }

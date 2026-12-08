@@ -312,8 +312,8 @@ void ATLoadSymbolsFromCC65DbgFile(ATSymbolStore& symstore, VDTextStream& ifile) 
 	symstore.Init(0, 0x10000);
 
 	while(const char *line = ifile.GetNextLine()) {
-		VDStringRefA r(line);
-		VDStringRefA token;
+		VDStringSpanA r(line);
+		VDStringSpanA token;
 
 		if (!r.split('\t', token))
 			continue;
@@ -322,7 +322,7 @@ void ATLoadSymbolsFromCC65DbgFile(ATSymbolStore& symstore, VDTextStream& ifile) 
 		uint32 attribMask = 0;
 
 		while(!r.empty()) {
-			VDStringRefA attrToken;
+			VDStringSpanA attrToken;
 			if (!r.split('=', attrToken))
 				break;
 
@@ -339,7 +339,7 @@ void ATLoadSymbolsFromCC65DbgFile(ATSymbolStore& symstore, VDTextStream& ifile) 
 				r.split('"', attrToken);
 				r.split('"', attrToken);
 				if (!r.empty() && r.front() == ',') {
-					VDStringRefA dummyToken;
+					VDStringSpanA dummyToken;
 					r.split(',', dummyToken);
 				}
 			} else {
@@ -393,14 +393,14 @@ void ATLoadSymbolsFromCC65DbgFile(ATSymbolStore& symstore, VDTextStream& ifile) 
 				continue;
 
 			// span can have a + delimited list, which we must parse out; we produce one entry per span
-			VDStringRefA spanList(attribs[kAttrib_Span]);
+			VDStringSpanA spanList(attribs[kAttrib_Span]);
 
 			while(!spanList.empty()) {
-				VDStringRefA spanToken;
+				VDStringSpanA spanToken;
 
 				if (!spanList.split('+', spanToken)) {
 					spanToken = spanList;
-					spanList.clear();
+					spanList = {};
 				}
 
 				unsigned span;

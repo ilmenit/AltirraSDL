@@ -882,7 +882,7 @@
     var KIND = {
       atr:'disk', xfd:'disk', atx:'disk', pro:'disk', dcm:'disk',
       xex:'run',  com:'run',  exe:'run',
-      car:'cart', a52:'cart', rom:'cart', bin:'cart',
+      car:'cart', a52:'cart', hyb:'cart', rom:'cart', bin:'cart',
       cas:'tape', wav:'tape',
     };
     try { Module.FS.mkdirTree(DEST); } catch (e) {}

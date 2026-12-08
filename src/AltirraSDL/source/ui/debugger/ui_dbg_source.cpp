@@ -788,9 +788,8 @@ static void PromptForMissingSourceFileAsync(
 
 	const VDStringW baseNameW(
 		VDFileSplitPathRightSpan(sourceFileInfo.mSourcePath));
-	const VDStringW fallbackDirW = !sourceFileInfo.mModulePath.empty()
-		? VDFileSplitPathLeftSpan(sourceFileInfo.mModulePath)
-		: VDStringW();
+	const VDStringSpanW fallbackDirW = !sourceFileInfo.mModulePath.empty()
+		? VDFileSplitPathLeftSpan(sourceFileInfo.mModulePath) : VDStringSpanW();
 	const VDStringA fallbackDirU8 = VDTextWToU8(fallbackDirW);
 
 	uintptr_t generation = 0;

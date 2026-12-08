@@ -97,11 +97,11 @@ void ATStartupLogger::Init(const wchar_t *channels) {
 	Log((VDStringA("Command line: ") + VDTextWToA(GetCommandLineW())).c_str());
 
 	if (channels && *channels) {
-		VDStringRefW s(channels);
+		VDStringSpanW s(channels);
 		VDStringA channelName;
 
 		for(;;) {
-			VDStringRefW token;
+			VDStringSpanW token;
 			bool last = !s.split(L',', token);
 
 			if (last)

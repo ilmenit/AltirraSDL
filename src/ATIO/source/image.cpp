@@ -40,6 +40,7 @@ ATImageType ATGetImageTypeForFileExtension(const wchar_t *ext) {
 		{ L".rom", kATImageType_Cartridge },
 		{ L".car", kATImageType_Cartridge },
 		{ L".a52", kATImageType_Cartridge },
+		{ L".hyb", kATImageType_Cartridge },
 		{ L".xfd", kATImageType_Disk },
 		{ L".atr", kATImageType_Disk },
 		{ L".atx", kATImageType_Disk },
@@ -78,7 +79,7 @@ ATImageType ATDetectImageType(const wchar_t *imagePath, IVDRandomAccessStream& s
 	if (!vdwcsicmp(ext, L".xfd") || !vdwcsicmp(ext, L".arc"))
 		return kATImageType_Disk;
 
-	if (!vdwcsicmp(ext, L".bin") || !vdwcsicmp(ext, L".rom") || !vdwcsicmp(ext, L".a52"))
+	if (!vdwcsicmp(ext, L".bin") || !vdwcsicmp(ext, L".rom") || !vdwcsicmp(ext, L".a52") || !vdwcsicmp(ext, L".hyb"))
 		return kATImageType_Cartridge;
 
 	// If we still haven't determined the load type, try to autodetect by content.
@@ -88,8 +89,6 @@ ATImageType ATDetectImageType(const wchar_t *imagePath, IVDRandomAccessStream& s
 
 	if (actual < 6)
 		return kATImageType_None;
-
-	auto size = stream.Length();
 
 	// Detect archive types.
 	if (header[0] == 0x1f && header[1] == 0x8b)
@@ -104,8 +103,7 @@ ATImageType ATDetectImageType(const wchar_t *imagePath, IVDRandomAccessStream& s
 	if ((header[0] == 'A' && header[1] == 'T' && header[2] == '8' && header[3] == 'X') ||
 		(header[2] == 'P' && header[3] == '3') ||
 		(header[2] == 'P' && header[3] == '2') ||
-		(header[0] == 0x96 && header[1] == 0x02) ||
-		(!(size & 127) && size <= 65535*128 && !_wcsicmp(ext, L".xfd")))
+		(header[0] == 0x96 && header[1] == 0x02))
 	{
 		return kATImageType_Disk;
 	}
@@ -139,7 +137,7 @@ ATImageType ATDetectImageType(const wchar_t *imagePath, IVDRandomAccessStream& s
 	if (header[0] == 0x56 && header[1] == 0x67 && header[2] == 0x6d && header[3] == 0x20)
 		return kATImageType_VGM;
 
-	// try filename extension matching
+	// try filename extension matching (post-signature)
 	if (!vdwcsicmp(ext, L".xex") || !vdwcsicmp(ext, L".obx") || !vdwcsicmp(ext, L".exe") || !vdwcsicmp(ext, L".com"))
 		return kATImageType_Program;
 
@@ -152,7 +150,7 @@ ATImageType ATDetectImageType(const wchar_t *imagePath, IVDRandomAccessStream& s
 	if (!vdwcsicmp(ext, L".cas") || !vdwcsicmp(ext, L".wav"))
 		return kATImageType_Tape;
 
-	if (!vdwcsicmp(ext, L".rom") || !vdwcsicmp(ext, L".car") || !vdwcsicmp(ext, L".a52"))
+	if (!vdwcsicmp(ext, L".car"))
 		return kATImageType_Cartridge;
 
 	return kATImageType_None;
@@ -408,7 +406,7 @@ bool ATImageLoadAuto(const wchar_t *origPath, const wchar_t *imagePath, ATVFSFil
 		*ppImage = tapeImage.release();
 	} else if (loadType == kATImageType_Disk) {
 		vdrefptr<IATDiskImage> diskImage;
-		ATLoadDiskImage(origPath, imagePath, stream, ~diskImage);
+		ATLoadDiskImage(origPath, imagePath, !view.IsSourceAlwaysReadOnly(), stream, ~diskImage);
 
 		*ppImage = diskImage.release();
 	} else if (loadType == kATImageType_SaveState) {

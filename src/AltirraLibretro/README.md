@@ -102,7 +102,7 @@ The virtual keyboard includes letters, numbers, Shift, Ctrl, Escape, Space,
 Return, Backspace, cursor/function keys, START/SELECT/OPTION, HELP, BREAK,
 Clear, Inverse/Fuji, warm/cold reset, and a 5200 keypad page with `0`-`9`, `*`, `#`, START, PAUSE, and RESET.
 
-The `System` core option defaults to `Auto`: `.a52` cartridges and headered
+The `System` core option defaults to `Auto`: `.a52` and `.hyb` cartridges and headered
 5200 cartridge images start as Atari 5200 content, while other extensions start
 as an Atari 800XL. Ambiguous raw `.bin`/`.rom` images are not guessed as 5200
 unless their cartridge header proves it. Selecting a specific system overrides
@@ -257,7 +257,7 @@ Verify a package archive:
 
 ```sh
 bash scripts/verify-libretro-package.sh \
-  build/linux-libretro/AltirraLibretro-4.50.29-linux-x86_64.tar.gz
+  build/linux-libretro/AltirraLibretro-4.50.30-linux-x86_64.tar.gz
 ```
 
 The package verifier also runs the packaged installer in `--dry-run` mode
@@ -268,7 +268,7 @@ Run the package in a real RetroArch frontend with an isolated config:
 
 ```sh
 bash scripts/run-libretro-retroarch-smoke.sh \
-  --package build/linux-libretro/AltirraLibretro-4.50.29-linux-x86_64.tar.gz \
+  --package build/linux-libretro/AltirraLibretro-4.50.30-linux-x86_64.tar.gz \
   --verify-package
 ```
 
@@ -321,7 +321,7 @@ A practical release-candidate pass is:
 
 ```sh
 bash scripts/run-libretro-retroarch-smoke.sh \
-  --package build/linux-libretro/AltirraLibretro-4.50.29-linux-x86_64.tar.gz \
+  --package build/linux-libretro/AltirraLibretro-4.50.30-linux-x86_64.tar.gz \
   --verify-package
 ```
 

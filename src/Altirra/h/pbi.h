@@ -44,6 +44,9 @@ public:
 	void AssertIRQ(uint8 id) override;
 	void NegateIRQ(uint8 id) override;
 
+	void AddRawDevice(IATPBIRawDevice& dev) override;
+	void RemoveRawDevice(IATPBIRawDevice& dev) override;
+
 	void ColdReset();
 	void WarmReset();
 
@@ -52,12 +55,14 @@ public:
 	uint8 ReadStatus();
 	uint8 DebugReadStatus() const;
 
-protected:
+private:
+	uint8 InternalReadStatus(bool debugOnly) const;
+
 	void RebuildSelList();
 
-	static sint32 OnControlDebugRead(void *thisptr, uint32 addr);
-	static sint32 OnControlRead(void *thisptr, uint32 addr);
-	static bool OnControlWrite(void *thisptr, uint32 addr, uint8 value);
+	sint32 OnControlDebugRead(uint32 addr) const;
+	sint32 OnControlRead(uint32 addr);
+	bool OnControlWrite(uint32 addr, uint8 value);
 
 	ATMemoryManager	*mpMemMan = nullptr;
 	ATMemoryLayer *mpMemLayerPBISel = nullptr;
@@ -73,6 +78,8 @@ protected:
 
 	typedef vdfastvector<IATPBIDevice *> Devices;
 	Devices mDevices;
+
+	vdfastvector<IATPBIRawDevice *> mRawDevices;
 };
 
 #endif

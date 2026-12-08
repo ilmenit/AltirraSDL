@@ -379,8 +379,9 @@ private:
 	uint8 mBlitZoomCounterY;
 	uint32 mBlitRCSrcX = 0;			// raycasting current source X (7.8)
 	uint32 mBlitRCSrcY = 0;			// raycasting current source Y (7.8)
-	uint32 mBlitRCSrcInitX = 0;		// raycasting initial source X (7.8)
-	uint32 mBlitRCSrcInitY = 0;		// raycasting initial source Y (7.8)
+	// MERGE NOTE: retain the initial raycast coordinates for rollback.
+	uint32 mBlitRCSrcInitX = 0;
+	uint32 mBlitRCSrcInitY = 0;
 	uint32 mBlitRCSrcStepX = 0;		// raycasting source X increment (7.8)
 	uint32 mBlitRCSrcStepY = 0;		// raycasting source Y increment (7.8)
 	int mBlitRCTexSizeBitsX = 0;	// raycasting texture width address bits (3-7)

@@ -692,13 +692,13 @@ IATSourceWindow *ATOpenSourceWindow(const ATDebuggerSourceFileInfo& sourceFileIn
 
 	if (searchPaths) {
 		// try module relative path
-		vdhashset<VDStringW> seenPaths;
+		vdhashset<VDStringW, vdhash<VDStringW>, vdstringpred> seenPaths;
 
 		if (!fnValid && !sourceFileInfo.mModulePath.empty()) {
 			const auto moduleDir = VDFileSplitPathLeftSpan(sourceFileInfo.mModulePath);
 
 			if (!moduleDir.empty()) {
-				seenPaths.insert(moduleDir);
+				seenPaths.insert_as(moduleDir);
 
 				fn = VDMakePath(
 					moduleDir,
@@ -717,7 +717,7 @@ IATSourceWindow *ATOpenSourceWindow(const ATDebuggerSourceFileInfo& sourceFileIn
 
 				VDStringSpanW baseDir = VDFileSplitPathLeftSpan(VDStringSpanW(sw->GetFullPath()));
 
-				if (!baseDir.empty() && seenPaths.insert(baseDir).second) {
+				if (!baseDir.empty() && seenPaths.insert_as(baseDir).second) {
 					fn = VDMakePath(
 						baseDir,
 						VDFileSplitPathRightSpan(sourceFileInfo.mSourcePath)

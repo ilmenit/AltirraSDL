@@ -29,6 +29,14 @@
       <Configuration>Analysis</Configuration>
       <Platform>x64</Platform>
     </ProjectConfiguration>
+    <ProjectConfiguration Include="DebugClang|x64">
+      <Configuration>DebugClang</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="DebugClang|ARM64">
+      <Configuration>DebugClang</Configuration>
+      <Platform>ARM64</Platform>
+    </ProjectConfiguration>
     <ProjectConfiguration Include="ProfileClang|x64">
       <Configuration>ProfileClang</Configuration>
       <Platform>x64</Platform>

@@ -22,6 +22,7 @@
 #include <vd2/system/refcount.h>
 #include <at/atcore/deviceimpl.h>
 #include <at/atcore/deviceparentimpl.h>
+#include <at/atcore/devicepbi.h>
 #include <at/atcore/deviceprinter.h>
 #include <at/atcore/deviceserial.h>
 #include <at/atcore/devicesnapshot.h>
@@ -43,6 +44,7 @@ class ATMIOEmulator final : public ATDevice
 	, public ATDeviceBus
 	, public IATDeviceIndicators
 	, public IATDeviceSnapshot
+	, public IATPBIRawDevice
 	, public IATSCSIBusMonitor
 	, public IATSchedulerCallback
 {
@@ -100,6 +102,10 @@ public:
 	vdrefptr<IATObjectState> SaveState(ATSnapshotContext& ctx) const override;
 
 public:
+	void WritePBISelect(uint8 busData) override;
+	uint8 ReadPBIStatus(uint8 busData, bool debugOnly) override;
+
+public:
 	virtual void OnSCSIControlStateChanged(uint32 state) override;
 
 public:
@@ -112,6 +118,10 @@ private:
 	static sint32 OnDebugRead(void *thisptr, uint32 addr);
 	static sint32 OnRead(void *thisptr, uint32 addr);
 	static bool OnWrite(void *thisptr, uint32 addr, uint8 value);
+
+	sint32 DebugReadControl(uint32 addr) const;
+	sint32 ReadControl(uint32 addr);
+	void WriteControl(uint32 addr, uint8 value);
 
 	void OnACIAControlStateChanged(bool rts, bool dtr);
 	void OnACIAIRQStateChanged(bool active);

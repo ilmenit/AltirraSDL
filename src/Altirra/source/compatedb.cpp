@@ -212,14 +212,30 @@ void ATLoadCompatEDB(const wchar_t *path, ATCompatEDB& edb) {
 			}
 
 			for(const auto& tagNode : titleNode.GetRequiredArray("tags")) {
-				tagNode.RequireString();
+				ATCompatEDBTagRef tagEntry;
 
-				VDStringA tag = VDTextWToA(tagNode.AsString());
+				if (tagNode.IsObject()) {
+					const auto& tagObjTagNode = tagNode["tag"];
+					tagObjTagNode.RequireString();
 
-				if (edb.mTagTable.find(tag) == edb.mTagTable.end())
-					throw VDParseException("Title '%ls' references unknown tag '%s'.", title->mName.c_str(), tag.c_str());
+					tagEntry.mTagName = VDTextWToU8(VDStringSpanW(tagObjTagNode.AsString()));
 
-				title->mTags.push_back_as(std::move(tag));
+					const auto& tagObjDescNode = tagNode["desc"];
+					if (tagObjDescNode.IsValid()) {
+						tagObjDescNode.RequireString();
+
+						tagEntry.mExtendedDescription = tagObjDescNode.AsString();
+					}
+				} else {
+					tagNode.RequireString();
+
+					tagEntry.mTagName = VDTextWToU8(VDStringSpanW(tagNode.AsString()));
+				}
+
+				if (edb.mTagTable.find(tagEntry.mTagName) == edb.mTagTable.end())
+					throw VDParseException("Title '%ls' references unknown tag '%s'.", title->mName.c_str(), tagEntry.mTagName.c_str());
+
+				title->mTagRefs.emplace_back(std::move(tagEntry));
 			}
 		}
 	} catch(const VDParseException&) {
@@ -313,8 +329,18 @@ void ATSaveCompatEDB(const wchar_t *path, const ATCompatEDB& edb) {
 		writer.Close();
 		writer.WriteMemberName(L"tags");
 		writer.OpenArray();
-		for(auto&& tag : title->mTags)
-			writer.WriteString(VDTextAToW(tag).c_str());
+		for(auto&& tagEntry : title->mTagRefs) {
+			if (!tagEntry.mExtendedDescription.empty()) {
+				writer.OpenObject();
+				writer.WriteMemberName(L"tag");
+				writer.WriteString(VDTextAToW(tagEntry.mTagName).c_str());
+				writer.WriteMemberName(L"desc");
+				writer.WriteString(tagEntry.mExtendedDescription.c_str());
+				writer.Close();
+			} else {
+				writer.WriteString(VDTextAToW(tagEntry.mTagName).c_str());
+			}
+		}
 		writer.Close();
 		writer.Close();
 	}
@@ -323,12 +349,26 @@ void ATSaveCompatEDB(const wchar_t *path, const ATCompatEDB& edb) {
 	// write tags
 	writer.WriteMemberName(L"tags");
 	writer.OpenArray();
-	for(const auto& tagEntry : edb.mTagTable) {
+
+	using TagEntry = decltype(edb.mTagTable)::value_type;
+	vdfastvector<const TagEntry *> sortedTags;
+	sortedTags.reserve(edb.mTagTable.size());
+
+	for(const TagEntry& tagEntry : edb.mTagTable)
+		sortedTags.emplace_back(&tagEntry);
+
+	std::sort(sortedTags.begin(), sortedTags.end(),
+		[](const TagEntry *x, const TagEntry *y) {
+			return x->first < y->first;
+		}
+	);
+
+	for(const auto *tagEntry : sortedTags) {
 		writer.OpenObject();
 		writer.WriteMemberName(L"key");
-		writer.WriteString(VDTextAToW(tagEntry.second.mKey.c_str()).c_str());
+		writer.WriteString(VDTextAToW(tagEntry->second.mKey.c_str()).c_str());
 		writer.WriteMemberName(L"displayname");
-		writer.WriteString(tagEntry.second.mDisplayName.c_str());
+		writer.WriteString(tagEntry->second.mDisplayName.c_str());
 		writer.Close();
 	}
 
@@ -475,9 +515,13 @@ void ATSegmentBuilder::Serialize(void *dst) {
 }
 
 void ATSegmentBuilder::ConvertLinkToOffset(sint32& link) {
-	uint32 targetOffset = LinkToOffset((uint32)link);
-	uint32 selfOffset = (uint32)((const char *)&link - (const char *)mpSerializedBase);
-	link = (sint32)(targetOffset - selfOffset);
+	if (link == 0) {
+		link = 1;
+	} else {
+		uint32 targetOffset = LinkToOffset((uint32)link);
+		uint32 selfOffset = (uint32)((const char *)&link - (const char *)mpSerializedBase);
+		link = (sint32)(targetOffset - selfOffset);
+	}
 }
 
 void ATCompileCompatEDB(vdblock<char>& dst, const ATCompatEDB& edb) {
@@ -489,7 +533,7 @@ void ATCompileCompatEDB(vdblock<char>& dst, const ATCompatEDB& edb) {
 	const uint32 segTitles = builder.AddSegment(alignof(ATCompatDBTitle));
 	const uint32 segAliases = builder.AddSegment(alignof(ATCompatDBAlias));
 	const uint32 segTags = builder.AddSegment(alignof(ATCompatDBTag));
-	const uint32 segTagIds = builder.AddSegment(alignof(uint32));
+	const uint32 segTagRefs = builder.AddSegment(alignof(ATCompatDBTagRef));
 	const uint32 segLargeRuleBlobs = builder.AddSegment(alignof(uint32));
 	const uint32 segText = builder.AddSegment(1);
 
@@ -509,10 +553,10 @@ void ATCompileCompatEDB(vdblock<char>& dst, const ATCompatEDB& edb) {
 				builder.Store(segAliases, ATCompatDBAlias { (uint32)alias.mRules.size(), titleId } );
 			}
 
-			for(const auto& tag : srcTitle->mTags) {
-				if (tagLookup.emplace(tag, numTags).second) {
+			for(const auto& tag : srcTitle->mTagRefs) {
+				if (tagLookup.emplace(tag.mTagName, numTags).second) {
 					++numTags;
-					usedTags.push_back(&edb.mTagTable.find(tag)->second);
+					usedTags.push_back(&edb.mTagTable.find(tag.mTagName)->second);
 				}
 			}
 
@@ -619,19 +663,22 @@ void ATCompileCompatEDB(vdblock<char>& dst, const ATCompatEDB& edb) {
 
 	// process titles
 	struct VecHash {
-		size_t operator()(const vdvector<VDStringA> *p) const {
+		size_t operator()(const vdvector<ATCompatEDBTagRef> *p) const {
 			size_t hash = p->size();
 			vdhash<VDStringA> hs;
+			vdhash<VDStringW> hs2;
 
-			for(const auto& v : *p)
-				hash = (hash * 33) + hs(v);
+			for(const auto& v : *p) {
+				hash = (hash * 33) + hs(v.mTagName);
+				hash = (hash * 33) + hs2(v.mExtendedDescription);
+			}
 
 			return hash;
 		}
 	};
 
 	struct VecEq {
-		bool operator()(const vdvector<VDStringA> *x, const vdvector<VDStringA> *y) const {
+		bool operator()(const vdvector<ATCompatEDBTagRef> *x, const vdvector<ATCompatEDBTagRef> *y) const {
 			if (x == y)
 				return true;
 
@@ -641,7 +688,10 @@ void ATCompileCompatEDB(vdblock<char>& dst, const ATCompatEDB& edb) {
 				return false;
 
 			for(size_t i=0; i<n; ++i) {
-				if ((*x)[i] != (*y)[i])
+				const auto& tag1 = (*x)[i];
+				const auto& tag2 = (*y)[i];
+
+				if (tag1 != tag2)
 					return false;
 			}
 
@@ -649,7 +699,8 @@ void ATCompileCompatEDB(vdblock<char>& dst, const ATCompatEDB& edb) {
 		}
 	};
 
-	std::unordered_map<const vdvector<VDStringA> *, uint32, VecHash, VecEq> tagListLookup;
+	// convert titles
+	std::unordered_map<const vdvector<ATCompatEDBTagRef> *, uint32, VecHash, VecEq> tagListLookup;
 
 	for(const auto *srcTitle : edb.mTitleTable) {
 		auto *dstTitle = builder.Allocate<ATCompatDBTitle>(segTitles);
@@ -657,16 +708,28 @@ void ATCompileCompatEDB(vdblock<char>& dst, const ATCompatEDB& edb) {
 		VDStringA name8 = VDTextWToU8(srcTitle->mName);
 		dstTitle->mName.mOffset = (sint32)builder.Store(segText, name8.c_str(), name8.size() + 1);
 
-		auto r = tagListLookup.emplace(&srcTitle->mTags, builder.GetNextLink(segTagIds));
-		const size_t numTags = srcTitle->mTags.size();
-		dstTitle->mTagIds.mOffset = r.first->second;
-		dstTitle->mTagIds.mSize = (uint32)numTags;
+		// convert tag list
+		auto r = tagListLookup.emplace(&srcTitle->mTagRefs, builder.GetNextLink(segTagRefs));
+		const size_t numTags = srcTitle->mTagRefs.size();
+		dstTitle->mTagRefs.mOffset = r.first->second;
+		dstTitle->mTagRefs.mSize = (uint32)numTags;
 
 		if (r.second) {
-			auto *newTagIds = builder.AllocateArray<uint32>(segTagIds, numTags);
-			std::transform(srcTitle->mTags.begin(), srcTitle->mTags.end(), newTagIds,
-				[&](const VDStringA& id) { return tagLookup.find(id)->second; }
-				);
+			// tag list is new -- encode
+			ATCompatDBTagRef *newTagRefs = builder.AllocateArray<ATCompatDBTagRef>(segTagRefs, numTags);
+
+			for(const ATCompatEDBTagRef& tagEntry : srcTitle->mTagRefs) {
+				newTagRefs->mTagIndex = tagLookup.find(tagEntry.mTagName)->second;
+
+				if (tagEntry.mExtendedDescription.empty())
+					newTagRefs->mExtendedDescription.mOffset = 0;
+				else {
+					VDStringA desc8 = VDTextWToU8(tagEntry.mExtendedDescription);
+					newTagRefs->mExtendedDescription.mOffset = (sint32)builder.Store(segText, desc8.c_str(), desc8.size() + 1);
+				}
+
+				++newTagRefs;
+			}
 		}
 	}
 
@@ -695,7 +758,7 @@ void ATCompileCompatEDB(vdblock<char>& dst, const ATCompatEDB& edb) {
 	ATCompatDBHeader& hdr = *(ATCompatDBHeader *)base;
 	memset(&hdr, 0, sizeof hdr);
 	memcpy(hdr.mSignature, hdr.kSignature, sizeof hdr.mSignature);
-	hdr.mVersion = 0x0200;
+	hdr.mVersion = 0x0300;
 	hdr.mRuleSetTable.retarget(builder.GetSerializedSegment(segRuleSets));
 	hdr.mRuleSetTable.mSize = builder.GetSegmentSize(segRuleSets) / sizeof(ATCompatDBRuleSet);
 	hdr.mRuleTable.retarget(builder.GetSerializedSegment(segRules));
@@ -706,8 +769,8 @@ void ATCompileCompatEDB(vdblock<char>& dst, const ATCompatEDB& edb) {
 	hdr.mTitleTable.mSize = builder.GetSegmentSize(segTitles) / sizeof(ATCompatDBTitle);
 	hdr.mTagTable.retarget(builder.GetSerializedSegment(segTags));
 	hdr.mTagTable.mSize = builder.GetSegmentSize(segTags) / sizeof(ATCompatDBTag);
-	hdr.mTagIdTable.retarget(builder.GetSerializedSegment(segTagIds));
-	hdr.mTagIdTable.mSize = builder.GetSegmentSize(segTagIds) / sizeof(uint32);
+	hdr.mTagRefTable.retarget(builder.GetSerializedSegment(segTagRefs));
+	hdr.mTagRefTable.mSize = builder.GetSegmentSize(segTagRefs) / sizeof(ATCompatDBTagRef);
 	hdr.mCharTable.retarget(builder.GetSerializedSegment(segText));
 	hdr.mCharTable.mSize = builder.GetSegmentSize(segText);
 	hdr.mLargeRuleDataTable.retarget(builder.GetSerializedSegment(segLargeRuleBlobs));
@@ -719,11 +782,15 @@ void ATCompileCompatEDB(vdblock<char>& dst, const ATCompatEDB& edb) {
 
 	for(auto& title : hdr.mTitleTable) {
 		builder.ConvertLinkToOffset(title.mName.mOffset);
-		builder.ConvertLinkToOffset(title.mTagIds.mOffset);
+		builder.ConvertLinkToOffset(title.mTagRefs.mOffset);
 	}
 
 	for(auto& tag : hdr.mTagTable) {
 		builder.ConvertLinkToOffset(tag.mKey.mOffset);
+	}
+
+	for(auto& tagRef : hdr.mTagRefTable) {
+		builder.ConvertLinkToOffset(tagRef.mExtendedDescription.mOffset);
 	}
 
 	VDASSERT(hdr.Validate(requiredSize));

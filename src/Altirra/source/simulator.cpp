@@ -2975,21 +2975,25 @@ bool ATSimulator::Load(ATMediaLoadContext& ctx) {
 				throw MyError("Cannot load image: no name specified.");
 
 			vfsParsedPath = ATParseVFSPath(origPath);
+			VDStringW newImageName;
 
-			if (!ATImageLoadAuto(origPath, imagePath, vfsParsedPath, loadCtx, &ctx.mImageName, &resultPath, &canUpdate, ~ctx.mpImage))
+			if (!ATImageLoadAuto(origPath, imagePath, vfsParsedPath, loadCtx, &newImageName, &resultPath, &canUpdate, ~ctx.mpImage))
 				return false;
-
-			imagePath = ctx.mImageName.c_str();
 
 			if (!resultPath.empty()) {
 				ctx.mOriginalPath = resultPath;
 				origPath = ctx.mOriginalPath.c_str();
 			}
+
+			// Archives can supply the inner filename used for type detection.
+			ctx.mImageName = std::move(newImageName);
+			imagePath = ctx.mImageName.c_str();
 		} else {
 			if (!ATImageLoadAuto(origPath, imagePath, *ctx.mpStream, loadCtx, &resultPath, &canUpdate, ~ctx.mpImage))
 				return false;
 		}
 
+		// if the image source is not updatable, force R/W modes to VRW so we don't try to write it
 		if (!canUpdate)
 			ctx.mWriteMode = (ATMediaWriteMode)(ctx.mWriteMode & ~kATMediaWriteMode_AutoFlush);
 	}

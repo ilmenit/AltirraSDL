@@ -903,8 +903,8 @@ ATDisassemblyWindow::DisasmResult ATDisassemblyWindow::Disassemble(
 							sourceLines.sprintf(L"[%ls:%d]\n", sw ? sw->GetPath() : sourceFileInfo.mSourcePath.c_str(), lineInfo.mLine);
 						}
 
-						VDStringRefW sourceRange(sourceLines);
-						VDStringRefW sourceLine;
+						VDStringSpanW sourceRange(sourceLines);
+						VDStringSpanW sourceLine;
 						LineInfo li2(li);
 
 						li2.mbIsSource = true;

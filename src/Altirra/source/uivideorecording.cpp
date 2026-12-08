@@ -318,7 +318,7 @@ void ATUIDialogVideoRecording::UpdateFrameRateControls() {
 	};
 
 	for(int i=0; i<3; ++i) {
-		VDStringRefW label(mBaseFrameRateLabels[i]);
+		VDStringSpanW label(mBaseFrameRateLabels[i]);
 		VDStringW::size_type pos = label.find(L'|');
 
 		if (pos != VDStringW::npos) {

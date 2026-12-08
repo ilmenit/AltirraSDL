@@ -742,7 +742,106 @@ HRESULT STDMETHODCALLTYPE ATUIDragDropHandler::DragEnter(IDataObject *pDataObj, 
 		return S_OK;
 	}
 	
-	g_ATLCHostDragDrop("DragEnter begin (%p)\n", mpWrappedDataObject.get());
+	if (g_ATLCHostDragDrop.IsEnabled()) {
+		g_ATLCHostDragDrop("DragEnter begin (%p)\n", mpWrappedDataObject.get());
+
+		vdrefptr<IEnumFORMATETC> enumFormats;
+		if (SUCCEEDED(pDataObj->EnumFormatEtc(DATADIR_GET, ~enumFormats))) {
+			for(;;) {
+				FORMATETC formatEtc {};
+				ULONG fetched = 0;
+				if (S_OK != enumFormats->Next(1, &formatEtc, &fetched)
+					|| !fetched)
+				{
+					break;
+				}
+
+				const char *formatStr = "?";
+				VDStringA formatBuf;
+
+				switch(formatEtc.cfFormat) {
+					case CF_TEXT:			formatStr = "text"; break;
+					case CF_BITMAP:			formatStr = "bitmap"; break;
+					case CF_METAFILEPICT:	formatStr = "metafile pict"; break;
+					case CF_SYLK:			formatStr = "symlink"; break;
+					case CF_DIF:			formatStr = "DIF"; break;
+					case CF_TIFF:			formatStr = "TIFF"; break;
+					case CF_OEMTEXT:		formatStr = "oem text"; break;
+					case CF_DIB:			formatStr = "DIB"; break;
+					case CF_PALETTE:		formatStr = "HPALETTE"; break;
+					case CF_PENDATA:		formatStr = "pen data"; break;
+					case CF_RIFF:			formatStr = "RIFF"; break;
+					case CF_WAVE:			formatStr = "WAV"; break;
+					case CF_UNICODETEXT:	formatStr = "unicode text"; break;
+					case CF_ENHMETAFILE:	formatStr = "EMF"; break;
+					case CF_HDROP:			formatStr = "HDROP"; break;
+					case CF_LOCALE:			formatStr = "LCID"; break;
+					case CF_DIBV5:			formatStr = "DIBv5"; break;
+					default:
+						const auto& formats = ATUIInitDragDropFormatsW32();
+
+						if (formatEtc.cfFormat == formats.mContents)
+							formatStr = "file contents";
+						else if (formatEtc.cfFormat == formats.mDescriptorA)
+							formatStr = "file descriptor (A)";
+						else if (formatEtc.cfFormat == formats.mDescriptorW)
+							formatStr = "file descriptor (W)";
+						else if (formatEtc.cfFormat == formats.mShellIdList)
+							formatStr = "shell ID list";
+						else if (formatEtc.cfFormat == formats.mDropDescription)
+							formatStr = "shell ID list";
+						else if (formatEtc.cfFormat == formats.mDragWindow)
+							formatStr = "drag window";
+						else {
+							wchar_t buf[64] {};
+
+							if (GetClipboardFormatNameW(formatEtc.cfFormat, buf, vdcountof(buf))) {
+								buf[vdcountof(buf)-1] = 0;
+								formatBuf = VDTextWToU8(VDStringSpanW(buf));
+								formatStr = formatBuf.c_str();
+							}
+						}
+						break;
+				}
+
+				if (formatEtc.cfFormat == CF_BITMAP) formatStr = "bitmap";
+				else if (formatEtc.cfFormat == CF_BITMAP) formatStr = "bitmap";
+
+				const char *aspectStr = "?";
+				switch(formatEtc.dwAspect) {
+					case DVASPECT_CONTENT: aspectStr = "content"; break;
+					case DVASPECT_THUMBNAIL: aspectStr = "thumbnail"; break;
+					case DVASPECT_ICON: aspectStr = "icon"; break;
+					case DVASPECT_DOCPRINT: aspectStr = "print"; break;
+					default:
+						break;
+				}
+
+				const char *tymedStr = "?";
+				switch(formatEtc.tymed) {
+					case TYMED_HGLOBAL: tymedStr = "HGLOBAL"; break;
+					case TYMED_FILE: tymedStr = "file"; break;
+					case TYMED_ISTREAM: tymedStr = "IStream"; break;
+					case TYMED_ISTORAGE: tymedStr = "IStorage"; break;
+					case TYMED_GDI: tymedStr = "HBITMAP"; break;
+					case TYMED_MFPICT: tymedStr = "METAFILEPICT"; break;
+					case TYMED_ENHMF: tymedStr = "EMF"; break;
+					default:
+						break;
+				}
+
+				g_ATLCHostDragDrop("  Format %04X (%s) | Aspect %u (%s) | Index %d | Medium %u (%s)\n"
+					, (unsigned)formatEtc.cfFormat
+					, formatStr
+					, (unsigned)formatEtc.dwAspect
+					, aspectStr
+					, (int)formatEtc.lindex
+					, (unsigned)formatEtc.tymed
+					, tymedStr
+				);
+			}
+		}
+	}
 
 	WrapDataObject(nullptr);
 
@@ -777,7 +876,7 @@ HRESULT STDMETHODCALLTYPE ATUIDragDropHandler::DragEnter(IDataObject *pDataObj, 
 }
 
 HRESULT STDMETHODCALLTYPE ATUIDragDropHandler::DragOver(DWORD grfKeyState, POINTL pt, DWORD *pdwEffect) {
-	g_ATLCHostDragDrop("DragOver begin\n");
+	g_ATLCHostDragDrop("DragOver begin (%d, %d)\n", pt.x, pt.y);
 
 	if (g_ATDropSubTargetWindow && !(grfKeyState & MK_RBUTTON) && mpWrappedDataObject) {
 		mDropEffect = DROPEFFECT_NONE;

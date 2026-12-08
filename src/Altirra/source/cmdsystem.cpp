@@ -63,19 +63,19 @@ void OnCommandSystemWarmReset() {
 }
 
 void OnCommandSystemColdReset() {
-	g_sim.ColdReset();
-	g_sim.Resume();
-
 	if (!g_kbdOpts.mbAllowShiftOnColdReset)
 		g_sim.GetPokey().SetShiftKeyState(false, true);
+
+	g_sim.ColdReset();
+	g_sim.Resume();
 }
 
 void OnCommandSystemColdResetComputerOnly() {
-	g_sim.ColdResetComputerOnly();
-	g_sim.Resume();
-
 	if (!g_kbdOpts.mbAllowShiftOnColdReset)
 		g_sim.GetPokey().SetShiftKeyState(false, true);
+
+	g_sim.ColdResetComputerOnly();
+	g_sim.Resume();
 }
 
 void OnCommandSystemTogglePauseWhenInactive() {

@@ -278,7 +278,7 @@ const wchar_t *ATUIDialogCartridgeMapper::GetModeName(int mode) {
 	switch(mode) {
 		case kATCartridgeMode_8K:					return L"8K";
 		case kATCartridgeMode_16K:					return L"16K";
-		case kATCartridgeMode_OSS_034M:				return L"OSS '034M'";
+		case kATCartridgeMode_OSS_034M:				return L"OSS '034M' (type A)";
 		case kATCartridgeMode_5200_32K:				return L"5200 32K";
 		case kATCartridgeMode_DB_32K:				return L"DB 32K";
 		case kATCartridgeMode_5200_16K_TwoChip:		return L"5200 16K (two chip)";
@@ -290,7 +290,7 @@ const wchar_t *ATUIDialogCartridgeMapper::GetModeName(int mode) {
 		case kATCartridgeMode_XEGS_32K:				return L"32K XEGS";
 		case kATCartridgeMode_XEGS_64K:				return L"64K XEGS";
 		case kATCartridgeMode_XEGS_128K:			return L"128K XEGS";
-		case kATCartridgeMode_OSS_M091:				return L"OSS 'M091'";
+		case kATCartridgeMode_OSS_M091:				return L"OSS 'M091' (type B)";
 		case kATCartridgeMode_5200_16K_OneChip:		return L"5200 16K (one chip)";
 		case kATCartridgeMode_Atrax_128K:			return L"Atrax 128K (decoded order)";
 		case kATCartridgeMode_BountyBob800:			return L"Bounty Bob (800)";
@@ -403,6 +403,7 @@ const wchar_t *ATUIDialogCartridgeMapper::GetModeName(int mode) {
 			return L"Battery-backed SRAM, banked by CCTL; physical R/W and module switches";
 		case kATCartridgeMode_SiDiCar_32K: return L"Battery-backed SRAM, four writable 8K banks at $8000-$9FFF";
 		case kATCartridgeMode_DCart:				return L"DCart";
+		case kATCartridgeMode_5200_UltSD_Hybrid_512K:return L"5200 Ultimate SD 512K Hybrid 8K/8K";
 
 		// These modes should not be hit
 		case kATCartridgeMode_SuperCharger3D:
@@ -539,6 +540,7 @@ const wchar_t *ATUIDialogCartridgeMapper::GetModeDesc(int mode) {
 		case kATCartridgeMode_JAtariCart_512K:
 		case kATCartridgeMode_JAtariCart_1024K:		return L"8K banked by CCTL address (switchable)";
 		case kATCartridgeMode_DCart:				return L"8K banked by CCTL write (switchable) + keyhole";
+		case kATCartridgeMode_5200_UltSD_Hybrid_512K:return L"16K fixed + 8K/8K read/write window";
 
 			// These modes should not be hit
 		case kATCartridgeMode_SuperCharger3D:

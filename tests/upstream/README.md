@@ -184,3 +184,10 @@ checks alongside the earlier upstream UI regressions.
 Test29 extends the CPU target with the production 65802 coprocessor. JSL
 checks stack writes below page $01 and RTL checks pulls above it. Both cases
 assert that the emulation-mode stack high byte is restored to $01.
+
+Test30 runs the imported string suite in the test22 regression executable.
+It covers long narrow and wide formatting, including the POSIX truncation
+case. The disk fixture verifies that a borrowed stream stays non-updatable
+even when it carries the name of a writable disk file. The cartridge fixture
+loads a raw .hyb image, exercises the split read/write windows and bank
+selection, and checks RAM restoration on cold reset.

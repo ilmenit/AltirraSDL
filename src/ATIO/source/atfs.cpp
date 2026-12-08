@@ -24,7 +24,7 @@
 #include <at/atio/diskimage.h>
 #include <at/atio/image.h>
 
-class ATVFSAtfsFileView final : public ATVFSFileView {
+class ATVFSAtfsFileView final : public ATVFSReadOnlyFileView {
 public:
 	ATVFSAtfsFileView(const wchar_t *fileName)
 		: mMemoryStream(nullptr, 0)
@@ -32,8 +32,6 @@ public:
 		mFileName = fileName;
 		mpStream = &mMemoryStream;
 	}
-
-	bool IsSourceReadOnly() const override { return true; }
 
 	vdfastvector<uint8> mBuffer;
 	VDMemoryStream mMemoryStream;

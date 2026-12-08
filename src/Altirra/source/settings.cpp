@@ -130,17 +130,17 @@ VDStringW ATSettingsCategoryMaskToTagString(ATSettingsCategory mask) {
 }
 
 ATSettingsCategory ATSettingsCategoryMaskFromTagString(const wchar_t *s) {
-	VDStringRefW parser(s);
+	VDStringSpanW parser(s);
 	if (parser == L"all")
 		return kATSettingsCategory_All;
 
-	VDStringRefW token;
+	VDStringSpanW token;
 	uint32 mask = 0;
 
 	while(!parser.empty()) {
 		if (!parser.split(L',', token)) {
 			token = parser;
-			parser.clear();
+			parser = {};
 		}
 
 		uint32 bit = 1;

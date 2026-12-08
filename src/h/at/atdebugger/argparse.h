@@ -378,6 +378,7 @@ public:
 	size_t GetArgumentCount() const { return mArgs.size(); }
 
 	const char *GetNextArgument();
+	vdspan<const char * const> GetRemainingArguments() const;
 
 	ATDebuggerCmdParser& operator>>(ATDebuggerCmdSwitch& sw);
 	ATDebuggerCmdParser& operator>>(ATDebuggerCmdSwitchStrArg& sw);

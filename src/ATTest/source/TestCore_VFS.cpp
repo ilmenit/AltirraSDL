@@ -115,8 +115,10 @@ DEFINE_TEST(Core_VFSParsePath) {
 	TEST_ASSERT(check(L"c:\\test\\..\\test2", kATVFSProtocol_File, L"c:\\test2", L"", {}));
 
 	// file: requires three slashes, due to the unused but validated hostname
+	TEST_ASSERT(check(L"file://", kATVFSProtocol_None, L"", L"", {}));
 	TEST_ASSERT(check(L"file://c:/test", kATVFSProtocol_None, L"", L"", {}));
 
+	TEST_ASSERT(check(L"file:///", kATVFSProtocol_None, L"", L"", {}));
 	TEST_ASSERT(check(L"file:///c:/test", kATVFSProtocol_File, L"c:\\test", L"", {}));
 	TEST_ASSERT(check(L"file:///c:/test+x", kATVFSProtocol_File, L"c:\\test+x", L"", {}));
 	TEST_ASSERT(check(L"file:///c:/test?", kATVFSProtocol_File, L"c:\\test", L"", {}));

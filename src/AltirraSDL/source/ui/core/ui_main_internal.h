@@ -5,7 +5,7 @@
 #define f_AT_UI_MAIN_INTERNAL_H
 
 #include <vd2/system/vdstl.h>
-#include "compatdb.h"
+#include "compatengine.h"
 
 struct ATUIState;
 class ATSimulator;
@@ -30,7 +30,7 @@ void ATUIHelpShutdown();
 
 struct ATUICompatWarningState {
 	const ATCompatDBTitle *pTitle = nullptr;
-	vdfastvector<ATCompatKnownTag> tags;
+	vdvector<ATCompatFoundIssue> issues;
 	bool ignoreThistitle = false;
 	bool ignoreAll = false;
 };

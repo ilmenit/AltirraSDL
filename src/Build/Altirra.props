@@ -15,6 +15,7 @@
     <VDPlatformDirTag Condition="$(Platform)=='ARM64'">ARM64</VDPlatformDirTag>
     <VDConfigDirTag>Unknown</VDConfigDirTag>
     <VDConfigDirTag Condition="$(Configuration)=='Debug'">Debug</VDConfigDirTag>
+    <VDConfigDirTag Condition="$(Configuration)=='DebugClang'">DebugClang</VDConfigDirTag>
     <VDConfigDirTag Condition="$(Configuration)=='Profile'">Profile</VDConfigDirTag>
     <VDConfigDirTag Condition="$(Configuration)=='ProfileClang'">ProfileClang</VDConfigDirTag>
     <VDConfigDirTag Condition="$(Configuration)=='Analysis'">Analysis</VDConfigDirTag>
@@ -49,6 +50,9 @@
     <!-- Set to True to enable Control Flow Guard. This isn't recommended for release due to performance and compatibility issues,
          but it does work. -->
     <ATEnableCFG>False</ATEnableCFG>
+
+    <ATIsDebugConfig>False</ATIsDebugConfig>
+    <ATIsDebugConfig Condition="'$(Configuration)'=='Debug' or '$(Configuration)'=='DebugClang'">True</ATIsDebugConfig>
   </PropertyGroup>
   <ItemGroup>
     <BuildMacro Include="ATBuildToolPath">
@@ -66,9 +70,11 @@
       <AdditionalIncludeDirectories>h;$([MSBuild]::MakeRelative($(ProjectDir),$(MSBuildThisFileDirectory)..\h));autogen;res;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       
       <!--
+        warning as error C4165: 'HRESULT' is being converted to 'bool'
+        warning as error C4596: illegal qualified name in member declaration
         warning as error C4834: discarding return value of function with 'nodiscard' attribute
       -->
-      <AdditionalOptions>%(AdditionalOptions) /Zc:inline /permissive- /we4834</AdditionalOptions>
+      <AdditionalOptions>%(AdditionalOptions) /Zc:inline /permissive- /we4834 /we4165 /we4596</AdditionalOptions>
       <AdditionalOptions Condition="'$(PlatformToolset)'!='llvm' and '$(PlatformToolset)'!='clangcl'">%(AdditionalOptions) /Zc:preprocessor</AdditionalOptions>
       
       <!--
@@ -77,7 +83,7 @@
       -->
       <AdditionalOptions Condition="'$(PlatformToolset)'=='llvm' or '$(PlatformToolset)'=='clangcl'">%(AdditionalOptions) /D_DISABLE_VECTOR_ANNOTATION /D_DISABLE_STRING_ANNOTATION</AdditionalOptions>
       
-      <AdditionalOptions Condition="'$(Configuration)'!='Debug'">%(AdditionalOptions) /Zo</AdditionalOptions>
+      <AdditionalOptions Condition="!$(ATIsDebugConfig)">%(AdditionalOptions) /Zo</AdditionalOptions>
       <AdditionalOptions Condition="'$(Configuration)'=='Analysis'">%(AdditionalOptions) /analyze:rulesetdirectory "$(VSInstallDir)Team Tools\Static Analysis Tools\Rule Sets" /analyze:ruleset "$(MSBuildThisFileDirectory)Altirra.ruleset"</AdditionalOptions>
 
       <!--
@@ -104,13 +110,24 @@
         -Wno-sign-compare
         -Wno-unused-lambda-capture
         -Wno-cast-function-type-mismatch
+
+        <!-- detect scoped enums passed to printf-style functions, which break in Clang vs. MSVC -->
+        -Werror=format-pedantic
         
         -fdiagnostics-absolute-paths
+
+        <!--
+          Clang is far more aggressive about reciprocal optimizations than MSVC when fast math is enabled.
+          The big problem is that it transforms _mm_div_ps into a multiply by reciprocal, which we really
+          don't want. There doesn't seem to be a way to tell Clang to not muck with intrinsics, so we
+          have to just turn the whole optimization off.
+        -->
+        /clang:-fno-reciprocal-math
       </AdditionalOptions>
       <AdditionalOptions Condition="'$(PlatformToolset)'=='llvm' and $(ATEnableUBsan)">%(AdditionalOptions) -fsanitize=undefined</AdditionalOptions>
       <AdditionalOptions Condition="'$(PlatformToolset)'=='llvm' and $(ATEnableAsan)">%(AdditionalOptions) -fsanitize=address</AdditionalOptions>
 
-      <BasicRuntimeChecks Condition="'$(Configuration)'=='Debug'">EnableFastChecks</BasicRuntimeChecks>
+      <BasicRuntimeChecks Condition="$(ATIsDebugConfig)">EnableFastChecks</BasicRuntimeChecks>
       <BufferSecurityCheck>false</BufferSecurityCheck>
       <CallingConvention Condition="'$(Platform)'!='ARM64'">VectorCall</CallingConvention>
       <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
@@ -141,21 +158,21 @@
       <EnableEnhancedInstructionSet Condition="$(Platform)=='x86'">StreamingSIMDExtensions2</EnableEnhancedInstructionSet>
       <FunctionLevelLinking>true</FunctionLevelLinking>
       <FloatingPointModel>Fast</FloatingPointModel>
-      <InlineFunctionExpansion Condition="'$(Configuration)'!='Debug'">AnySuitable</InlineFunctionExpansion>
+      <InlineFunctionExpansion Condition="!$(ATIsDebugConfig)">AnySuitable</InlineFunctionExpansion>
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <MinimalRebuild>false</MinimalRebuild>
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
-      <Optimization Condition="'$(Configuration)'=='Debug'">Disabled</Optimization>
-      <Optimization Condition="'$(Configuration)'!='Debug'">Full</Optimization>
+      <Optimization>Full</Optimization>
+      <Optimization Condition="$(ATIsDebugConfig)">Disabled</Optimization>
       <PrecompiledHeader>Use</PrecompiledHeader>
       <PrecompiledHeaderFile>stdafx.h</PrecompiledHeaderFile>
       <PreprocessorDefinitions>WIN32;_WIN32;WIN32_LEAN_AND_MEAN;VC_EXTRALEAN;NOMINMAX;_CRT_SECURE_NO_DEPRECATE;_SCL_SECURE_NO_DEPRECATE;_SECURE_SCL=0;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <PreprocessorDefinitions Condition="'$(Configuration)'=='Debug'">_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <PreprocessorDefinitions Condition="'$(Configuration)'!='Debug'">NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions Condition="$(ATIsDebugConfig)">_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions Condition="!$(ATIsDebugConfig)">NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <PreprocessorDefinitions Condition="'$(Configuration)'!='Release'">ATNRELEASE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <PreprocessorDefinitions Condition="'$(ConfigurationType)'=='StaticLibrary'">_LIB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <RuntimeLibrary Condition="'$(Configuration)'!='Debug'">MultiThreaded</RuntimeLibrary>
-      <RuntimeLibrary Condition="'$(Configuration)'=='Debug'">MultiThreadedDebug</RuntimeLibrary>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+      <RuntimeLibrary Condition="$(ATIsDebugConfig)">MultiThreadedDebug</RuntimeLibrary>
       <RuntimeTypeInfo>false</RuntimeTypeInfo>
       <StringPooling>true</StringPooling>
       <SuppressStartupBanner>true</SuppressStartupBanner>
@@ -183,8 +200,8 @@
       <TargetMachine Condition="'$(Platform)'=='x86'">MachineX86</TargetMachine>
       <TargetMachine Condition="'$(Platform)'=='x64'">MachineX64</TargetMachine>
       <TargetMachine Condition="'$(Platform)'=='ARM64'">MachineARM64</TargetMachine>
-      <OptimizeReferences Condition="'$(Configuration)'!='Debug'">true</OptimizeReferences>
-      <EnableCOMDATFolding Condition="'$(Configuration)'!='Debug'">true</EnableCOMDATFolding>
+      <OptimizeReferences Condition="!$(ATIsDebugConfig)">true</OptimizeReferences>
+      <EnableCOMDATFolding Condition="!$(ATIsDebugConfig)">true</EnableCOMDATFolding>
 
       <AdditionalLibraryDirectories Condition="$(ATLinkUseLibPath)">%(AdditionalLibraryDirectories);$(ATLibPath)</AdditionalLibraryDirectories>
 
@@ -212,8 +229,8 @@
       <AdditionalOptions Condition="$(ATEnableCFG)">%(AdditionalOptions) /guard:cf</AdditionalOptions>
     </Link>
     <ResourceCompile>
-      <PreprocessorDefinitions Condition="'$(Configuration)'!='Debug'">NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <PreprocessorDefinitions Condition="'$(Configuration)'=='Debug'">_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions Condition="!$(ATIsDebugConfig)">NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions Condition="$(ATIsDebugConfig)">_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <PreprocessorDefinitions Condition="'$(Platform)'=='Win32'">ATRES_X86;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <PreprocessorDefinitions Condition="'$(Platform)'=='x86'">ATRES_X86;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <PreprocessorDefinitions Condition="'$(Platform)'=='x64'">ATRES_X64;%(PreprocessorDefinitions)</PreprocessorDefinitions>

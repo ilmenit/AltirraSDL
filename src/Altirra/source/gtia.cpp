@@ -339,13 +339,13 @@ const char *ATGetColorPresetTagByIndex(uint32 i) {
 }
 
 sint32 ATGetColorPresetIndexByTag(const char *tags) {
-	VDStringRefA tagsRef(tags);
+	VDStringSpanA tagsRef(tags);
 
 	while(!tagsRef.empty()) {
-		VDStringRefA tag;
+		VDStringSpanA tag;
 		if (!tagsRef.split(',', tag)) {
 			tag = tagsRef;
-			tagsRef.clear();
+			tagsRef = {};
 		}
 
 		for(uint32 i=0; i<vdcountof(kColorPresets); ++i) {

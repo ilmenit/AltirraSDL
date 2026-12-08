@@ -40,7 +40,7 @@ ATPCLinkDeviceTest::Result ATPCLinkDeviceTest::ResolvePath(const char *curDir, c
 }
 
 void ATPCLinkDeviceTest::RunTest() {
-	const auto ResultPath = [](const char *s) { return Result(VDString(s)); };
+	const auto ResultPath = [](const char *s) { return Result(VDStringA(s)); };
 	const auto ResultError = [](auto err) { return Result((uint8)err); };
 
 	TEST_ASSERT(ResolvePath("", "") == ResultPath(""));

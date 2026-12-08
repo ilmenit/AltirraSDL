@@ -109,7 +109,7 @@ void VDDisplayCustomShaderProps::ParseFromFile(VDTextInputFile& file) {
 		if (!s)
 			break;
 
-		VDStringRefA line(s);
+		VDStringSpanA line(s);
 
 		line = line.trim(whitespace);
 		if (line.empty() || line[0] == '#')

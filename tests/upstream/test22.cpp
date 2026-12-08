@@ -188,6 +188,12 @@ int main() {
 			loaded = nullptr;
 			vdrefptr<IATDiskImage> reloaded;
 			ATLoadDiskImage(diskPath.c_str(), ~reloaded);
+			// A borrowed stream can use the same display name, but it does
+			// not confer permission to overwrite the original file.
+			VDFileStream input(diskPath.c_str());
+			ATLoadDiskImage(diskPath.c_str(), diskPath.c_str(), false, input, ~created);
+			Check(!created->IsUpdatable(), "Wrapped disk stream can overwrite its named file");
+
 			uint8 actual[128] = {};
 			Check(reloaded->ReadVirtualSector(3, actual, sizeof actual) == sizeof actual &&
 				!memcmp(actual, written, sizeof actual), "Disk flush did not reach the image file");

@@ -72,7 +72,7 @@ VDJSONNameToken VDJSONNameTable::GetToken(const char *s) const {
 	for(size_t i=0; i<len; ++i)
 		tmp[i] = s[i];
 
-	NameMap::const_iterator it(mNameMap.find(tmp));
+	NameMap::const_iterator it(mNameMap.find(VDStringSpanW(tmp)));
 	uint32 token = 0;
 
 	if (it != mNameMap.end())

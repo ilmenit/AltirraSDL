@@ -33,10 +33,8 @@ public:
 
 class ATTestBlobStream final : public ATVFSFileView, public IVDRandomAccessStream {
 public:
-	ATTestBlobStream(VDStringSpanW fileName, bool readOnly, vdfastvector<uint8>& buffer, ATTestBlob *parent);
+	ATTestBlobStream(VDStringSpanW filePath, bool readOnly, vdfastvector<uint8>& buffer, ATTestBlob *parent);
 	~ATTestBlobStream();
-
-	bool IsSourceReadOnly() const override { return true; }
 
 	const wchar_t *GetNameForError() override;
 	sint64	Pos() override;
@@ -45,6 +43,9 @@ public:
 	void	Write(const void *buffer, sint32 bytes) override;
 	sint64	Length() override;
 	void	Seek(sint64 offset) override;
+
+	bool IsSourceReadOnly() const override { return false; }
+	bool IsSourceAlwaysReadOnly() const override { return false; }
 
 private:
 	sint64 mPos = 0;

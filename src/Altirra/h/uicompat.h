@@ -20,6 +20,8 @@
 
 #include "compatdb.h"
 
+struct ATCompatFoundIssue;
+
 enum ATUICompatAction {
 	kATUICompatAction_AutoAdjust,
 	kATUICompatAction_Pause,
@@ -28,6 +30,6 @@ enum ATUICompatAction {
 
 const wchar_t *ATUICompatGetKnownTagDisplayName(ATCompatKnownTag knownTag);
 
-ATUICompatAction ATUIShowDialogCompatWarning(VDGUIHandle hParent, const ATCompatDBTitle *title, const ATCompatKnownTag *tags, size_t numTags);
+ATUICompatAction ATUIShowDialogCompatWarning(VDGUIHandle hParent, const ATCompatDBTitle *title, const ATCompatFoundIssue *issues, size_t numIssues);
 
 #endif

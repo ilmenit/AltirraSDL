@@ -415,7 +415,7 @@ public:
 	ATUIGenericConfigValidationException(IATUIConfigPropView *optView, const wchar_t *format, Args&& ...args)
 		: mpView(optView)
 	{
-		constexpr bool validParams = (VDPrintfCompatible<Args> && ...);
+		constexpr bool validParams = (VDPrintfArgCompatible<Args> && ...);
 
 		if constexpr(validParams) {
 			if constexpr(sizeof...(args) > 0)

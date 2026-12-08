@@ -75,6 +75,9 @@ public:
 //	iterator			insert(iterator hint, const value_type& obj);			// TODO
 //	const_iterator		insert(const_iterator hint, const value_type& obj);	// TODO
 
+	template<typename T>
+	insert_return_type	insert_as(const T& key);
+
 	iterator			erase(iterator position);
 	const_iterator		erase(const_iterator position);
 	size_type			erase(const key_type& k);
@@ -230,6 +233,34 @@ typename vdhashset<K, Hash, Pred, A>::insert_return_type vdhashset<K, Hash, Pred
 	node_type *node;
 	try {
 		node = new(nodemem) node_type(static_cast<node_type *>(this->mpBucketStart[bucket]), key);
+	} catch(...) {
+		mAllocator.deallocate(nodemem, 1);
+		throw;
+	}
+
+	this->mpBucketStart[bucket] = node;
+	++this->mElementCount;
+
+	return std::pair<iterator, bool>(iterator(node, &this->mpBucketStart[bucket], this->mpBucketEnd), true);
+}
+
+template<class K, class Hash, class Pred, class A>
+template<typename U>
+typename vdhashset<K, Hash, Pred, A>::insert_return_type vdhashset<K, Hash, Pred, A>::insert_as(const U& key) {
+	if (this->mElementCount >= this->mBucketCount)
+		rehash_to_size(this->mElementCount + 1);
+
+	size_type bucket = mHasher(key) % this->mBucketCount;
+
+	for(node_type *p = static_cast<node_type *>(this->mpBucketStart[bucket]); p; p = static_cast<node_type *>(p->mpHashNext)) {
+		if (mPred(p->mData, key))
+			return std::pair<iterator, bool>(iterator(p, &this->mpBucketStart[bucket], this->mpBucketEnd), false);
+	}
+
+	node_type *nodemem = mAllocator.allocate(1);
+	node_type *node;
+	try {
+		node = new(nodemem) node_type(static_cast<node_type *>(this->mpBucketStart[bucket]), value_type(key));
 	} catch(...) {
 		mAllocator.deallocate(nodemem, 1);
 		throw;

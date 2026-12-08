@@ -233,6 +233,8 @@ public:
 	virtual int FindWatch(uint32 address) const = 0;
 	virtual bool GetWatchInfo(int idx, ATDebuggerWatchInfo& info) = 0;
 
+	virtual void RunToVBI() = 0;
+	virtual void RunToEndOfFrame(bool quiet = false) = 0;
 	virtual void StepInto(ATDebugSrcMode sourceMode, const ATDebuggerStepRange *stepRanges = NULL, uint32 stepRangeCount = 0) = 0;
 	virtual void StepOver(ATDebugSrcMode sourceMode, const ATDebuggerStepRange *stepRanges = NULL, uint32 stepRangeCount = 0) = 0;
 	virtual void StepOut(ATDebugSrcMode sourceMode) = 0;
@@ -289,7 +291,6 @@ public:
 	virtual void DefineCommands(const ATDebuggerCmdDef *defs, size_t numDefs) = 0;
 
 	virtual bool IsCommandAliasPresent(const char *alias) const = 0;
-	virtual const char *GetCommandAlias(const char *alias, const char *args) const = 0;
 	virtual void SetCommandAlias(const char *alias, const char *args, const char *command) = 0;
 	virtual void ListCommandAliases() = 0;
 	virtual void ClearCommandAliases() = 0;

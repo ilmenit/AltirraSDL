@@ -1169,18 +1169,16 @@ void ATUISwitchMemoryMode(VDGUIHandle h, ATMemoryMode mode) {
 }
 
 void DoCompatibilityCheck() {
-	vdfastvector<ATCompatKnownTag> tags;
-	auto *title = ATCompatCheck(tags);
+	vdvector<ATCompatFoundIssue> issues;
+	auto *title = ATCompatCheck(issues);
 
 	if (title) {
-		auto result = ATUIShowDialogCompatWarning((VDGUIHandle)g_hwnd, title, tags.data(), tags.size());
-
-		VDTextU8ToW(VDStringSpanA(title->mName.c_str())).c_str();
+		auto result = ATUIShowDialogCompatWarning((VDGUIHandle)g_hwnd, title, issues.data(), issues.size());
 
 		if (result == kATUICompatAction_Pause)
 			g_sim.Pause();
 		else if (result == kATUICompatAction_AutoAdjust)
-			ATCompatAdjust((VDGUIHandle)g_hwnd, tags.data(), tags.size());
+			ATCompatAdjust((VDGUIHandle)g_hwnd, issues.data(), issues.size());
 	}
 }
 
@@ -1304,36 +1302,8 @@ void DoLoadStream(VDGUIHandle h, const wchar_t *origPath, const wchar_t *imageNa
 		}
 
 		if (ctx.mLoadType == kATImageType_Cartridge) {
-			vdfastvector<ATCompatKnownTag> tags;
-			ATCompatMarker markers[1];
-			size_t numMarkers = 0;
-
-			if (cartctx.mFileSHA256.has_value())
-				markers[numMarkers++] = ATCompatMarker::FromSHA256(kATCompatRuleType_CartFileSHA256, cartctx.mFileSHA256.value());
-
-			ATCompatFindTitle(vdvector_view<ATCompatMarker>(markers, numMarkers), tags, false);
-
-			int mapper = -1;
-			for(auto&& tag : tags) {
-				switch(tag) {
-					case kATCompatKnownTag_Cart52008K:
-						mapper = kATCartridgeMode_5200_8K;
-						break;
-
-					case kATCompatKnownTag_Cart520016KOneChip:
-						mapper = kATCartridgeMode_5200_16K_OneChip;
-						break;
-
-					case kATCompatKnownTag_Cart520016KTwoChip:
-						mapper = kATCartridgeMode_5200_16K_TwoChip;
-						break;
-
-					case kATCompatKnownTag_Cart520032K:
-						mapper = kATCartridgeMode_5200_32K;
-						break;
-				}
-			}
-
+			int mapper = cartctx.mFileSHA256
+				? ATCompatFindCartridgeMapper(*cartctx.mFileSHA256) : -1;
 			if (mapper < 0) {
 				mapper = ATUIShowDialogCartridgeMapper(h, cartctx.mCartSize, captureBuffer.data());
 				if (mapper < 0)
@@ -3364,8 +3334,8 @@ bool ATInitRegistry(ATSettingsCategory& categoriesToIgnore) {
 
 	const wchar_t *resetTags = nullptr;
 	if (g_ATCmdLine.FindAndRemoveSwitch(L"reset", resetTags)) {
-		VDStringRefW resetTagsRef(resetTags);
-		VDStringRefW resetToken;
+		VDStringSpanW resetTagsRef(resetTags);
+		VDStringSpanW resetToken;
 
 		for(;;) {
 			bool didSplit = resetTagsRef.split(L',', resetToken);
@@ -3838,7 +3808,7 @@ int RunInstance(int nCmdShow, ATSettingsCategory categoriesToIgnore) {
 	ATInitDebuggerLogging(
 		ATStartupLogIsInited()
 			? vdfunction<void(const char *)>([](const char *msg) {
-					VDStringRefA msg2(msg);
+					VDStringSpanA msg2(msg);
 
 					ATStartupLog(msg2.trim_end("\r\n"));
 				})

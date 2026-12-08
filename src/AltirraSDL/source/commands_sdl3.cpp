@@ -177,10 +177,10 @@ static void CmdWarmReset() {
 
 static void CmdColdReset() {
 	auto doReset = []{
-		g_sim.ColdReset();
-		g_sim.Resume();
 		if (!g_kbdOpts.mbAllowShiftOnColdReset)
 			g_sim.GetPokey().SetShiftKeyState(false, true);
+		g_sim.ColdReset();
+		g_sim.Resume();
 	};
 	if (ATNetplayUI_TryConfirmResetEndsSession("Cold Reset", doReset))
 		return;
@@ -396,6 +396,31 @@ static void CmdDebugStepOver() {
 static void CmdDebugStepOut() {
 	if (ATNetplayGlue::IsLockstepping()) return;
 	ATUIDebuggerStepOut();
+}
+
+static bool TestDebuggerPaused() {
+	const auto* debugger = ATGetDebugger();
+	return debugger && debugger->IsEnabled() && !g_sim.IsRunning()
+		&& !ATNetplayGlue::IsLockstepping();
+}
+
+static void CmdDebugRunToEndOfFrame() {
+	if (TestDebuggerPaused())
+		ATGetDebugger()->RunToEndOfFrame();
+}
+
+static void CmdDebugRunToVBlank() {
+	if (TestDebuggerPaused())
+		ATGetDebugger()->RunToVBI();
+}
+
+template<char T_Number>
+static void CmdDebugCustomCommand() {
+	if (TestDebuggerPaused()) {
+		char command[] = ".customcmd1";
+		command[sizeof command - 2] = T_Number;
+		ATGetDebugger()->QueueCommand(command, false);
+	}
 }
 
 static void CmdDebugBreak() {
@@ -959,10 +984,10 @@ static const ATUICommand kSDL3CommandsExtra[] = {
 	{ "System.ColdResetComputerOnly",
 		[] {
 			auto doReset = []{
-				g_sim.ColdResetComputerOnly();
-				g_sim.Resume();
 				if (!g_kbdOpts.mbAllowShiftOnColdReset)
 					g_sim.GetPokey().SetShiftKeyState(false, true);
+				g_sim.ColdResetComputerOnly();
+				g_sim.Resume();
 			};
 			if (ATNetplayUI_TryConfirmResetEndsSession(
 					"Cold Reset (Computer Only)", doReset))
@@ -1280,9 +1305,16 @@ static const ATUICommand kSDL3Commands[] = {
 	{ "System.Configure",              CmdConfigure,            IsNetplaySessionNotEngaged, nullptr, nullptr },
 	{ "Cheat.CheatDialog",             CmdCheatDialog,          nullptr, nullptr, nullptr },
 	{ "Debug.RunStop",                 CmdDebugRunStop,         nullptr, nullptr, nullptr },
-	{ "Debug.StepInto",                CmdDebugStepInto,        TestDebuggerNotRunning, nullptr, nullptr },
-	{ "Debug.StepOver",                CmdDebugStepOver,        TestDebuggerNotRunning, nullptr, nullptr },
-	{ "Debug.StepOut",                 CmdDebugStepOut,         TestDebuggerNotRunning, nullptr, nullptr },
+	{ "Debug.StepInto",                CmdDebugStepInto,        TestDebuggerPaused, nullptr, nullptr },
+	{ "Debug.StepOver",                CmdDebugStepOver,        TestDebuggerPaused, nullptr, nullptr },
+	{ "Debug.StepOut",                 CmdDebugStepOut,         TestDebuggerPaused, nullptr, nullptr },
+	{ "Debug.RunToEndOfFrame",         CmdDebugRunToEndOfFrame, TestDebuggerPaused, nullptr, nullptr },
+	{ "Debug.RunToVBlank",             CmdDebugRunToVBlank,     TestDebuggerPaused, nullptr, nullptr },
+	{ "Debug.CustomCommand1",          CmdDebugCustomCommand<'1'>, TestDebuggerPaused, nullptr, nullptr },
+	{ "Debug.CustomCommand2",          CmdDebugCustomCommand<'2'>, TestDebuggerPaused, nullptr, nullptr },
+	{ "Debug.CustomCommand3",          CmdDebugCustomCommand<'3'>, TestDebuggerPaused, nullptr, nullptr },
+	{ "Debug.CustomCommand4",          CmdDebugCustomCommand<'4'>, TestDebuggerPaused, nullptr, nullptr },
+	{ "Debug.CustomCommand5",          CmdDebugCustomCommand<'5'>, TestDebuggerPaused, nullptr, nullptr },
 	{ "Debug.Break",                   CmdDebugBreak,           TestDebuggerRunning, nullptr, nullptr },
 	{ "Pane.Display",                  CmdPaneDisplay,          TestDebuggerOpen, nullptr, nullptr },
 	{ "Pane.Console",                  CmdPaneConsole,          TestDebuggerOpen, nullptr, nullptr },

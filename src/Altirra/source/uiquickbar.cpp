@@ -419,15 +419,9 @@ void ATUIQuickBarWidget::OnCaptureLost() {
 
 sint32 ATUIQuickBarWidget::PointToItem(sint32 x, sint32 y) const {
 	if (mbVertical) {
-		if (x < mMarginX || x >= mWidth - mMarginX)
-			return -1;
-
 		if (y >= mHeight - mMarginY)
 			return -1;
 	} else {
-		if (y < mMarginY || y >= mHeight - mMarginY)
-			return -1;
-
 		if (x >= mWidth - mMarginX)
 			return -1;
 	}
@@ -443,6 +437,8 @@ sint32 ATUIQuickBarWidget::PointToItem(sint32 x, sint32 y) const {
 			continue;
 		}
 
+		offset -= mSpacing >> 1;
+
 		if (item.mCommandCount > 0) {
 			offset -= mbVertical ? mItemHeight : mItemWidth;
 
@@ -452,10 +448,7 @@ sint32 ATUIQuickBarWidget::PointToItem(sint32 x, sint32 y) const {
 			offset -= mSeparatorLength;
 		}
 
-		offset -= mSpacing;
-
-		if (offset < 0)
-			return -1;
+		offset -= (mSpacing + 1) >> 1;
 
 		--i;
 	}
