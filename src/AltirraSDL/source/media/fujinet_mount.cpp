@@ -93,7 +93,7 @@ std::string Validate(VDFileStream& input, const fs::path& source, Progress& prog
 		!memcmp(header, "AT8X", 4))) {
 		vdrefptr<IATDiskImage> disk;
 		const auto name = Wide(source);
-		ATLoadDiskImage(name.c_str(), name.c_str(), input, ~disk);
+		ATLoadDiskImage(name.c_str(), name.c_str(), false, input, ~disk);
 		input.Seek(0);
 		return header[0] == 0x96 ? ".atr" : ".atx";
 	}

@@ -842,6 +842,18 @@ void ATUIPollDeferredActions() {
 
 					// Preserve this transaction, parsed bytes and profile on mapper selection.
 					if (ctx.mLoadType == kATImageType_Cartridge) {
+						if (cartCtx.mbReturnOnUnknownMapper && cartCtx.mFileSHA256) {
+							const int mapper = ATCompatFindCartridgeMapper(*cartCtx.mFileSHA256);
+							if (mapper >= 0) {
+								cartCtx.mbReturnOnUnknownMapper = false;
+								cartCtx.mCartMapper = mapper;
+								cartCtx.mpCaptureBuffer = nullptr;
+								a.load->mapperSelected = true;
+								mctx.mbStopAfterImageLoaded = true;
+								continue;
+							}
+						}
+
 						auto lifetime = std::make_shared<MediaConfirmationLifetime>();
 						a.load->awaitingDecision = true;
 						ATUIOpenCartridgeMapperDialog(a.type, a.path, 0,
@@ -916,11 +928,11 @@ void ATUIPollDeferredActions() {
 					// the user decides what to do).
 					bool compatIssue = false;
 					try {
-						vdfastvector<ATCompatKnownTag> compatTags;
-						auto *compatTitle = ATCompatCheck(compatTags);
+						vdvector<ATCompatFoundIssue> issues;
+						auto *compatTitle = ATCompatCheck(issues);
 						if (compatTitle) {
 							g_compatWarningState.pTitle = compatTitle;
-							g_compatWarningState.tags = std::move(compatTags);
+							g_compatWarningState.issues = std::move(issues);
 							g_compatWarningState.ignoreThistitle = ATCompatIsTitleMuted(compatTitle);
 							g_compatWarningState.ignoreAll = ATCompatIsAllMuted();
 							g_compatCheckPending = true;
@@ -988,18 +1000,30 @@ void ATUIPollDeferredActions() {
 					ctx.mpCaptureBuffer = nullptr;
 				}
 
-				if (g_sim.LoadCartridge(slot, a.path.c_str(), &ctx)) {
+				bool loaded = g_sim.LoadCartridge(slot, a.path.c_str(), &ctx);
+				if (!loaded && ctx.mLoadStatus == kATCartLoadStatus_UnknownMapper
+					&& ctx.mFileSHA256) {
+					const int mapper = ATCompatFindCartridgeMapper(*ctx.mFileSHA256);
+					if (mapper >= 0) {
+						ctx.mbReturnOnUnknownMapper = false;
+						ctx.mCartMapper = mapper;
+						ctx.mpCaptureBuffer = nullptr;
+						loaded = g_sim.LoadCartridge(slot, a.path.c_str(), &ctx);
+					}
+				}
+
+				if (loaded) {
 					if (ATUIIsResetNeeded(kATUIResetFlag_CartridgeChange))
 						g_sim.ColdReset();
 
 					// Check compatibility before resuming
 					bool compatIssue = false;
 					try {
-						vdfastvector<ATCompatKnownTag> compatTags;
-						auto *compatTitle = ATCompatCheck(compatTags);
+						vdvector<ATCompatFoundIssue> issues;
+						auto *compatTitle = ATCompatCheck(issues);
 						if (compatTitle) {
 							g_compatWarningState.pTitle = compatTitle;
-							g_compatWarningState.tags = std::move(compatTags);
+							g_compatWarningState.issues = std::move(issues);
 							g_compatWarningState.ignoreThistitle = ATCompatIsTitleMuted(compatTitle);
 							g_compatWarningState.ignoreAll = ATCompatIsAllMuted();
 							g_compatCheckPending = true;

@@ -1972,7 +1972,7 @@
         primary:'▶ Boot',   icon:'💾', label:'Disks' },
       { id:'cassettes',   dir: ROOT+'/cassettes',   exts:['cas','wav'],
         primary:'▶ Boot',   icon:'📼', label:'Cassettes' },
-      { id:'cartridges',  dir: ROOT+'/cartridges',  exts:['car','a52'],
+      { id:'cartridges',  dir: ROOT+'/cartridges',  exts:['car','a52','hyb'],
         primary:'▶ Boot',   icon:'💿', label:'Cartridges' },
       { id:'firmware',    dir: ROOT+'/firmware',    exts:['rom','bin'],
         primary:'▶ Boot',   icon:'🎛', label:'Firmware',

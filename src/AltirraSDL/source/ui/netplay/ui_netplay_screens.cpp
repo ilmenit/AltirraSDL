@@ -1751,7 +1751,7 @@ void MobileAddOfferFileCallback(void*, const char * const *filelist, int) {
 // File-dialog filters — same as desktop.
 const SDL_DialogFileFilter kMobileAddOfferFilters[] = {
 	{ "Game images",
-	  "atr;xex;bin;car;rom;a52;a8s;exe;com;ucf;pro;xfd;atx;dcm;zip;cas" },
+	  "atr;xex;bin;car;rom;a52;hyb;a8s;exe;com;ucf;pro;xfd;atx;dcm;zip;cas" },
 	{ "All files", "*" },
 };
 

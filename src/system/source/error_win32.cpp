@@ -115,7 +115,7 @@ VDWin32Exception::VDWin32Exception(const wchar_t *format, uint32 err, ...)
 	// track escaped % signs properly, but it works for the strings that we receive (and at
 	// worst just produces a funny message).
 	auto lastStrPos = errorMessage.find(L"%s");
-	if (lastStrPos == VDStringA::npos) {
+	if (lastStrPos == errorMessage.npos) {
 		// hmm, there is no %s substitution
 		assign(errorMessage.c_str());
 		return;
@@ -123,7 +123,7 @@ VDWin32Exception::VDWin32Exception(const wchar_t *format, uint32 err, ...)
 
 	for(;;) {
 		auto nextStrPos = errorMessage.find(L"%s", lastStrPos + 2);
-		if (nextStrPos == VDStringA::npos)
+		if (nextStrPos == errorMessage.npos)
 			break;
 
 		lastStrPos = nextStrPos;

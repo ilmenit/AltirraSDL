@@ -13,7 +13,7 @@ GameMediaType ClassifyExtension(const wchar_t *ext) {
 		return GameMediaType::Disk;
 	if (e == L"xex" || e == L"obx" || e == L"com" || e == L"exe" || e == L"bas")
 		return GameMediaType::Executable;
-	if (e == L"car" || e == L"rom" || e == L"bin" || e == L"a52")
+	if (e == L"car" || e == L"rom" || e == L"bin" || e == L"a52" || e == L"hyb")
 		return GameMediaType::Cartridge;
 	if (e == L"cas" || e == L"wav" || e == L"flac" || e == L"ogg")
 		return GameMediaType::Cassette;
@@ -33,7 +33,7 @@ bool IsSupportedGameExtension(const wchar_t *name) {
 	static const wchar_t *kExtensions[] = {
 		L"xex", L"atr", L"car", L"bin", L"rom", L"cas",
 		L"dcm", L"atz", L"zip", L"gz", L"xfd", L"atx",
-		L"obx", L"com", L"exe", L"pro", L"a52", L"bas",
+		L"obx", L"com", L"exe", L"pro", L"a52", L"hyb", L"bas",
 		L"wav", L"flac", L"ogg", L"sap", L"vgm", L"vgz",
 		L"arc",
 		nullptr

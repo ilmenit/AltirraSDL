@@ -158,7 +158,7 @@ AT_DEFINE_TEST(System_String) {
 	// operator+=
 	{
 		VDStringA s;
-		
+
 		s += VDStringA("");
 		CHECK(s, "");
 		s += VDStringA("abc");
@@ -176,7 +176,7 @@ AT_DEFINE_TEST(System_String) {
 
 	{
 		VDStringA s;
-		
+
 		s += "";
 		CHECK(s, "");
 		s += "abc";
@@ -193,7 +193,7 @@ AT_DEFINE_TEST(System_String) {
 
 	{
 		VDStringA s;
-	
+
 		for(int i=0; i<10; ++i) {
 			CHECK(s, VDStringA("abcdefghij", i));
 			s += 'a' + i;
@@ -203,7 +203,7 @@ AT_DEFINE_TEST(System_String) {
 	// append()
 	{
 		VDStringA s;
-		
+
 		s.append(VDStringA());
 		CHECK(s, "");
 		s.append(VDStringA("abc"));
@@ -222,7 +222,7 @@ AT_DEFINE_TEST(System_String) {
 
 	{
 		VDStringA s;
-		
+
 		s.append(VDStringA("abc"), 0, 0);
 		CHECK(s, "");
 		s.append(VDStringA("def"), 0, 1);
@@ -239,7 +239,7 @@ AT_DEFINE_TEST(System_String) {
 
 	{
 		VDStringA s;
-		
+
 		s.append("a\0b", (VDStringA::size_type)0);
 		CHECK(s, VDStringA());
 		s.append("a\0b", 4);
@@ -252,7 +252,7 @@ AT_DEFINE_TEST(System_String) {
 
 	{
 		VDStringA s;
-		
+
 		s.append("");
 		CHECK(s, "");
 		s.append("abc");
@@ -268,7 +268,7 @@ AT_DEFINE_TEST(System_String) {
 	// push_back()
 	{
 		VDStringA s;
-	
+
 		for(int i=0; i<10; ++i) {
 			CHECK(s, VDStringA("abcdefghij", i));
 			s.push_back('a' + i);
@@ -1026,7 +1026,7 @@ AT_DEFINE_TEST(System_String) {
 	// operator+=
 	{
 		VDStringW s;
-		
+
 		s += VDStringW(L"");
 		CHECK(s, L"");
 		s += VDStringW(L"abc");
@@ -1041,7 +1041,7 @@ AT_DEFINE_TEST(System_String) {
 
 	{
 		VDStringW s;
-		
+
 		s += L"";
 		CHECK(s, L"");
 		s += L"abc";
@@ -1056,7 +1056,7 @@ AT_DEFINE_TEST(System_String) {
 
 	{
 		VDStringW s;
-	
+
 		for(int i=0; i<10; ++i) {
 			CHECK(s, VDStringW(L"abcdefghij", i));
 			s += L'a' + i;
@@ -1066,7 +1066,7 @@ AT_DEFINE_TEST(System_String) {
 	// append()
 	{
 		VDStringW s;
-		
+
 		s.append(VDStringW());
 		CHECK(s, L"");
 		s.append(VDStringW(L"abc"));
@@ -1085,7 +1085,7 @@ AT_DEFINE_TEST(System_String) {
 
 	{
 		VDStringW s;
-		
+
 		s.append(VDStringW(L"abc"), 0, 0);
 		CHECK(s, L"");
 		s.append(VDStringW(L"def"), 0, 1);
@@ -1102,7 +1102,7 @@ AT_DEFINE_TEST(System_String) {
 
 	{
 		VDStringW s;
-		
+
 		s.append(L"a\0b", (VDStringW::size_type)0);
 		CHECK(s, VDStringW());
 		s.append(L"a\0b", 4);
@@ -1115,7 +1115,7 @@ AT_DEFINE_TEST(System_String) {
 
 	{
 		VDStringW s;
-		
+
 		s.append(L"");
 		CHECK(s, L"");
 		s.append(L"abc");
@@ -1131,7 +1131,7 @@ AT_DEFINE_TEST(System_String) {
 	// push_back()
 	{
 		VDStringW s;
-	
+
 		for(int i=0; i<10; ++i) {
 			CHECK(s, VDStringW(L"abcdefghij", i));
 			s.push_back(L'a' + i);
@@ -1682,6 +1682,9 @@ AT_DEFINE_TEST(System_String) {
 		CHECK(s, L"");
 		s.sprintf(L"%d", 12345);
 		CHECK(s, L"12345");
+		s.sprintf(L"%*lc", 4096, L' ');
+		CHECK(s.size(), 4096);
+		CHECK(s.find_first_not_of(L' '), s.npos);
 	}
 
 	// operator==

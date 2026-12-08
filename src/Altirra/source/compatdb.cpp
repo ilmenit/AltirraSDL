@@ -296,8 +296,8 @@ namespace {
 		"writabledisk",
 		"nofloatingdatabus",
 		"cart52008k",
-		"cart520016konechip",
 		"cart520016ktwochip",
+		"cart520016konechip",
 		"cart520032k",
 		"cartoss034m",
 		"cartoss043m",
@@ -324,7 +324,7 @@ ATCompatKnownTag ATCompatGetKnownTagByKey(const char *key) {
 }
 
 const char *ATCompatGetKeyForKnownTag(ATCompatKnownTag knownTag) {
-	return ((uint32)knownTag - 1) < kATCompatKnownTagCount ? kKnownTagNames[knownTag - 1] : nullptr;
+	return ((uint32)knownTag - 1) < vdcountof(kKnownTagNames) ? kKnownTagNames[knownTag - 1] : nullptr;
 }
 
 bool ATCompatIsKnownTagFixableByConfig(ATCompatKnownTag knownTag) {

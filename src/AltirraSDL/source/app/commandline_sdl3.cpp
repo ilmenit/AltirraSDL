@@ -48,6 +48,7 @@
 #include "options.h"
 #include "settings.h"
 #include "simulator.h"
+#include "compatengine.h"
 #include "uiaccessors.h"
 #include "uikeyboard.h"
 #include "ui_main.h"
@@ -208,6 +209,16 @@ bool DoLoadDirect(const char *utf8path,
 		}
 
 		if (ctx.mLoadType == kATImageType_Cartridge) {
+			if (cartCtx.mbReturnOnUnknownMapper && cartCtx.mFileSHA256) {
+				const int mapper = ATCompatFindCartridgeMapper(*cartCtx.mFileSHA256);
+				if (mapper >= 0) {
+					cartCtx.mbReturnOnUnknownMapper = false;
+					cartCtx.mCartMapper = mapper;
+					cartCtx.mpCaptureBuffer = nullptr;
+					mctx.mbStopAfterImageLoaded = true;
+					continue;
+				}
+			}
 			// Unknown cart mapper — can't show dialog before main loop
 			LOG_INFO("CmdLine", "Unknown cartridge mapper for '%s' — " "use --cartmapper to specify", utf8path);
 			break;
@@ -1284,12 +1295,12 @@ static bool ProcessCommandLine(int argc, char **argv, const char* workingDirecto
 		if ((val = ConsumeArg(argc, argv, i, consumed, "adddevice")) != nullptr) {
 			auto &dm = *g_sim.GetDeviceManager();
 			VDStringW wval = VDTextU8ToW(VDStringSpanA(val));
-			VDStringRefW params(wval);
-			VDStringRefW tag;
+			VDStringSpanW params(wval);
+			VDStringSpanW tag;
 
 			if (!params.split(L',', tag)) {
-				tag = VDStringRefW(wval);
-				params = VDStringRefW();
+				tag = VDStringSpanW(wval);
+				params = VDStringSpanW();
 			}
 
 			ATPropertySet pset;
@@ -1322,12 +1333,12 @@ static bool ProcessCommandLine(int argc, char **argv, const char* workingDirecto
 		if ((val = ConsumeArg(argc, argv, i, consumed, "setdevice")) != nullptr) {
 			auto &dm = *g_sim.GetDeviceManager();
 			VDStringW wval = VDTextU8ToW(VDStringSpanA(val));
-			VDStringRefW params(wval);
-			VDStringRefW tag;
+			VDStringSpanW params(wval);
+			VDStringSpanW tag;
 
 			if (!params.split(L',', tag)) {
-				tag = VDStringRefW(wval);
-				params = VDStringRefW();
+				tag = VDStringSpanW(wval);
+				params = VDStringSpanW();
 			}
 
 			ATPropertySet pset;

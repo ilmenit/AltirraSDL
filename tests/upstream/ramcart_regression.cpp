@@ -169,8 +169,45 @@ static void TestTelelinkII() {
 	cart.Shutdown();
 }
 
+static void TestUltimateSDHybrid() {
+	auto services = std::make_unique<Services>();
+	ATCartridgeEmulator cart(100, kATCartridgePriority_Default, false);
+	cart.SetManager(services.get());
+	cart.InitCartridge(services.get());
+	cart.Init();
+	std::vector<uint8> payload(512 * 1024);
+	for (int bank = 0; bank < 64; ++bank)
+		std::fill_n(payload.data() + (bank << 13), 8192, uint8(bank));
+	VDMemoryStream stream(payload.data(), (uint32)payload.size());
+	ATCartLoadContext context {};
+	context.mbReturnOnUnknownMapper = true;
+	Check(cart.Load(L"cart.hyb", stream, &context), "Hybrid raw image was not identified");
+	Check(cart.GetImage()->GetMode() == kATCartridgeMode_5200_UltSD_Hybrid_512K,
+		"Hybrid extension selected the wrong mapper");
+	const auto* image = static_cast<const uint8*>(cart.GetImage()->GetBuffer());
+
+	auto& mem = services->memory;
+	Check(mem.CPUReadByte(0x6000) == 0, "Hybrid power-on read bank");
+	Check(mem.CPUReadByte(0x8000) == 62 && mem.CPUReadByte(0xBFFF) == 63,
+		"Hybrid fixed 16K window");
+	mem.CPUReadByte(0xBFC5);
+	Check(mem.CPUReadByte(0x6001) == 5, "Hybrid bank selected by read");
+	mem.CPUWriteByte(0x4001, 0xA7);
+	Check(mem.CPUReadByte(0x6001) == 0xA7 && image[(5 << 13) + 1] == 5,
+		"Hybrid write bank must change RAM and leave the source image intact");
+	mem.CPUDebugReadByte(0xBFC7);
+	Check(mem.CPUReadByte(0x6001) == 0xA7, "Hybrid debugger read switched banks");
+	mem.CPUWriteByte(0xBFC6, 0);
+	Check(mem.CPUReadByte(0x6001) == 6, "Hybrid bank selected by write");
+	cart.ColdReset();
+	mem.CPUReadByte(0xBFC5);
+	Check(mem.CPUReadByte(0x6001) == 5, "Hybrid cold reset did not reload RAM");
+	cart.Shutdown();
+}
+
 int main() {
 	TestTelelinkII();
+	TestUltimateSDHybrid();
 	TestCCTLReads();
 	const uint32 sizes[] = {64,128,256,1024,2048,4096,8192,16384,32768,32};
 	for (int mapper = 94; mapper <= 103; ++mapper) {

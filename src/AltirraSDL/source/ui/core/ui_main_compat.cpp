@@ -3,6 +3,7 @@
 #include <stdafx.h>
 #include <SDL3/SDL.h>
 #include <imgui.h>
+#include <algorithm>
 #include <vd2/system/vdtypes.h>
 #include <vd2/system/VDString.h>
 #include <vd2/system/text.h>
@@ -56,11 +57,16 @@ const wchar_t *ATUICompatGetKnownTagDisplayName(ATCompatKnownTag knownTag) {
 		L"Requires writable disk",
 		L"Incompatible with floating data bus",
 		L"Cart: Use 5200 8K mapper",
-		L"Cart: Use 5200 one-chip 16K mapper",
 		L"Cart: Use 5200 two-chip 16K mapper",
+		L"Cart: Use 5200 one-chip 16K mapper",
 		L"Cart: Use 5200 32K mapper",
+		L"Cart: Use OSS 034M mapper",
+		L"Cart: Use OSS 043M mapper",
+		L"Cart: Use OSS M091 mapper",
 		L"Requires 60Hz (NTSC ANTIC)",
 		L"Requires 50Hz (PAL ANTIC)",
+		L"Program has a known serious bug",
+		L"Bad dump",
 	};
 
 	const size_t index = (size_t)knownTag - 1;
@@ -75,10 +81,10 @@ const wchar_t *ATUICompatGetKnownTagDisplayName(ATCompatKnownTag knownTag) {
 // rather than through this function, but we provide it as a symbol since
 // uicompat.h declares it and compatengine.cpp may reference it.
 ATUICompatAction ATUIShowDialogCompatWarning(VDGUIHandle, const ATCompatDBTitle *title,
-	const ATCompatKnownTag *tags, size_t numTags)
+	const ATCompatFoundIssue *issues, size_t numIssues)
 {
 	g_compatWarningState.pTitle = title;
-	g_compatWarningState.tags.assign(tags, tags + numTags);
+	g_compatWarningState.issues.assign(issues, issues + numIssues);
 	g_compatWarningState.ignoreThistitle = ATCompatIsTitleMuted(title);
 	g_compatWarningState.ignoreAll = ATCompatIsAllMuted();
 	g_compatCheckPending = true;
@@ -130,32 +136,39 @@ void ATUIRenderCompatWarning(ATSimulator &sim, ATUIState &state) {
 
 	auto &s = g_compatWarningState;
 
-	// Title text — mName is a UTF-8 byte string from the compat DB
+	const bool canAdjust = std::any_of(s.issues.begin(), s.issues.end(),
+		[](const ATCompatFoundIssue& issue) {
+			return ATCompatIsKnownTagFixableByConfig(issue.mKnownTag);
+		});
 	if (s.pTitle) {
-		ImGui::TextWrapped("The title \"%s\" being booted has compatibility issues "
-			"with current settings:", s.pTitle->mName.c_str());
+		ImGui::TextWrapped(canAdjust
+			? "The title \"%s\" being booted has compatibility issues with current settings:"
+			: "The title \"%s\" being booted has compatibility issues:",
+			s.pTitle->mName.c_str());
 	}
 
 	ImGui::Spacing();
-
-	// List of issues
-	for (size_t i = 0; i < s.tags.size(); ++i) {
-		VDStringA tagName = VDTextWToU8(VDStringW(ATUICompatGetKnownTagDisplayName(s.tags[i])));
-		ImGui::BulletText("%s", tagName.c_str());
+	for (const auto& issue : s.issues) {
+		const auto description = VDTextWToU8(issue.mExtendedDescription.empty()
+			? VDStringSpanW(ATUICompatGetKnownTagDisplayName(issue.mKnownTag))
+			: VDStringSpanW(issue.mExtendedDescription));
+		ImGui::Bullet();
+		ImGui::TextWrapped("%s", description.c_str());
 	}
 
-	ImGui::Spacing();
-	ImGui::TextWrapped("Do you want to automatically adjust emulation settings "
-		"for better compatibility?");
+	if (canAdjust) {
+		ImGui::Spacing();
+		ImGui::TextWrapped("Do you want to automatically adjust emulation settings "
+			"for better compatibility?");
+	}
 
 	ImGui::Spacing();
 	ImGui::Separator();
 	ImGui::Spacing();
 
-	// Action buttons — emulation is paused while this dialog is open
-	if (ImGui::Button("Auto-adjust settings and reboot", ImVec2(-1, 0))) {
+	if (canAdjust && ImGui::Button("Auto-adjust settings and reboot", ImVec2(-1, 0))) {
 		applyMuteSettings();
-		ATCompatAdjust(nullptr, s.tags.data(), s.tags.size());
+		ATCompatAdjust(nullptr, s.issues.data(), s.issues.size());
 		sim.ColdReset();
 		sim.Resume();
 		state.showCompatWarning = false;

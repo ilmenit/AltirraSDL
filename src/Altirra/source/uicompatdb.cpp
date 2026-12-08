@@ -151,6 +151,48 @@ void ATUIDialogCompatDBSelectTag::OnDataExchange(bool write) {
 
 ///////////////////////////////////////////////////////////////////////////
 
+class ATUIDialogCompatDBEditTag final : public VDDialogFrameW32 {
+public:
+	ATUIDialogCompatDBEditTag(VDStringSpanW text);
+	~ATUIDialogCompatDBEditTag();
+
+	const VDStringW& GetText() const { return mText; }
+
+	bool OnLoaded() override;
+	void OnDataExchange(bool write) override;
+
+private:
+	VDStringW mText;
+	VDUIProxyEditControl mEditView;
+};
+
+ATUIDialogCompatDBEditTag::ATUIDialogCompatDBEditTag(VDStringSpanW text)
+	: VDDialogFrameW32(IDD_COMPATDB_EDITTAG)
+	, mText(text)
+{
+}
+
+ATUIDialogCompatDBEditTag::~ATUIDialogCompatDBEditTag() {
+}
+
+bool ATUIDialogCompatDBEditTag::OnLoaded() {
+	AddProxy(&mEditView, IDC_EDIT);
+
+	OnDataExchange(false);
+	SetFocusToControl(mEditView.GetWindowId());
+	return false;
+}
+
+void ATUIDialogCompatDBEditTag::OnDataExchange(bool write) {
+	if (write) {
+		mText = mEditView.GetCaption();
+	} else {
+		mEditView.SetCaption(mText.c_str());
+	}
+}
+
+///////////////////////////////////////////////////////////////////////////
+
 class ATUIDialogCompatDBEditAlias final : public VDDialogFrameW32 {
 public:
 	ATUIDialogCompatDBEditAlias(ATCompatEDBAlias& alias, const ATCompatEDBSourcedAliasRule *aliasRules, size_t numAliasRules);
@@ -364,6 +406,7 @@ private:
 	void RefreshTags();
 	void OnAddTag();
 	void OnDeleteTag();
+	void OnEditTag();
 	void OnQuickSearchUpdated();
 	void OnExit();
 	void OnNew();
@@ -422,6 +465,7 @@ ATUIDialogCompatDB::ATUIDialogCompatDB(const vdfunction<void(vdvector<ATCompatED
 {
 	mListBoxTitle.SetOnSelectionChanged([this](int) { OnTitleSelectionChanged(); });
 	mListBoxTitle.SetOnItemEdited([this](int idx, const wchar_t *s) { OnTitleEdited(idx, s); });
+	mListBoxTag.SetOnItemDoubleClicked([this](int) { OnEditTag(); });
 	mButtonAddTitle.SetOnClicked([this] { OnAddTitle(); });
 	mButtonDeleteTitle.SetOnClicked([this] { OnDeleteTitle(); });
 	mButtonAddAlias.SetOnClicked([this] { OnAddAlias(); });
@@ -856,15 +900,23 @@ void ATUIDialogCompatDB::RefreshTags() {
 
 	auto *titleEntry = mDisplayedTitles[idx];
 
-	for(const VDStringA& key : titleEntry->mTags) {
-		auto it = mEDB.mTagTable.find(key);
+	VDStringW s;
+	for(const ATCompatEDBTagRef& tagRef : titleEntry->mTagRefs) {
+		auto it = mEDB.mTagTable.find(tagRef.mTagName);
 
-		if (it != mEDB.mTagTable.end())
+		if (it != mEDB.mTagTable.end()) {
 			mDisplayedTags.push_back(&it->second);
-	}
 
-	for(auto *p : mDisplayedTags)
-		mListBoxTag.AddItem(p->mDisplayName.c_str());
+			s = it->second.mDisplayName;
+
+			if (!tagRef.mExtendedDescription.empty()) {
+				s += L": ";
+				s += tagRef.mExtendedDescription;
+			}
+
+			mListBoxTag.AddItem(s.c_str());
+		}
+	}
 }
 
 void ATUIDialogCompatDB::OnAddTag() {
@@ -895,8 +947,11 @@ void ATUIDialogCompatDB::OnAddTag() {
 				tag.mDisplayName = GetTagDisplayName(s);
 			}
 
-			if (title->mTags.end() == std::find(title->mTags.begin(), title->mTags.end(), s)) {
-				title->mTags.push_back_as(s);
+			if (title->mTagRefs.end() == std::find_if(title->mTagRefs.begin(), title->mTagRefs.end(),
+				[s](const ATCompatEDBTagRef& tagRef) { return tagRef.mTagName == s; }
+			)) {
+				ATCompatEDBTagRef& tagRef = title->mTagRefs.emplace_back();
+				tagRef.mTagName = s;
 
 				SetModified();
 
@@ -920,9 +975,48 @@ void ATUIDialogCompatDB::OnDeleteTag() {
 	int titleSel = mListBoxTitle.GetSelection();
 	if ((unsigned)titleSel < mDisplayedTitles.size()) {
 		auto *title = mDisplayedTitles[titleSel];
-		auto it = std::find(title->mTags.begin(), title->mTags.end(), key);
-		if (it != title->mTags.end())
-			title->mTags.erase(it);
+		auto it = std::find_if(
+			title->mTagRefs.begin(),
+			title->mTagRefs.end(),
+			[&key](const ATCompatEDBTagRef& tagRef) {
+				return tagRef.mTagName == key;
+			}
+		);
+		if (it != title->mTagRefs.end())
+			title->mTagRefs.erase(it);
+	}
+}
+
+void ATUIDialogCompatDB::OnEditTag() {
+	const int titleIndex = mListBoxTitle.GetSelection();
+
+	if ((unsigned)titleIndex >= mDisplayedTitles.size())
+		return;
+
+	const int tagIndex = mListBoxTag.GetSelection();
+	if ((unsigned)tagIndex >= mDisplayedTags.size())
+		return;
+
+	ATCompatEDBTitle& title = *mDisplayedTitles[titleIndex];
+	ATCompatEDBTag& tag = *mDisplayedTags[tagIndex];
+
+	auto itTagRef = std::find_if(
+		title.mTagRefs.begin(),
+		title.mTagRefs.end(),
+		[&tagKey = tag.mKey](const ATCompatEDBTagRef& tagRef) {
+			return tagRef.mTagName == tagKey;
+		}
+	);
+
+	if (itTagRef == title.mTagRefs.end())
+		return;
+
+	ATUIDialogCompatDBEditTag dlg(itTagRef->mExtendedDescription);
+
+	if (dlg.ShowDialog(this)) {
+		itTagRef->mExtendedDescription = dlg.GetText();
+
+		RefreshTags();
 	}
 }
 

@@ -587,6 +587,189 @@ void VDDisplayRenderDotMaskChannel_Scalar(uint32 *tex, uint32 w, uint32 channelM
 	}
 }
 
+#if defined(VD_CPU_ARM64)
+void VDDisplayRenderDotMaskChannel_NEON(uint32 *tex, uint32 w, uint32 channelMask,
+	float pixelsPerTriadH,
+	float pixelsPerTriadV,
+	float posX1, float posY1, float posX2, float posY2, float dotRadius, float dstX, float dstY,
+	float *prevScan0)
+{
+	// establish Y centerlines
+	const float yc1 = posY1;
+	const float yc2 = posY2;
+
+	// set up X positions and spans
+	posX1 += dotRadius + dstX;
+	posX2 += dotRadius + dstX;
+
+	float32x4_t dotRightPos[2] {
+		vdupq_n_f32(posX1 - ceilf(posX1 / pixelsPerTriadH) * pixelsPerTriadH),
+		vdupq_n_f32(posX2 - ceilf(posX2 / pixelsPerTriadH) * pixelsPerTriadH)
+	};
+
+	alignas(16) float dotSpans[2][2][8] {};
+
+	alignas(16) static constexpr float kSublineOffsets[8] {
+		0.5f / 8.0f - 3.5f / 64.0f,
+		1.5f / 8.0f - 3.5f / 64.0f,
+		2.5f / 8.0f - 3.5f / 64.0f,
+		3.5f / 8.0f - 3.5f / 64.0f,
+		4.5f / 8.0f - 3.5f / 64.0f,
+		5.5f / 8.0f - 3.5f / 64.0f,
+		6.5f / 8.0f - 3.5f / 64.0f,
+		7.5f / 8.0f - 3.5f / 64.0f,
+	};
+
+	{
+		float constants[4] = { 1.0f / 8.0f, -1.0f / 8.0f, 1.0f / pixelsPerTriadV, pixelsPerTriadV };
+		float32x4_t vconstants = vld1q_f32(constants);
+
+		float32x4_t vdotRadius = vdupq_n_f32(dotRadius);
+		float32x4_t vdotRadiusSq = vmulq_f32(vdotRadius, vdotRadius);
+
+		float32x4_t vyA = vaddq_f32(vld1q_f32(&kSublineOffsets[0]), vdupq_n_f32(dstY));
+		float32x4_t vyB = vaddq_f32(vld1q_f32(&kSublineOffsets[4]), vdupq_n_f32(dstY));
+		float32x4_t vdy1A = vsubq_f32(vdupq_n_f32(yc1), vyA);
+		float32x4_t vdy1B = vsubq_f32(vdupq_n_f32(yc1), vyB);
+		float32x4_t vdy2A = vsubq_f32(vdupq_n_f32(yc2), vyA);
+		float32x4_t vdy2B = vsubq_f32(vdupq_n_f32(yc2), vyB);
+
+		float32x4_t vdx1aA = vdupq_n_f32(0.0f);
+		float32x4_t vdx1aB = vdupq_n_f32(0.0f);
+		float32x4_t vdx2aA = vdupq_n_f32(0.0f);
+		float32x4_t vdx2aB = vdupq_n_f32(0.0f);
+
+		float32x4_t vdyinc = vdupq_n_f32(1.0f / 64.0f);
+
+		for(int i=0; i<8; ++i) {
+			float32x4_t vdy1aA = vfmsq_laneq_f32(vdy1A, vrndnq_f32(vmulq_laneq_f32(vdy1A, vconstants, 2)), vconstants, 3);
+			float32x4_t vdy1aB = vfmsq_laneq_f32(vdy1B, vrndnq_f32(vmulq_laneq_f32(vdy1B, vconstants, 2)), vconstants, 3);
+			float32x4_t vdy2aA = vfmsq_laneq_f32(vdy2A, vrndnq_f32(vmulq_laneq_f32(vdy2A, vconstants, 2)), vconstants, 3);
+			float32x4_t vdy2aB = vfmsq_laneq_f32(vdy2B, vrndnq_f32(vmulq_laneq_f32(vdy2B, vconstants, 2)), vconstants, 3);
+
+			float32x4_t vdx1A = vsqrtq_f32(vmaxq_f32(vdupq_n_f32(0.0f), vfmsq_f32(vdotRadiusSq, vdy1aA, vdy1aA)));
+			float32x4_t vdx1B = vsqrtq_f32(vmaxq_f32(vdupq_n_f32(0.0f), vfmsq_f32(vdotRadiusSq, vdy1aB, vdy1aB)));
+			float32x4_t vdx2A = vsqrtq_f32(vmaxq_f32(vdupq_n_f32(0.0f), vfmsq_f32(vdotRadiusSq, vdy2aA, vdy2aA)));
+			float32x4_t vdx2B = vsqrtq_f32(vmaxq_f32(vdupq_n_f32(0.0f), vfmsq_f32(vdotRadiusSq, vdy2aB, vdy2aB)));
+
+			vdx1aA = vaddq_f32(vdx1aA, vdx1A);
+			vdx1aB = vaddq_f32(vdx1aB, vdx1B);
+			vdx2aA = vaddq_f32(vdx2aA, vdx2A);
+			vdx2aB = vaddq_f32(vdx2aB, vdx2B);
+
+			vdy1A = vsubq_f32(vdy1A, vdyinc);
+			vdy1B = vsubq_f32(vdy1B, vdyinc);
+			vdy2A = vsubq_f32(vdy2A, vdyinc);
+			vdy2B = vsubq_f32(vdy2B, vdyinc);
+		}
+
+		float32x4_t vndotRadius = vnegq_f32(vdotRadius);
+		vst1q_f32(&dotSpans[0][0][0], vfmsq_laneq_f32(vndotRadius, vdx1aA, vconstants, 0));
+		vst1q_f32(&dotSpans[0][0][4], vfmsq_laneq_f32(vndotRadius, vdx1aB, vconstants, 0));
+		vst1q_f32(&dotSpans[0][1][0], vfmaq_laneq_f32(vndotRadius, vdx1aA, vconstants, 0));
+		vst1q_f32(&dotSpans[0][1][4], vfmaq_laneq_f32(vndotRadius, vdx1aB, vconstants, 0));
+		vst1q_f32(&dotSpans[1][0][0], vfmsq_laneq_f32(vndotRadius, vdx2aA, vconstants, 0));
+		vst1q_f32(&dotSpans[1][0][4], vfmsq_laneq_f32(vndotRadius, vdx2aB, vconstants, 0));
+		vst1q_f32(&dotSpans[1][1][0], vfmaq_laneq_f32(vndotRadius, vdx2aA, vconstants, 0));
+		vst1q_f32(&dotSpans[1][1][4], vfmaq_laneq_f32(vndotRadius, vdx2aB, vconstants, 0));
+	}
+
+	// render scanlines
+	const uint32 channelScale = 0x010101 & channelMask;
+	const float encodingScale = 255.0f * (float)channelScale / 128.0f;
+	const float encodingAdd = channelScale * 0.5f;
+
+	const float triMask[8] {
+		 1.0f,
+		 3.0f,
+		 5.0f,
+		 7.0f,
+		 9.0f,
+		11.0f,
+		13.0f,
+		15.0f,
+	};
+
+	float32x4_t vtriMask2A = vmulq_f32(vld1q_f32(&triMask[0]), vdupq_n_f32(encodingScale));
+	float32x4_t vtriMask2B = vmulq_f32(vld1q_f32(&triMask[4]), vdupq_n_f32(encodingScale));
+	float32x4_t vtriMask1A = vrev64q_f32(vextq_f32(vtriMask2B, vtriMask2B, 2));
+	float32x4_t vtriMask1B = vrev64q_f32(vextq_f32(vtriMask2A, vtriMask2A, 2));
+
+	float32x4_t vppth = vdupq_n_f32(pixelsPerTriadH);
+
+	float *VDRESTRICT prevScan = prevScan0;
+
+	float32x4_t vprevLeftSumA = vdupq_n_f32(0);
+	float32x4_t vprevLeftSumB = vdupq_n_f32(0);
+	float rightMargin = 1.0f + 2*dotRadius;
+	while(w--) {
+		float32x4_t vboxSumA = vmulq_f32(vdupq_n_f32(0.5f), vprevLeftSumA);
+		float32x4_t vboxSumB = vmulq_f32(vdupq_n_f32(0.5f), vprevLeftSumB);
+		float32x4_t vleftSumA = vdupq_n_f32(0);
+		float32x4_t vleftSumB = vdupq_n_f32(0);
+
+		for(int i = 0; i < 2; ++i) {
+			float32x4_t vxbase = dotRightPos[i];
+
+			while(vgetq_lane_f32(vxbase, 0) <= 0.0f)
+				vxbase = vaddq_f32(vxbase, vppth);
+
+			if (vgetq_lane_f32(vxbase, 0) < rightMargin) {
+				float32x4_t vxbase2 = vxbase;
+
+				float32x4_t vdotSpansX1A = vld1q_f32(&dotSpans[i][0][0]);
+				float32x4_t vdotSpansX1B = vld1q_f32(&dotSpans[i][0][4]);
+				float32x4_t vdotSpansX2A = vld1q_f32(&dotSpans[i][1][0]);
+				float32x4_t vdotSpansX2B = vld1q_f32(&dotSpans[i][1][4]);
+
+				do {
+					// compute scanline intersection with disc
+					// clip span to pixel width
+					float32x4_t vx1A = vmaxq_f32(vaddq_f32(vxbase2, vdotSpansX1A), vdupq_n_f32(0.0f));
+					float32x4_t vx1B = vmaxq_f32(vaddq_f32(vxbase2, vdotSpansX1B), vdupq_n_f32(0.0f));
+					float32x4_t vx2A = vminq_f32(vaddq_f32(vxbase2, vdotSpansX2A), vdupq_n_f32(1.0f));
+					float32x4_t vx2B = vminq_f32(vaddq_f32(vxbase2, vdotSpansX2B), vdupq_n_f32(1.0f));
+					vx1A = vminq_f32(vx1A, vx2A);
+					vx1B = vminq_f32(vx1B, vx2B);
+
+					// integrate range over both halves of horizontal triangle filter
+					// (1-x1)*(1-x1) - (1-x2)*(1-x2) = 2(x2-x1) - (x2^2 - x1^2)
+					float32x4_t vxsA = vaddq_f32(vx2A, vx1A);
+					float32x4_t vxsB = vaddq_f32(vx2B, vx1B);
+					float32x4_t vdxA = vsubq_f32(vx2A, vx1A);
+					float32x4_t vdxB = vsubq_f32(vx2B, vx1B);
+
+					// accumulate sums for vertical triangle filter
+					vleftSumA = vmlaq_f32(vleftSumA, vdxA, vxsA);
+					vleftSumB = vmlaq_f32(vleftSumB, vdxB, vxsB);
+					vboxSumA = vaddq_f32(vboxSumA, vdxA);	// *2 and -leftSum done at end
+					vboxSumB = vaddq_f32(vboxSumB, vdxB);
+
+					vxbase2 = vaddq_f32(vxbase2, vppth);
+				} while(vgetq_lane_f32(vxbase2, 0) < rightMargin);
+			}
+
+			dotRightPos[i] = vsubq_f32(vxbase, vdupq_n_f32(1.0f));
+		}
+
+		float32x4_t vrightSumA = vmlsq_f32(vboxSumA, vleftSumA, vdupq_n_f32(0.5f));
+		float32x4_t vrightSumB = vmlsq_f32(vboxSumB, vleftSumB, vdupq_n_f32(0.5f));
+		vprevLeftSumA = vleftSumA;
+		vprevLeftSumB = vleftSumB;
+
+		float32x4_t vintensity1 = vmlaq_f32(vmulq_f32(vrightSumA, vtriMask1A), vrightSumB, vtriMask1B);
+		float32x4_t vintensity2 = vmlaq_f32(vmulq_f32(vrightSumA, vtriMask2A), vrightSumB, vtriMask2B);
+
+		float32x4_t vintensity3 = vpaddq_f32(vintensity1, vintensity2);
+		vintensity3 = vpaddq_f32(vintensity3, vintensity3);
+
+		*tex++ |= channelMask & (int)((vgetq_lane_f32(vintensity3, 0) + *prevScan) + encodingAdd);
+
+		vst1q_lane_f32(prevScan++, vintensity3, 1);
+	}
+}
+#endif
+
 #if defined(VD_CPU_X86) || defined(VD_CPU_X64)
 VD_CPU_TARGET("avx2,fma")
 void VDDisplayRenderDotMaskChannel_AVX2(uint32 *tex, uint32 w, uint32 channelMask,
@@ -637,6 +820,7 @@ void VDDisplayRenderDotMaskChannel_AVX2(uint32 *tex, uint32 w, uint32 channelMas
 
 		__m256 vdx1a = _mm256_setzero_ps();
 		__m256 vdx2a = _mm256_setzero_ps();
+		__m256 vdyinc = _mm256_set1_ps(1.0f / 64.0f);
 
 		for(int i=0; i<8; ++i) {
 			__m256 vdy1a = _mm256_fnmadd_ps(_mm256_round_ps(_mm256_mul_ps(vdy1, vinvpptv), _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC), vpptv, vdy1);
@@ -648,11 +832,8 @@ void VDDisplayRenderDotMaskChannel_AVX2(uint32 *tex, uint32 w, uint32 channelMas
 			vdx1a = _mm256_add_ps(vdx1a, vdx1);
 			vdx2a = _mm256_add_ps(vdx2a, vdx2);
 
-			// MERGE NOTE: advance all eight subline samples, as the scalar
-			// renderer does; repeating the first sample aliases the dot rows.
-			const __m256 sublineStep = _mm256_set1_ps(1.0f / 64.0f);
-			vdy1 = _mm256_sub_ps(vdy1, sublineStep);
-			vdy2 = _mm256_sub_ps(vdy2, sublineStep);
+			vdy1 = _mm256_sub_ps(vdy1, vdyinc);
+			vdy2 = _mm256_sub_ps(vdy2, vdyinc);
 		}
 
 		__m256 vone8 = _mm256_set1_ps(1.0f / 8.0f);
@@ -665,6 +846,7 @@ void VDDisplayRenderDotMaskChannel_AVX2(uint32 *tex, uint32 w, uint32 channelMas
 	// render scanlines
 	const uint32 channelScale = 0x010101 & channelMask;
 	const float encodingScale = 255.0f * (float)channelScale / 256.0f;
+	const __m128 vencodingAdd = _mm_set1_ps(channelScale * 0.5f);
 
 	alignas(32) const float triMaskBase[8] {
 		 1.0f,
@@ -681,7 +863,6 @@ void VDDisplayRenderDotMaskChannel_AVX2(uint32 *tex, uint32 w, uint32 channelMas
 	__m256 vtriMask1 = _mm256_permute_ps(vtriMask2, 0b00'01'10'11);
 	vtriMask1 = _mm256_permute2f128_ps(vtriMask1, vtriMask1, 0x01);
 
-	// scalar implementation
 	float *VDRESTRICT prevScan = prevScan0;
 
 	const __m256 vhalf = _mm256_set1_ps(0.5f);
@@ -742,8 +923,8 @@ void VDDisplayRenderDotMaskChannel_AVX2(uint32 *tex, uint32 w, uint32 channelMas
 		vintensity3 = _mm256_add_ps(vintensity3, _mm256_permute_ps(vintensity3, 0b01'00'11'10));
 		vintensity3 = _mm256_add_ps(vintensity3, _mm256_permute_ps(vintensity3, 0b10'11'00'01));
 
-		*tex++ |= channelMask & _mm_cvt_ss2si(
-			_mm_add_ss(_mm256_castps256_ps128(vintensity3), _mm_load_ss(prevScan))
+		*tex++ |= channelMask & _mm_cvtt_ss2si(
+			_mm_add_ss(_mm256_castps256_ps128(vintensity3), _mm_add_ss(_mm_load_ss(prevScan), vencodingAdd))
 		);
 
 		_mm_store_ss(prevScan++, _mm256_extractf128_ps(vintensity3, 1));
@@ -767,7 +948,11 @@ void VDDisplayRenderDotMaskChannel(uint32 *tex, uint32 w, uint32 channelMask,
 		return VDDisplayRenderDotMaskChannel_AVX2(tex, w, channelMask, pixelsPerTriadH, pixelsPerTriadV, posX1, posY1, posX2, posY2, dotRadius, dstX, dstY, prevScan);
 #endif
 
+#if defined(VD_CPU_ARM64)
+	return VDDisplayRenderDotMaskChannel_NEON(tex, w, channelMask, pixelsPerTriadH, pixelsPerTriadV, posX1, posY1, posX2, posY2, dotRadius, dstX, dstY, prevScan);
+#else
 	VDDisplayRenderDotMaskChannel_Scalar(tex, w, channelMask, pixelsPerTriadH, pixelsPerTriadV, posX1, posY1, posX2, posY2, dotRadius, dstX, dstY, prevScan);
+#endif
 }
 
 void VDDisplayCreateTriadDotMaskTexture(uint32 *tex, ptrdiff_t pitch, uint32 w, uint32 h, float dstX, float dstY, float dstW, float dstH, const VDDisplayTriadDotMaskParams& params) {

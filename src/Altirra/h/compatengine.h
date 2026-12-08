@@ -70,6 +70,8 @@ struct ATCompatFoundIssue {
 
 const ATCompatDBTitle *ATCompatFindTitle(const vdvector_view<const ATCompatMarker>& markers, vdvector<ATCompatFoundIssue>& issues, bool applicableTagsOnly);
 
+int ATCompatFindCartridgeMapper(const ATChecksumSHA256& checksum);
+
 const ATCompatDBTitle *ATCompatCheck(vdvector<ATCompatFoundIssue>& issues);
 void ATCompatAdjust(VDGUIHandle h, const ATCompatFoundIssue *issues, size_t numIssues);
 

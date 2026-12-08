@@ -467,7 +467,7 @@ static void RenderDocument(ATUIState&, SDL_Window *window) {
 }
 
 void ATUIRequestCartridgeExplorer(SDL_Window *window) {
-	static const SDL_DialogFileFilter filters[] = { { "Cartridge images", "car;a52;rom;bin" }, { "All files", "*" } };
+	static const SDL_DialogFileFilter filters[] = { { "Cartridge images", "car;a52;hyb;rom;bin" }, { "All files", "*" } };
 	ATUIExplorerFileDialog(openRequest, false, 'cart', QueueOpen, nullptr, window, filters, 2, true);
 }
 

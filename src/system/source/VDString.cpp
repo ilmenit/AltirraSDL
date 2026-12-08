@@ -138,33 +138,32 @@ VDStringA& VDStringA::append_sprintf_unchecked(const value_type *format, ...) {
 }
 
 VDStringA& VDStringA::append_vsprintf(const value_type *format, va_list val) {
-	char buf[2048];
-	va_list valBackup;
+	// MERGE NOTE: POSIX snprintf can return the required size on
+	// truncation. Every formatting attempt needs its own va_list copy.
+	const auto render = [&](value_type *output, int capacity) {
+		va_list args;
+		va_copy(args, val);
+		const int len = vdvsnprintf(output, capacity, format, args);
+		va_end(args);
+		return len;
+	};
 
-	va_copy(valBackup, val);
-	int len = vdvsnprintf(buf, 2048, format, val);
-	if (len >= 0)
-		append(buf, buf+len);
-	else {
-		int len;
+	value_type buf[2048];
+	int len = render(buf, 2048);
+	if (len >= 0 && len < 2048) {
+		append(buf, buf + len);
+		return *this;
+	}
 
-		vdfastvector<char> tmp;
-		for(int siz = 8192; siz <= 65536; siz += siz) {
-			tmp.resize(siz);
-
-			va_end(val);
-			va_copy(val, valBackup);
-
-			char *tmpp = tmp.data();
-			len = vdvsnprintf(tmp.data(), siz, format, val);
-			if (len >= 0) {
-				append(tmpp, tmpp+len);
-				break;
-			}
+	vdfastvector<value_type> tmp;
+	for (int size = 8192; size <= 65536; size *= 2) {
+		tmp.resize(size);
+		len = render(tmp.data(), size);
+		if (len >= 0 && len < size) {
+			append(tmp.data(), tmp.data() + len);
+			break;
 		}
 	}
-	va_end(valBackup);
-
 	return *this;
 }
 
@@ -276,33 +275,32 @@ VDStringW& VDStringW::append_sprintf_unchecked(const value_type *format, ...) {
 }
 
 VDStringW& VDStringW::append_vsprintf(const value_type *format, va_list val) {
-	wchar_t buf[1024];
-	va_list valBackup;
+	// MERGE NOTE: POSIX snprintf can return the required size on
+	// truncation. Every formatting attempt needs its own va_list copy.
+	const auto render = [&](value_type *output, int capacity) {
+		va_list args;
+		va_copy(args, val);
+		const int len = vdvswprintf(output, capacity, format, args);
+		va_end(args);
+		return len;
+	};
 
-	va_copy(valBackup, val);
-	int len = vdvswprintf(buf, 1024, format, val);
-	if (len >= 0)
-		append(buf, buf+len);
-	else {
-		int len;
-
-		vdfastvector<wchar_t> tmp;
-		for(int siz = 4096; siz <= 65536; siz += siz) {
-			tmp.resize(siz);
-
-			va_end(val);
-			va_copy(val, valBackup);
-
-			wchar_t *tmpp = tmp.data();
-			len = vdvswprintf(tmpp, siz, format, val);
-			if (len >= 0) {
-				append(tmpp, tmpp+len);
-				break;
-			}
-		}
+	value_type buf[1024];
+	int len = render(buf, 1024);
+	if (len >= 0 && len < 1024) {
+		append(buf, buf + len);
+		return *this;
 	}
 
-	va_end(valBackup);
+	vdfastvector<value_type> tmp;
+	for (int size = 4096; size <= 65536; size *= 2) {
+		tmp.resize(size);
+		len = render(tmp.data(), size);
+		if (len >= 0 && len < size) {
+			append(tmp.data(), tmp.data() + len);
+			break;
+		}
+	}
 	return *this;
 }
 

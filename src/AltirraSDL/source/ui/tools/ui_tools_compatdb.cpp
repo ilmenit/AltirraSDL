@@ -9,6 +9,7 @@
 #include <cstring>
 #include <cstdio>
 #include <imgui.h>
+#include <imgui_stdlib.h>
 #include <SDL3/SDL.h>
 #include "ui_file_dialog_sdl3.h"
 #include <vd2/system/vdtypes.h>
@@ -162,7 +163,7 @@ static struct CompatDBState {
 		if (path.empty())
 			s += "New file";
 		else {
-			VDStringW name = VDFileSplitPathRightSpan(path);
+			const auto name = VDFileSplitPathRightSpan(path);
 			s += VDTextWToU8(name);
 		}
 		s += " - Compatibility Database";
@@ -651,16 +652,21 @@ void ATUIRenderCompatDB(ATSimulator &sim, ATUIState &state) {
 		ImGui::Spacing();
 
 		// Tags section
-		ImGui::Text("Tags (%d):", (int)selTitle->mTags.size());
+		ImGui::Text("Tags (%d):", (int)selTitle->mTagRefs.size());
 
-		if (ImGui::BeginListBox("##tags", ImVec2(-1, ImGui::GetContentRegionAvail().y - 30))) {
-			for (int i = 0; i < (int)selTitle->mTags.size(); ++i) {
+		const bool tagSelected = g_compatDB.selectedTag >= 0
+			&& (size_t)g_compatDB.selectedTag < selTitle->mTagRefs.size();
+		const float descriptionHeight = ImGui::GetTextLineHeightWithSpacing() * 3;
+		const float tagsHeight = ImGui::GetContentRegionAvail().y - 30
+			- (tagSelected ? descriptionHeight + ImGui::GetTextLineHeightWithSpacing() : 0);
+		if (ImGui::BeginListBox("##tags", ImVec2(-1, std::max(tagsHeight, 48.0f)))) {
+			for (int i = 0; i < (int)selTitle->mTagRefs.size(); ++i) {
 				VDStringW displayName;
-				auto knownTag = ATCompatGetKnownTagByKey(selTitle->mTags[i].c_str());
+				auto knownTag = ATCompatGetKnownTagByKey(selTitle->mTagRefs[i].mTagName.c_str());
 				if (knownTag)
 					displayName = ATUICompatGetKnownTagDisplayName(knownTag);
 				else
-					displayName.sprintf(L"[%hs]", selTitle->mTags[i].c_str());
+					displayName.sprintf(L"[%hs]", selTitle->mTagRefs[i].mTagName.c_str());
 
 				VDStringA u8 = VDTextWToU8(displayName);
 				bool selected = (g_compatDB.selectedTag == i);
@@ -678,12 +684,26 @@ void ATUIRenderCompatDB(ATSimulator &sim, ATUIState &state) {
 		ImGui::SameLine();
 		ImGui::BeginDisabled(g_compatDB.selectedTag < 0);
 		if (ImGui::Button("Delete Tag") && g_compatDB.selectedTag >= 0 &&
-			g_compatDB.selectedTag < (int)selTitle->mTags.size()) {
-			selTitle->mTags.erase(selTitle->mTags.begin() + g_compatDB.selectedTag);
+			g_compatDB.selectedTag < (int)selTitle->mTagRefs.size()) {
+			selTitle->mTagRefs.erase(selTitle->mTagRefs.begin() + g_compatDB.selectedTag);
 			g_compatDB.SetModified();
 			g_compatDB.selectedTag = -1;
 		}
 		ImGui::EndDisabled();
+
+		if (g_compatDB.selectedTag >= 0
+			&& (size_t)g_compatDB.selectedTag < selTitle->mTagRefs.size()) {
+			auto& ref = selTitle->mTagRefs[g_compatDB.selectedTag];
+			const auto text = VDTextWToU8(ref.mExtendedDescription);
+			std::string description(text.c_str(), text.size());
+			ImGui::TextUnformatted("Extended Description");
+			if (ImGui::InputTextMultiline("##compatTagDescription", &description,
+				ImVec2(-1, descriptionHeight))) {
+				ref.mExtendedDescription = VDTextU8ToW(
+					description.data(), (int)description.size());
+				g_compatDB.SetModified();
+			}
+		}
 
 	} else {
 		ImGui::TextDisabled("Select a title to view details.");
@@ -725,8 +745,9 @@ void ATUIRenderCompatDB(ATSimulator &sim, ATUIState &state) {
 
 						// Add to title if not already present
 						VDStringA keyStr(key);
-						if (std::find(selTitle->mTags.begin(), selTitle->mTags.end(), keyStr) == selTitle->mTags.end()) {
-							selTitle->mTags.push_back_as(keyStr);
+						if (std::none_of(selTitle->mTagRefs.begin(), selTitle->mTagRefs.end(),
+							[&](const ATCompatEDBTagRef& ref) { return ref.mTagName == keyStr; })) {
+							selTitle->mTagRefs.push_back(ATCompatEDBTagRef{keyStr, {}});
 							g_compatDB.SetModified();
 						}
 

@@ -31,6 +31,7 @@
 #include "disk.h"
 #include "firmwaremanager.h"
 #include "resource.h"
+#include <at/atio/cartridgetypes.h>
 #include "simulator.h"
 #include "options.h"
 #include "cartridge.h"
@@ -458,6 +459,27 @@ const ATCompatDBTitle *ATCompatCheckDB(ATCompatDBView& view, vdvector<ATCompatFo
 	}
 
 	return nullptr;
+}
+
+int ATCompatFindCartridgeMapper(const ATChecksumSHA256& checksum) {
+	const auto marker = ATCompatMarker::FromSHA256(kATCompatRuleType_CartFileSHA256, checksum);
+	vdvector<ATCompatFoundIssue> issues;
+	ATCompatFindTitle(vdvector_view<const ATCompatMarker>(&marker, 1), issues, false);
+
+	int mapper = -1;
+	for (const auto& issue : issues) {
+		switch (issue.mKnownTag) {
+			case kATCompatKnownTag_Cart52008K: mapper = kATCartridgeMode_5200_8K; break;
+			case kATCompatKnownTag_Cart520016KOneChip: mapper = kATCartridgeMode_5200_16K_OneChip; break;
+			case kATCompatKnownTag_Cart520016KTwoChip: mapper = kATCartridgeMode_5200_16K_TwoChip; break;
+			case kATCompatKnownTag_Cart520032K: mapper = kATCartridgeMode_5200_32K; break;
+			case kATCompatKnownTag_Cart_OSS_034M: mapper = kATCartridgeMode_OSS_034M; break;
+			case kATCompatKnownTag_Cart_OSS_043M: mapper = kATCartridgeMode_OSS_043M; break;
+			case kATCompatKnownTag_Cart_OSS_M091: mapper = kATCartridgeMode_OSS_M091; break;
+			default: break;
+		}
+	}
+	return mapper;
 }
 
 const ATCompatDBTitle *ATCompatCheck(vdvector<ATCompatFoundIssue>& issues) {

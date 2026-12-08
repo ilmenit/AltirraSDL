@@ -43,8 +43,8 @@ const wchar_t *ATUICompatGetKnownTagDisplayName(ATCompatKnownTag knownTag) {
 		L"Requires writable disk",
 		L"Incompatible with floating data bus",
 		L"Cart: Use 5200 8K mapper",
-		L"Cart: Use 5200 one-chip 16K mapper",
 		L"Cart: Use 5200 two-chip 16K mapper",
+		L"Cart: Use 5200 one-chip 16K mapper",
 		L"Cart: Use 5200 32K mapper",
 		L"Cart: Use OSS 034M mapper",
 		L"Cart: Use OSS 043M mapper",
@@ -113,7 +113,7 @@ bool ATUIDialogCompatWarning::OnLoaded() {
 
 	VDStringW textw;
 	VDStringA rtf;
-	
+
 	rtf = R"---({\rtf1\ansi\ansicpg1252 )---";
 
 	textw.sprintf(
@@ -145,9 +145,9 @@ bool ATUIDialogCompatWarning::OnLoaded() {
 		rtf += "\\par ";
 		mDiagnosisView.AppendEscapedRTF(rtf, L"Do you want to automatically adjust emulation settings for better compatibility?");
 	}
-	
+
 	rtf += "}";
-	
+
 	mDiagnosisView.SetReadOnlyBackground();
 	mDiagnosisView.SetTextRTF(rtf.c_str());
 

@@ -83,15 +83,15 @@ VDStringW VDFileSplitPathRight(const VDStringW& s) {
 	return VDStringW(VDFileSplitPath(s.c_str()));
 }
 
-VDString VDFileSplitPathLeft(const VDString& s) {
+VDStringA VDFileSplitPathLeft(const VDStringA& s) {
 	const char *base = s.c_str();
 	const char *p = VDFileSplitPath(base);
-	if (p == base) return VDString();
-	return VDString(base, p);
+	if (p == base) return VDStringA();
+	return VDStringA(base, p);
 }
 
-VDString VDFileSplitPathRight(const VDString& s) {
-	return VDString(VDFileSplitPath(s.c_str()));
+VDStringA VDFileSplitPathRight(const VDStringA& s) {
+	return VDStringA(VDFileSplitPath(s.c_str()));
 }
 
 VDStringSpanW VDFileSplitPathLeftSpan(const VDStringSpanW& s) {
@@ -155,8 +155,8 @@ VDStringW VDFileSplitRoot(const VDStringW& s) {
 	return VDStringW(VDFileSplitRoot(s.c_str()));
 }
 
-VDString VDFileSplitRoot(const VDString& s) {
-	return VDString(VDFileSplitRoot(s.c_str()));
+VDStringA VDFileSplitRoot(const VDStringA& s) {
+	return VDStringA(VDFileSplitRoot(s.c_str()));
 }
 
 const wchar_t *VDFileSplitExt(const wchar_t *s) {
@@ -188,13 +188,13 @@ VDStringW VDFileSplitExtRight(const VDStringW& s) {
 	return VDStringW(VDFileSplitExt(s.c_str()));
 }
 
-VDString VDFileSplitExtLeft(const VDString& s) {
+VDStringA VDFileSplitExtLeft(const VDStringA& s) {
 	const char *ext = VDFileSplitExt(s.c_str());
-	return VDString(s.c_str(), ext);
+	return VDStringA(s.c_str(), ext);
 }
 
-VDString VDFileSplitExtRight(const VDString& s) {
-	return VDString(VDFileSplitExt(s.c_str()));
+VDStringA VDFileSplitExtRight(const VDStringA& s) {
+	return VDStringA(VDFileSplitExt(s.c_str()));
 }
 
 // Range-based extension split: finds the '.' of the last extension within
@@ -204,7 +204,7 @@ VDString VDFileSplitExtRight(const VDString& s) {
 // VDStringSpan without touching foreign memory.
 //
 // NOTE: the previous implementations of the *Span variants below constructed
-// a temporary VDString/VDStringW to NUL-terminate the input, called
+// a temporary VDStringA/VDStringW to NUL-terminate the input, called
 // VDFileSplitExt on the temporary, then built a span mixing a pointer into
 // the temporary with a pointer into the caller's buffer.  That was doubly
 // wrong: (1) the pointer into the temporary dangled as soon as the temporary

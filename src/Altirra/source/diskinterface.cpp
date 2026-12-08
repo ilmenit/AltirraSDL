@@ -267,7 +267,7 @@ void ATDiskInterface::LoadDisk(const wchar_t *s) {
 	vdrefptr<ATVFSFileView> view = ATVFSOpenFileView(s, parsedPath, false, false);
 
 	vdrefptr<IATDiskImage> image;
-	ATLoadDiskImage(s, view->GetFileName(), view->GetStream(), ~image);
+	ATLoadDiskImage(s, view->GetFileName(), !view->IsSourceAlwaysReadOnly(), view->GetStream(), ~image);
 
 	UnloadDisk();
 

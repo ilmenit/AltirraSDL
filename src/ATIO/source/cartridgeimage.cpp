@@ -17,11 +17,13 @@
 //	Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
 
 #include <stdafx.h>
+#include <vd2/system/filesys.h>
 #if defined(VD_CPU_ARM64) && !defined(_MSC_VER)
 #include <arm_neon.h>
 #endif
 #include <vd2/system/binary.h>
 #include <vd2/system/file.h>
+#include <vd2/system/strutil.h>
 #include <vd2/system/zip.h>
 #include <at/atcore/vfs.h>
 #include <at/atio/cartridgeimage.h>
@@ -361,7 +363,9 @@ bool ATCartridgeImage::Load(const wchar_t *path, IVDRandomAccessStream& stream, 
 		loadCtx->mCartSize = size32;
 
 	if (!validHeader) {
-		if (loadCtx && loadCtx->mbReturnOnUnknownMapper) {
+		const bool hybridImage = path && size32 == 512 * 1024
+			&& !vdwcsicmp(VDFileSplitExt(path), L".hyb");
+		if (!hybridImage && loadCtx && loadCtx->mbReturnOnUnknownMapper) {
 			loadCtx->mLoadStatus = kATCartLoadStatus_UnknownMapper;
 
 			// If the cartridge isn't too big, capture it.
@@ -383,6 +387,8 @@ bool ATCartridgeImage::Load(const wchar_t *path, IVDRandomAccessStream& stream, 
 
 		if (loadCtx && loadCtx->mCartMapper > 0) {
 			mCartMode = (ATCartridgeMode)loadCtx->mCartMapper;
+		} else if (hybridImage) {
+			mCartMode = kATCartridgeMode_5200_UltSD_Hybrid_512K;
 		} else {
 			if (size32 <= 8192)
 				mCartMode = kATCartridgeMode_8K;

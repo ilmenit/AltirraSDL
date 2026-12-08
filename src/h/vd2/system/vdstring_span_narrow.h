@@ -216,7 +216,7 @@ public:
 	[[nodiscard]] bool contains(const char *s) const {
 		return find(s) != npos;
 	}
-	
+
 	[[nodiscard]] size_type find(VDStringSpanA s, size_type pos = 0) const {
 		return find(s.data(), pos, s.size());
 	}

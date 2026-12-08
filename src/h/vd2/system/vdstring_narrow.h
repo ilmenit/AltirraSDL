@@ -250,7 +250,7 @@ public:
 	this_type& append(const value_type *s, size_type n) {
 		return append(s, s+n);
 	}
-	
+
 	this_type& append(const value_type *s) {
 		return append(s, s+strlen(s));
 	}

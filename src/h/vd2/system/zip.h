@@ -315,7 +315,7 @@ protected:
 class VDZipArchive {
 public:
 	struct FileInfo {
-		VDString	mRawFileName;
+		VDStringA	mRawFileName;
 		VDStringW	mDecodedFileName;
 		uint64		mCompressedSize = 0;
 		uint64		mUncompressedSize = 0;

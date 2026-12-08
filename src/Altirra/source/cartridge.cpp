@@ -74,6 +74,8 @@ struct ATCartridgeModeInfo {
 
 	uint8 mSpec1Base = 0;
 	uint8 mSpec1Size = 0;
+	bool mbSpec1ReadEnabled : 1 = false;
+	bool mbSpec1WriteEnabled : 1 = false;
 	ATMemoryReadHandler mpSpec1DebugRead = nullptr;
 	ATMemoryReadHandler mpSpec1Read = nullptr;
 	ATMemoryWriteHandler mpSpec1Write = nullptr;
@@ -159,6 +161,13 @@ struct ATCartridgeModeBuilder {
 		return *this;
 	}
 
+	constexpr auto& MapBank1(uint8 base, uint8 size) {
+		m.mBank1Base = base;
+		m.mBank1Size = size;
+		m.mBank1Mask = 0xFF;
+		return *this;
+	}
+
 	constexpr auto& MapBank1_CCTLWrite(uint8 base, uint8 size, ATMemoryWriteHandler write) {
 		m.mBank1Base = base;
 		m.mBank1Size = size;
@@ -196,6 +205,12 @@ struct ATCartridgeModeBuilder {
 		return *this;
 	}
 
+	constexpr auto& MapSpec1ReadWrite(bool readEnable, bool writeEnable) {
+		m.mbSpec1ReadEnabled = readEnable;
+		m.mbSpec1WriteEnabled = writeEnable;
+		return *this;
+	}
+
 	constexpr auto& HasRam(uint32 size, uint8 fillByte) {
 		m.mRamSize = size;
 		m.mRamFillByte = fillByte;
@@ -213,6 +228,27 @@ struct ATCartridgeModeTableBuilder {
 
 	constexpr ATCartridgeModeBuilder operator[](ATCartridgeMode mode) const {
 		return ATCartridgeModeBuilder{m.table[mode]};
+	}
+
+	template<auto T_Handler>
+	static constexpr ATMemoryReadHandler WrapDebugRead() {
+		return [](void *thisptr, uint32 address) -> sint32 {
+			return (((const ATCartridgeEmulator *)thisptr)->*T_Handler)(address);
+		};
+	}
+
+	template<auto T_Handler>
+	static constexpr ATMemoryReadHandler WrapRead() {
+		return [](void *thisptr, uint32 address) -> sint32 {
+			return (((ATCartridgeEmulator *)thisptr)->*T_Handler)(address);
+		};
+	}
+
+	template<auto T_Handler>
+	static constexpr ATMemoryWriteHandler WrapWrite() {
+		return [](void *thisptr, uint32 address, uint8 value) -> bool {
+			return (((ATCartridgeEmulator *)thisptr)->*T_Handler)(address, value);
+		};
 	}
 };
 
@@ -810,6 +846,15 @@ constexpr ATCartridgeModeTable::ATCartridgeModeTable() {
 		.MapBank1_CCTLReadWrite(0xA0, 0x20, CE::DebugReadByte_CCTL_DCart, CE::ReadByte_CCTL_DCart, CE::WriteByte_CCTL_AddressToBank<0xBF>)
 		;
 
+	m[kATCartridgeMode_5200_UltSD_Hybrid_512K]
+		.InitBank(0, 0, 61)		// Initial bank is a guess, not available
+		.MapFixed1(0x80, 0x40, 0xFF, 0x7C000)
+		.MapBank1(0x60, 0x20)
+		.MapSpec1(0xBF, 0x01, m.WrapDebugRead<&CE::DebugReadByte_5200UltSD_Hybrid_512K_Control>(), m.WrapRead<&CE::ReadByte_5200UltSD_Hybrid_512K_Control>(), m.WrapWrite<&CE::WriteByte_5200UltSD_Hybrid_512K_Control>())
+		.MapSpec1ReadWrite(true, true)
+		.HasRam(0x80000, 0xFF)
+		;
+
 	// Suppress automatic internal BASIC disable for the MaxFlash cartridges since their
 	// default loaders launch early in OS init and bypass cart boot on OPTION.
 	m[kATCartridgeMode_MaxFlash_128K].NoBasicDisable();
@@ -1001,8 +1046,8 @@ void ATCartridgeEmulator::ColdReset() {
 
 		case kATCartridgeMode_TheCart_32M:
 		case kATCartridgeMode_TheCart_64M:
-		case kATCartridgeMode_TheCart_128M:
-			static const uint8 kTheCartInitData[]={
+		case kATCartridgeMode_TheCart_128M: {
+			static constexpr uint8 kTheCartInitData[]={
 				0x00,
 				0x00,
 				0x01,
@@ -1021,6 +1066,29 @@ void ATCartridgeEmulator::ColdReset() {
 
 			UpdateTheCartBanking();
 			UpdateTheCart();
+			break;
+		}
+
+		default:
+			break;
+	}
+
+	// reset RAM
+	switch(mCartMode) {
+		case kATCartridgeMode_TelelinkII:
+			// The RAM array represents NVRAM for Telelink II, so don't clear it.
+			break;
+
+		case kATCartridgeMode_5200_UltSD_Hybrid_512K:
+			// The 5200 Ultimate SD cart copies the cart from SD to RAM, so for
+			// a cold reset we assume the cart has gone through boot+load again.
+			// The mapped bank points into this buffer. Keep its storage stable.
+			std::copy_n(mpROM, mCARTRAM.size(), mCARTRAM.data());
+			break;
+
+		default:
+			// For any other cartridge types that have RAM, clear it.
+			std::fill(mCARTRAM.begin(), mCARTRAM.end(), (uint8)0xFF);
 			break;
 	}
 
@@ -1567,6 +1635,52 @@ bool ATCartridgeEmulator::WriteByte_Pronto(void *thisptr0, uint32 address, uint8
 
 	return true;
 }
+
+sint32 ATCartridgeEmulator::DebugReadByte_5200UltSD_Hybrid_512K_Data(uint32 address) const {
+	// Read from write window -- nothing drives the bus.
+	return mpMemMan->ReadFloatingDataBus();
+}
+
+sint32 ATCartridgeEmulator::ReadByte_5200UltSD_Hybrid_512K_Data(uint32 address) {
+	const uint8 v = DebugReadByte_5200UltSD_Hybrid_512K_Data(address);
+
+	// Read from write window results in a write cycle occurring with whatever data has
+	// been floating on the bus.
+	WriteByte_5200UltSD_Hybrid_512K_Data(address, v);
+
+	return v;
+}
+
+bool ATCartridgeEmulator::WriteByte_5200UltSD_Hybrid_512K_Data(uint32 address, uint8 value) {
+	const size_t cartBankOffset = (size_t)(mCartBank & 63) << 13;
+	mCARTRAM[cartBankOffset + (address & 0x1FFF)] = value;
+
+	return true;
+}
+
+sint32 ATCartridgeEmulator::DebugReadByte_5200UltSD_Hybrid_512K_Control(uint32 address) const {
+	return mCARTRAM[0x7FF00 + (address & 0xFF)];
+}
+
+sint32 ATCartridgeEmulator::ReadByte_5200UltSD_Hybrid_512K_Control(uint32 address) {
+	const uint8 v = DebugReadByte_5200UltSD_Hybrid_512K_Control(address);
+
+	if (address >= 0xBFC0 && address < 0xBFFE) {
+		SetCartBank(address & 63);
+	}
+
+	return v;
+}
+
+bool ATCartridgeEmulator::WriteByte_5200UltSD_Hybrid_512K_Control(uint32 address, uint8 value) {
+	if (address >= 0xBFC0 && address < 0xBFFE) {
+		SetCartBank(address & 63);
+	}
+
+	return true;
+}
+
+////////////////////////////////////////////////////////////////////////////////
 
 sint32 ATCartridgeEmulator::ReadByte_CCTL_Phoenix(void *thisptr0, uint32 address) {
 	ATCartridgeEmulator *thisptr = (ATCartridgeEmulator *)thisptr0;
@@ -3022,6 +3136,8 @@ void ATCartridgeEmulator::InitMemoryLayers() {
 		spec1hd.mpDebugReadHandler = modeInfo.mpSpec1DebugRead;
 		spec1hd.mpReadHandler = modeInfo.mpSpec1Read;
 		spec1hd.mpWriteHandler = modeInfo.mpSpec1Write;
+		spec1ReadEnabled = modeInfo.mbSpec1ReadEnabled;
+		spec1WriteEnabled = modeInfo.mbSpec1WriteEnabled;
 	}
 
 	switch(mCartMode) {
@@ -3733,6 +3849,15 @@ void ATCartridgeEmulator::InitMemoryLayers() {
 
 			mFlashEmu.Init(mpROM, kATFlashType_SST39SF040, mpScheduler);
 			break;
+
+		case kATCartridgeMode_5200_UltSD_Hybrid_512K:
+			spec2Base	= 0x40;
+			spec2Size	= 0x20;
+			spec2Enabled = true;
+			spec2hd.mpDebugReadHandler = ATCartridgeModeTableBuilder::WrapDebugRead<&ATCartridgeEmulator::DebugReadByte_5200UltSD_Hybrid_512K_Data>();
+			spec2hd.mpReadHandler = ATCartridgeModeTableBuilder::WrapRead<&ATCartridgeEmulator::ReadByte_5200UltSD_Hybrid_512K_Data>();
+			spec2hd.mpWriteHandler = ATCartridgeModeTableBuilder::WrapWrite<&ATCartridgeEmulator::WriteByte_5200UltSD_Hybrid_512K_Data>();
+			break;
 	}
 
 	if (fixedSize) {
@@ -4159,6 +4284,11 @@ void ATCartridgeEmulator::UpdateCartBank() {
 		case kATCartridgeMode_JAtariCart_64K:
 			// 8K banks
 			mpMemMan->SetLayerMemoryAndAddressSpace(mpMemLayerVarBank1, cartbase + (mCartBank << 13), kATAddressSpace_CB + (mCartBank << 16) + 0xA000);
+			break;
+
+		case kATCartridgeMode_5200_UltSD_Hybrid_512K:
+			// 8K banks (RAM)
+			mpMemMan->SetLayerMemoryAndAddressSpace(mpMemLayerVarBank1, mCARTRAM.data() + (mCartBank << 13), kATAddressSpace_CB + (mCartBank << 16) + 0xA000);
 			break;
 
 		case kATCartridgeMode_MegaCart_512K_3:

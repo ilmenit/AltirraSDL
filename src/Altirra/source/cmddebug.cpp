@@ -16,6 +16,7 @@
 //	Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
 
 #include <stdafx.h>
+#include <vd2/system/constexpr.h>
 #include <vd2/system/error.h>
 #include <vd2/Dita/services.h>
 #include "console.h"
@@ -140,6 +141,22 @@ void OnCommandDebugStepOver() {
 	}
 }
 
+void ATUIOnCommandDebugRunToEndOfFrame() {
+	try {
+		ATGetDebugger()->RunToEndOfFrame();
+	} catch(const MyError& e) {
+		ATConsolePrintf("%s\n", e.c_str());
+	}
+}
+
+void ATUIOnCommandDebugRunToVBlank() {
+	try {
+		ATGetDebugger()->RunToVBI();
+	} catch(const MyError& e) {
+		ATConsolePrintf("%s\n", e.c_str());
+	}
+}
+
 void OnCommandDebugNewBreakpoint() {
 	ATUIShowDialogNewBreakpoint();
 }
@@ -167,9 +184,26 @@ void OnCommandDebugShowTraceViewer() {
 	ATUIOpenTraceViewer(nullptr, g_sim.GetTraceCollection());
 }
 
+void ATUIOnCommandDebugCustomCommand(const char *cmd) {
+	try {
+		ATGetDebugger()->QueueCommand(cmd, false);
+	} catch(const MyError& e) {
+		ATConsolePrintf("%s\n", e.c_str());
+	}
+}
+
+template<VDCxLiteralString T_Cmd>
+void ATUIOnCommandDebugCustomCommand() {
+	ATUIOnCommandDebugCustomCommand(T_Cmd.c_str());
+}
+
 namespace ATCommands {
 	bool IsNotRunning() {
 		return !g_sim.IsRunning();
+	}
+
+	bool IsDebuggerEnabledNotRunning() {
+		return IsDebuggerEnabled() && IsNotRunning();
 	}
 
 	bool IsBreakAtExeRunAddrEnabled() {
@@ -237,13 +271,21 @@ namespace ATCommands {
 		{ "Debug.Run", OnCommandDebugRun, IsNotRunning },
 		{ "Debug.Break", OnCommandDebugBreak, IsDebuggerRunning },
 		{ "Debug.RunStop", OnCommandDebugRunStop },
-		{ "Debug.StepInto", OnCommandDebugStepInto, IsNotRunning },
-		{ "Debug.StepOut", OnCommandDebugStepOut, IsNotRunning },
-		{ "Debug.StepOver", OnCommandDebugStepOver, IsNotRunning },
+		{ "Debug.StepInto", OnCommandDebugStepInto, IsDebuggerEnabledNotRunning },
+		{ "Debug.StepOut", OnCommandDebugStepOut, IsDebuggerEnabledNotRunning },
+		{ "Debug.StepOver", OnCommandDebugStepOver, IsDebuggerEnabledNotRunning },
+		{ "Debug.RunToEndOfFrame", ATUIOnCommandDebugRunToEndOfFrame, IsDebuggerEnabledNotRunning },
+		{ "Debug.RunToVBlank", ATUIOnCommandDebugRunToVBlank, IsDebuggerEnabledNotRunning },
 		{ "Debug.NewBreakpoint", OnCommandDebugNewBreakpoint, IsDebuggerEnabled },
 		{ "Debug.ToggleBreakpoint", OnCommandDebugToggleBreakpoint, IsDebuggerEnabled },
 		{ "Debug.VerifierDialog", OnCommandDebugVerifierDialog, nullptr, [] { return ToChecked(g_sim.IsVerifierEnabled()); } },
 		{ "Debug.ShowTraceViewer", OnCommandDebugShowTraceViewer },
+
+		{ "Debug.CustomCommand1", ATUIOnCommandDebugCustomCommand<".customcmd1">, IsDebuggerEnabledNotRunning },
+		{ "Debug.CustomCommand2", ATUIOnCommandDebugCustomCommand<".customcmd2">, IsDebuggerEnabledNotRunning },
+		{ "Debug.CustomCommand3", ATUIOnCommandDebugCustomCommand<".customcmd3">, IsDebuggerEnabledNotRunning },
+		{ "Debug.CustomCommand4", ATUIOnCommandDebugCustomCommand<".customcmd4">, IsDebuggerEnabledNotRunning },
+		{ "Debug.CustomCommand5", ATUIOnCommandDebugCustomCommand<".customcmd5">, IsDebuggerEnabledNotRunning },
 	};
 }
 

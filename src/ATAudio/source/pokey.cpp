@@ -180,13 +180,13 @@ void ATPokeyEmulator::ColdReset() {
 	mKeyScanState = 0;
 	mbKeyboardIRQPending = false;
 	mbControlKeyLatchedState = false;
-	mbShiftKeyLatchedState = false;
 	mbBreakKeyLatchedState = false;
 
 	memset(&mState, 0, sizeof mState);
 
 	mKBCODE = 0;
 	mSKSTAT = mbShiftKeyState ? 0x77 : 0x7F;
+	mbShiftKeyLatchedState = mbShiftKeyState;
 	mSKCTL = 0;
 	mKeyCodeTimer = 0;
 	mKeyCooldownTimer = 0;

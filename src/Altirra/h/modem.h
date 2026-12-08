@@ -183,7 +183,10 @@ protected:
 	void SendConnectResponse();
 	void SendResponse(int response);
 	void SendResponse(const char *s);
+
+	VD_USES_FORMATF(printf, 2, 3)
 	void SendResponseF(const char *format, ...);
+
 	void ReportRegisters(const ATModemRegisters& reg, bool stored);
 
 	void DisconnectCall();

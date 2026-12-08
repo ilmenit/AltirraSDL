@@ -111,7 +111,7 @@ public:
 	{
 		assign(s, t);
 	}
-	
+
 	[[nodiscard]] VDStringW(std::nullptr_t) = delete;
 
 	vdnothrow ~VDStringW() vdnoexcept {

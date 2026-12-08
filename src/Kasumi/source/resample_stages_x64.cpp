@@ -80,12 +80,13 @@ namespace {
 VDResamplerSeparableTableRowStage8SSE2::VDResamplerSeparableTableRowStage8SSE2(const IVDResamplerFilter& filter)
 	: VDResamplerRowStageSeparableTable32(filter)
 {
-	mbUseFastLerp = false;
-	if (CPUGetEnabledExtensions() & CPUF_SUPPORTS_SSSE3)
-		mbUseFastLerp = FilterHasNoOvershoot(mFilterBank.data(), mFilterBank.size());
 }
 
 void VDResamplerSeparableTableRowStage8SSE2::Init(const VDResamplerAxis& axis, uint32 srcw) {
+	mbUseFastLerp = false;
+	if (srcw >= 8 && (CPUGetEnabledExtensions() & CPUF_SUPPORTS_SSSE3))
+		mbUseFastLerp = FilterHasNoOvershoot(mFilterBank.data(), mFilterBank.size());
+
 	mSrcWidth = srcw;
 
 	const uint32 ksize = (int)mFilterBank.size() >> 8;

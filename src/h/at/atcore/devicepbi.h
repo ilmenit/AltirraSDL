@@ -81,6 +81,19 @@ public:
 	virtual uint8 ReadPBIStatus(uint8 busData, bool debugOnly) = 0;
 };
 
+// Raw PBI device interface, for devices that take arbitrary read/writes to
+// $D1FF instead of PBI standard select/IRQ ID bits. This allows such
+// devices to coexist with other devices, since the memory mapper doesn't
+// allow chained handlers that can remap memory layers.
+class IATPBIRawDevice {
+public:
+	// Called on writes to $D1FF.
+	virtual void WritePBISelect(uint8 busData) = 0;
+
+	// Called on read from $D1FF.
+	virtual uint8 ReadPBIStatus(uint8 busData, bool debugOnly) = 0;
+};
+
 class IATDevicePBIManager {
 public:
 	static constexpr uint32 kTypeID = "IATDevicePBIManager"_vdtypeid;
@@ -91,6 +104,9 @@ public:
 
 	virtual void AssertIRQ(uint8 id) = 0;
 	virtual void NegateIRQ(uint8 id) = 0;
+
+	virtual void AddRawDevice(IATPBIRawDevice& dev) = 0;
+	virtual void RemoveRawDevice(IATPBIRawDevice& dev) = 0;
 };
 
 class IATDevicePBIConnection {

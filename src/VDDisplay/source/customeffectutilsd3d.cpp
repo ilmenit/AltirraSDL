@@ -119,7 +119,7 @@ vdfastvector<uint8> VDDCustomEffectCompilerD3D::Compile(const wchar_t *path, con
 
 	Load();
 
-	IncludeHandler includeHandler(VDFileSplitPathLeft(VDStringSpanW(path)));
+	IncludeHandler includeHandler(VDFileSplitPathLeftSpan(VDStringSpanW(path)));
 
 	vdfastvector<D3D10_SHADER_MACRO> macros;
 

@@ -58,7 +58,7 @@ VDDisplayCustomShaderD3D9::~VDDisplayCustomShaderD3D9() {
 void VDDisplayCustomShaderD3D9::Init(
 	const char *shaderPath8,
 	const VDDisplayCustomShaderProps& propLookup,
-	const vdhashmap<VDStringA, TextureSpec>& customTextureLookup,
+	const vdhashmap<VDStringA, TextureSpec, vdhash<VDStringA>, vdstringpred>& customTextureLookup,
 	vdspan<const bool> passInputsFiltered,
 	vdspan<const bool> passInputsSrgb,
 	const wchar_t *basePath,
@@ -79,7 +79,7 @@ void VDDisplayCustomShaderD3D9::Init(
 
 	for(int i=0; i<2; ++i) {
 		const char *shaderType = i ? "pixel" : "vertex";
-		const auto precompiledPath = VDMakePath(VDStringSpanW(basePath), shaderPrefix + (i ? L"-d3d9.psh" : L"-d3d9.vsh"));
+		const auto precompiledPath = VDMakePath(VDStringSpanW(basePath), VDStringW(shaderPrefix) + (i ? L"-d3d9.psh" : L"-d3d9.vsh"));
 		auto& bytecode = i ? psbytecode : vsbytecode;
 			
 		// try to load a precompiled shader first
@@ -107,7 +107,7 @@ void VDDisplayCustomShaderD3D9::Init(
 		}
 
 		// no dice... try fx specific next
-		auto fxPath = VDMakePath(VDStringSpanW(basePath), shaderPrefix + L".fx");
+		auto fxPath = VDMakePath(VDStringSpanW(basePath), VDStringW(shaderPrefix) + L".fx");
 		if (!VDDoesPathExist(fxPath.c_str())) {
 			// nope... try original
 			fxPath = VDMakePath(VDStringSpanW(basePath), shaderPath);
@@ -537,7 +537,7 @@ bool VDDisplayCustomShaderD3D9::Run(const vdrect32f *dstRect, vdspan<const VDDTe
 	// reset SRGBWRITEENABLE if it was set
 	if (mbSrgbFramebuffer) {
 		hr = dev->SetRenderState(D3DRS_SRGBWRITEENABLE, FALSE);
-		if (hr)
+		if (hr != D3D_OK)
 			throw VDD3D9Exception(hr);
 	}
 
@@ -589,7 +589,7 @@ void VDDisplayCustomShaderD3D9::UploadShaderData(IDirect3DDevice9 *dev, const vd
 	}
 }
 
-bool VDDisplayCustomShaderD3D9::ProcessShader(const uint32 *shader, uint32 shaderSize, ShaderInfo& shaderInfo, const vdhashmap<VDStringA, TextureSpec>& customTextureLookup, vdspan<uint32> maxPrevFrames, VDDCustomEffectVarStorage& varStorage) {
+bool VDDisplayCustomShaderD3D9::ProcessShader(const uint32 *shader, uint32 shaderSize, ShaderInfo& shaderInfo, const vdhashmap<VDStringA, TextureSpec, vdhash<VDStringA>, vdstringpred>& customTextureLookup, vdspan<uint32> maxPrevFrames, VDDCustomEffectVarStorage& varStorage) {
 	VDD3DXConstantTable ct;
 
 	if (!VDD3DXGetShaderConstantTable(shader, shaderSize, ct))

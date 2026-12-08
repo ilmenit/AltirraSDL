@@ -195,7 +195,7 @@ uint8 ATPBIManager::InternalReadStatus(bool debugOnly) const {
 
 	for(auto *p : mRawDevices)
 		busData = p->ReadPBIStatus(busData, debugOnly);
-		
+
 	for(auto *p : mDevices)
 		busData = p->ReadPBIStatus(busData, debugOnly);
 

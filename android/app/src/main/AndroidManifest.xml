@@ -106,6 +106,7 @@
                 <data android:pathPattern=".*\\.car" />
                 <data android:pathPattern=".*\\.cas" />
                 <data android:pathPattern=".*\\.rom" />
+                <data android:pathPattern=".*\\.hyb" />
             </intent-filter>
         </activity>
     </application>

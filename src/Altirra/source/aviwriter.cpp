@@ -1157,7 +1157,7 @@ void AVIOutputFile::BlockClose() {
 				const uint32 ckid = (*itT).first;
 				const VDStringA& text = (*itT).second;
 
-				uint32 hdr[2]={ckid, text.size()+1 };
+				uint32 hdr[2]={ckid, (uint32)(text.size()+1) };
 
 				FastWrite(hdr, 8);
 				FastWrite(text.data(), text.size());

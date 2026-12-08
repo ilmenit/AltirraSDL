@@ -201,7 +201,7 @@ bool OptionEquals(const char *key, const char *value);
 
 constexpr const char *kValidExtensions =
 	"atr|xfd|atx|atz|dcm|pro|arc|"
-	"bin|rom|car|a52|"
+	"bin|rom|car|a52|hyb|"
 	"xex|exe|obx|com|bas|"
 	"cas|wav|flac|ogg|"
 	"sap|vgm|vgz|"
@@ -211,7 +211,7 @@ constexpr const char *kValidExtensions =
 
 constexpr unsigned kSubsystemCartDiskId = 1;
 constexpr const char *kCartProgramExtensions =
-	"bin|rom|car|a52|xex|exe|obx|com|bas";
+	"bin|rom|car|a52|hyb|xex|exe|obx|com|bas";
 constexpr uint32 kVkbd5200InputBase = kATInputCode_JoyButton0 + 32;
 
 static const char kCoreLibraryName[] = "Altirra";
@@ -639,7 +639,7 @@ bool IsDiskControlReplacementPath(const std::string& path) {
 }
 
 ATHardwareMode DetectContentHardwareMode(const char *path) {
-	if (HasExtension(path, "a52"))
+	if (HasExtension(path, "a52") || HasExtension(path, "hyb"))
 		return kATHardwareMode_5200;
 
 	if (HasExtension(path, "car")
@@ -1591,7 +1591,7 @@ static const CompactOptionDefinition kOptionSpecs[] = {
 	{
 		"altirra_system", "System", nullptr,
 		"Selects the emulated Atari computer or console model. Auto switches "
-		"to the Atari 5200 for .a52 and headered 5200 cartridges.",
+		"to the Atari 5200 for .a52, .hyb, and headered 5200 cartridges.",
 		nullptr, "system", kSystemValues, "auto"
 	},
 	{

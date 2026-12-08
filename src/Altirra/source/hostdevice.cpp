@@ -1769,7 +1769,7 @@ void ATHostDeviceEmulator::RemapPathDirectories(VDStringW& rawRelPath) {
 
 		if (nextSplitPos > startPos)
 		{
-			VDStringW subdirName = rawRelPath.subspan(startPos, nextSplitPos - startPos);
+			VDStringW subdirName { rawRelPath.subspan(startPos, nextSplitPos - startPos) };
 			VDStringA encodedSearchName;
 
 			ATHostDeviceEncodeName(encodedSearchName, subdirName.c_str(), mbLongNameEncoding, mbLongFileNames);

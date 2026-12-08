@@ -2706,10 +2706,7 @@ int main(int argc, char *argv[]) {
 	// Must be after debugger init so OnDebuggerOpen event is available.
 	ATInitEmuErrorHandlerSDL3(&g_sim);
 
-	// Initialize compatibility database (matches Windows main.cpp:3933).
-	// The internal DB is embedded as a Windows resource (IDR_COMPATDB) which
-	// is not available in SDL3 builds — ATLockResource returns nullptr and
-	// the internal DB is skipped.  The external DB path (from options) works.
+	// Initialize the embedded compatibility database and any external override.
 	{
 		extern void ATCompatInit();
 		ATCompatInit();

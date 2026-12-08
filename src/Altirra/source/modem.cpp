@@ -1756,6 +1756,7 @@ void ATModemEmulator::SendResponse(const char *s) {
 	SignalReadReady();
 }
 
+VD_USES_FORMATF(printf, 2, 3)
 void ATModemEmulator::SendResponseF(const char *format, ...) {
 	char buf[512];
 	va_list val;
@@ -1782,7 +1783,7 @@ void ATModemEmulator::ReportRegisters(const ATModemRegisters& reg, bool stored) 
 		, reg.mbReportCarrier
 		, reg.mDTRMode
 		, reg.mGuardToneMode
-		, reg.mFlowControlMode
+		, (unsigned)reg.mFlowControlMode
 		, reg.mbLoopbackMode
 		);
 

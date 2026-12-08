@@ -809,7 +809,7 @@ void ATAutoSuggestEngine::AddStaticPattern(
 ) {
 	AddDynamicPattern(
 		regex,
-		[ri = ResultInfo { insertionText, displayText }](const ResultSink& resultSink, const MatchInfo& mi) {
+		[ri = ResultInfo { VDStringA(insertionText), VDStringW(displayText) }](const ResultSink& resultSink, const MatchInfo& mi) {
 			resultSink(ri);
 		}
 	);

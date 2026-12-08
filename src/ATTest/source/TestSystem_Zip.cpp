@@ -113,8 +113,8 @@ DEFINE_TEST_NONAUTO(System_Zip) {
 template<VDDeflateCompressionLevel T_Level>
 void ATTestSystem_ZipBench() {
 	const wchar_t *args = ATTestGetArguments();
-	VDStringRefW fnsrc(args);
-	VDStringRefW fndst;
+	VDStringSpanW fnsrc(args);
+	VDStringSpanW fndst;
 
 	if (fnsrc.split(L',', fndst))
 		std::swap(fnsrc, fndst);

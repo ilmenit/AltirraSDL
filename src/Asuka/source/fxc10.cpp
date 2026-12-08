@@ -631,8 +631,8 @@ struct EffectInfo {
 
 				lastPass->mPSIndex = (int)r.first->second;
 			} else if (command == "$$vertex_shader") {
-				const VDStringA compile_target = parser.GetIdentifier();
-				const VDStringA function_name = parser.GetIdentifier();
+				const VDStringA compile_target { parser.GetIdentifier() };
+				const VDStringA function_name { parser.GetIdentifier() };
 
 				if (!lastPass) {
 					printf("Effect compilation failed: vertex shader reference '%s' with no pass\n", function_name.c_str());
@@ -670,8 +670,8 @@ struct EffectInfo {
 
 				lastPass->mVSIndex = (int)r.first->second;
 			} else if (command == "$$pixel_shader") {
-				const VDStringA compile_target = parser.GetIdentifier();
-				const VDStringA function_name = parser.GetIdentifier();
+				const VDStringA compile_target { parser.GetIdentifier() };
+				const VDStringA function_name { parser.GetIdentifier() };
 
 				if (!lastPass) {
 					printf("Effect compilation failed: pixel shader reference '%s' with no pass\n", function_name.c_str());
@@ -784,17 +784,17 @@ struct EffectInfo {
 
 				vdvector<VDStringA> targets;
 				if (!target_name.empty() && target_name[0] == '[') {
-					VDStringRefA targets_parse(target_name.c_str() + 1);
-					VDStringRefA target_token;
+					VDStringSpanA targets_parse(target_name.c_str() + 1);
+					VDStringSpanA target_token;
 
 					for(;;) {
 						if (!targets_parse.split(',', target_token)) {
 							targets_parse.split(']', target_token);
-							targets.push_back(target_token);
+							targets.emplace_back(target_token);
 							break;
 						}
 
-						targets.push_back(target_token);
+						targets.emplace_back(target_token);
 					}
 
 					multitarget = true;

@@ -826,7 +826,7 @@ sint32 VDUIShowColorPicker(VDGUIHandle parent, uint32 initialColor, vdspan<const
 
 		VDStringW s;
 		if (key.getString(customPaletteKey, s)) {
-			VDStringRefW t(s);
+			VDStringSpanW t(s);
 
 			while(t.size() >= 6 && palLen < 16) {
 				uint32 col = 0;

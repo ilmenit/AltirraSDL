@@ -171,6 +171,7 @@ public:
 
 	struct KeyHash {
 		size_t operator()(const VDStringA& s) const;
+		size_t operator()(const VDStringSpanA& s) const;
 		size_t operator()(const char *s) const;
 	};
 
@@ -194,6 +195,10 @@ public:
 };
 
 size_t VDRegistryProviderMemory::Key::KeyHash::operator()(const VDStringA& s) const {
+	return VDHashString32I(s.data(), s.size());
+}
+
+size_t VDRegistryProviderMemory::Key::KeyHash::operator()(const VDStringSpanA& s) const {
 	return VDHashString32I(s.data(), s.size());
 }
 

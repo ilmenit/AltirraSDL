@@ -169,6 +169,16 @@ protected:
 	static sint32 ReadByte_Pronto(void *thisptr0, uint32 address);
 	static bool WriteByte_Pronto(void *thisptr0, uint32 address, uint8 value);
 
+	sint32 DebugReadByte_5200UltSD_Hybrid_512K_Data(uint32 address) const;
+	sint32 ReadByte_5200UltSD_Hybrid_512K_Data(uint32 address);
+	bool WriteByte_5200UltSD_Hybrid_512K_Data(uint32 address, uint8 value);
+
+	sint32 DebugReadByte_5200UltSD_Hybrid_512K_Control(uint32 address) const;
+	sint32 ReadByte_5200UltSD_Hybrid_512K_Control(uint32 address);
+	bool WriteByte_5200UltSD_Hybrid_512K_Control(uint32 address, uint8 value);
+
+	// CCTL handlers
+
 	static sint32 ReadByte_CCTL_Phoenix(void *thisptr0, uint32 address);
 	static bool WriteByte_CCTL_Phoenix(void *thisptr0, uint32 address, uint8 value);
 

@@ -40,7 +40,7 @@ VDDCustomEffectPassD3D11::VDDCustomEffectPassD3D11(VDDCustomEffectD3D11& parent,
 void VDDCustomEffectPassD3D11::Init(
 	const char *shaderPath8,
 	const VDDisplayCustomShaderProps& propLookup,
-	const vdhashmap<VDStringA, uint32>& customTextureLookup,
+	const vdhashmap<VDStringA, uint32, vdhash<VDStringA>, vdstringpred>& customTextureLookup,
 	vdspan<const TextureSpec> customTextures,
 	vdspan<const bool> passInputsFiltered,
 	const wchar_t *basePath,
@@ -63,7 +63,7 @@ void VDDCustomEffectPassD3D11::Init(
 		const char *shaderType = i ? "pixel" : "vertex";
 		auto& byteCode = i ? psByteCode : vsByteCode;
 
-		auto fxPath = VDMakePath(VDStringSpanW(basePath), shaderPrefix + L".fx");
+		auto fxPath = VDMakePath(VDStringSpanW(basePath), VDStringW(shaderPrefix) + L".fx");
 		if (!VDDoesPathExist(fxPath.c_str())) {
 			// nope... try original
 			fxPath = VDMakePath(VDStringSpanW(basePath), shaderPath);
@@ -498,7 +498,7 @@ bool VDDCustomEffectPassD3D11::ProcessShader(
 	VDDCustomEffectCompilerD3D& compiler,
 	bool isPixelShader,
 	const void *shader, size_t shaderSize, ShaderInfo& shaderInfo,
-	const vdhashmap<VDStringA, uint32>& customTextureLookup,
+	const vdhashmap<VDStringA, uint32, vdhash<VDStringA>, vdstringpred>& customTextureLookup,
 	vdspan<const TextureSpec> customTextures,
 	vdspan<uint32> maxPrevFrames, VDDCustomEffectVarStorage& varStorage)
 {
@@ -600,7 +600,7 @@ bool VDDCustomEffectPassD3D11::ProcessShader(
 						continue;
 					}
 				} else {
-					auto customTexRef = customTextureLookup.find(resName);
+					auto customTexRef = customTextureLookup.find_as(resName);
 
 					if (customTexRef != customTextureLookup.end()) {
 						shaderInfo.mSamplers.emplace_back(
@@ -653,7 +653,7 @@ bool VDDCustomEffectPassD3D11::ProcessShader(
 						continue;
 					}
 				} else {
-					auto customTexRef = customTextureLookup.find(resName);
+					auto customTexRef = customTextureLookup.find_as(resName);
 
 					if (customTexRef != customTextureLookup.end()) {
 						shaderInfo.mTextures.emplace_back(

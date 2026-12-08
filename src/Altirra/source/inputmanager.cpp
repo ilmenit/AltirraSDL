@@ -1306,12 +1306,12 @@ void ATInputManager::LoadSelections(VDRegistryKey& key, ATInputControllerType de
 			continue;
 		}
 
-		VDStringRefW parser(mapNames);
+		VDStringSpanW parser(mapNames);
 		while(!parser.empty()) {
-			VDStringRefW token;
+			VDStringSpanW token;
 			if (!parser.split('\n', token)) {
 				token = parser;
-				parser.clear();
+				parser = {};
 			}
 
 			mapStateLookup[VDStringW(token)] |= (uint8)(1 << mapType);

@@ -123,6 +123,7 @@ const char *ATUIGetCartridgeModeName(int mode) {
 		case kATCartridgeMode_5200_128K_32KBanks:    return "5200 128K Super Cart (32K banks)";
 		case kATCartridgeMode_5200_256K_32KBanks:    return "5200 256K Super Cart (32K banks)";
 		case kATCartridgeMode_5200_512K_32KBanks:    return "5200 512K Super Cart (32K banks)";
+		case kATCartridgeMode_5200_UltSD_Hybrid_512K: return "5200 Ultimate SD 512K Hybrid 8K/8K";
 		case kATCartridgeMode_MicroCalc:             return "MicroCalc 32K";
 		case kATCartridgeMode_2K:                    return "2K";
 		case kATCartridgeMode_4K:                    return "4K";
@@ -250,6 +251,7 @@ const char *ATUIGetCartridgeModeDesc(int mode) {
 		case kATCartridgeMode_5200_128K_32KBanks:    return "32K banked by $BFD0-BFFF access";
 		case kATCartridgeMode_5200_256K_32KBanks:    return "32K banked by $BFC0-BFFF access";
 		case kATCartridgeMode_5200_512K_32KBanks:    return "32K banked by $BFC0-BFFF access";
+		case kATCartridgeMode_5200_UltSD_Hybrid_512K: return "16K fixed + 8K/8K read/write window";
 		case kATCartridgeMode_MicroCalc:             return "8K banked by CCTL access (autoincrement, switchable)";
 		case kATCartridgeMode_2K:                    return "2K fixed";
 		case kATCartridgeMode_4K:                    return "4K fixed";

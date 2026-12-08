@@ -826,7 +826,7 @@ void ATFirmwareManager::GetVFSSpecialFirmware(const wchar_t *path, bool write, b
 	for(wchar_t& ch : lowerPath)
 		ch = towlower(ch);
 
-	class VFSMemoryView final : public ATVFSFileView {
+	class VFSMemoryView final : public ATVFSReadOnlyFileView {
 	public:
 		VFSMemoryView() {
 			mpStream = &mMemStream;
@@ -835,8 +835,6 @@ void ATFirmwareManager::GetVFSSpecialFirmware(const wchar_t *path, bool write, b
 		void SetFileName(const wchar_t *name) {
 			mFileName = name;
 		}
-
-		bool IsSourceReadOnly() const override { return true; }
 
 		vdfastvector<uint8> mBuf;
 		VDMemoryStream mMemStream { nullptr, 0 };
