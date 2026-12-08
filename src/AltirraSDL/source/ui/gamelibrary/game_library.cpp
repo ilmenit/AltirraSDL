@@ -91,9 +91,9 @@ static bool IsKnownVariantToken(const VDStringW &token) {
 
 static bool IsVariantTagGroup(const VDStringW &content) {
 	// Split by comma, check each token
-	uint32 start = 0;
+	VDStringW::size_type start = 0;
 	while (start < content.size()) {
-		uint32 comma = content.find(L',', start);
+		auto comma = content.find(L',', start);
 		if (comma == VDStringW::npos)
 			comma = content.size();
 
