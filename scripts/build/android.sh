@@ -428,7 +428,7 @@ if [ -f "$APK_PATH" ]; then
     echo "  adb install -r $APK_PATH"
     echo ""
     info "Or install + launch:"
-    echo "  adb install -r $APK_PATH && adb shell am start -n org.altirra.app/.AltirraActivity"
+    echo "  adb install -r $APK_PATH && adb shell am start -n org.altirra.app/.AltirraLauncherActivity"
 else
     warn "APK not found at expected path: $APK_PATH"
     info "Check $APK_DIR/ for output files"
