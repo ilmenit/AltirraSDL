@@ -41,6 +41,8 @@ android {
         targetSdk 36
         versionCode 45030
         versionName "4.50.30"
+        manifestPlaceholders.altirraBuildCommit =
+            providers.environmentVariable("GITHUB_SHA").orElse("unknown").get()
 
         // Note: `ndk.abiFilters` would conflict with `splits.abi`
         // below.  When ABI splits are enabled, splits.abi.include is
@@ -81,6 +83,9 @@ android {
         }
         release {
             minifyEnabled false
+            ndk {
+                debugSymbolLevel = 'SYMBOL_TABLE'
+            }
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
             // Sign release builds with the same project-owned keystore
             // as debug so both variants share a signer and can upgrade

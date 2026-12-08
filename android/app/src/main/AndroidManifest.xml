@@ -74,11 +74,25 @@
              Without the opt-out, this hint is read but never consulted. -->
         <meta-data android:name="SDL_ENV.SDL_ANDROID_TRAP_BACK_BUTTON"
             android:value="1" />
+        <meta-data android:name="org.altirra.app.BUILD_COMMIT"
+            android:value="${altirraBuildCommit}" />
 
         <provider android:name="org.altirra.app.NightlyUpdateProvider"
             android:authorities="${applicationId}.nightlyupdate"
             android:exported="false"
             android:grantUriPermissions="true" />
+
+        <!-- The launcher can report an earlier failure before loading SDL. -->
+        <activity
+            android:name="org.altirra.app.AltirraLauncherActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:theme="@android:style/Theme.Material.NoActionBar.TranslucentDecor">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
 
         <!-- Main activity — SDL3 provides SDLActivity which handles
              the GL surface, lifecycle, and native library loading.
@@ -91,22 +105,17 @@
             android:exported="true"
             android:launchMode="singleTask">
 
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-
-            <!-- Handle Atari file types -->
+            <!-- Providers can expose opaque content URIs for Atari files.
+                 Accept generic binary files and supported archive types.
+                 AltirraActivity validates the display name and file header. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="*/*" />
-                <data android:pathPattern=".*\\.xex" />
-                <data android:pathPattern=".*\\.atr" />
-                <data android:pathPattern=".*\\.car" />
-                <data android:pathPattern=".*\\.cas" />
-                <data android:pathPattern=".*\\.rom" />
-                <data android:pathPattern=".*\\.hyb" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip-compressed" />
+                <data android:mimeType="application/gzip" />
+                <data android:mimeType="application/x-gzip" />
             </intent-filter>
         </activity>
     </application>

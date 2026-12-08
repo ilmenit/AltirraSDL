@@ -64,6 +64,7 @@ public class AltirraActivity extends SDLActivity {
 
     @Override
     protected void onCreate(Bundle state) {
+        AltirraLauncherActivity.installCrashHandler(getApplicationContext());
         Intent launch = getIntent();
         Uri media = getMediaUri(launch);
         if (launch != null && launch.getData() != null) {
@@ -258,6 +259,16 @@ public class AltirraActivity extends SDLActivity {
     @Override
     protected String getMainFunction() {
         return "main";
+    }
+
+    @Override
+    public void loadLibraries() {
+        try {
+            super.loadLibraries();
+        } catch (UnsatisfiedLinkError | RuntimeException error) {
+            AltirraLauncherActivity.recordJavaFailure(getApplicationContext(), error);
+            throw error;
+        }
     }
 
     /** Opens Android's installer for an already verified Nightly APK. */
