@@ -82,12 +82,16 @@ def test_library_cache_loads_tagged_filename(request, monkeypatch, tmp_path, cac
     (profile / "settings.ini").write_text(
         '[User\\AltirraSDL]\n"ShownSetupWizard" = 1\n'
         '[User\\AltirraSDL\\Mobile]\n"FirstRunComplete" = 1\n'
+        '[User\\AltirraSDL\\GameLibrary]\n"SourceCount" = 1\n'
+        f'"Source0.Path" = "{game.as_posix()}"\n"Source0.IsFile" = 1\n'
+        '[User\\AltirraSDL\\Metadata]\n"FirstRunNudgeShown" = 1\n'
     )
     (profile / cache_name).write_text(json.dumps({
         "version": 3,
         "games": [{
-            "displayName": "Saved Game Title",
+            "displayName": "Tagged Game",
             "playCount": 7,
+            "meta": {"status": "useredited", "title": "Saved Game Title"},
             "variants": [{"path": str(game), "type": "executable",
                           "fileSize": game.stat().st_size}],
         }],
@@ -100,6 +104,9 @@ def test_library_cache_loads_tagged_filename(request, monkeypatch, tmp_path, cac
         wait_for(harness, lambda: harness.find_item("##gamePreview_", "Play##preview"))
         harness.click("##gamePreview_", "Play##preview")
         wait_for(harness, lambda: mobile(harness)["gameLoaded"])
+        cache = json.loads((profile / "gamelibrary.json").read_text())
+        assert cache["games"][0]["playCount"] > 7
+        assert cache["games"][0]["meta"]["title"] == "Saved Game Title"
 
 
 @pytest.mark.parametrize("width,height",
