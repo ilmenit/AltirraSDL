@@ -429,7 +429,8 @@ public:
 			reserve_slow(len2, current_capacity);
 
 		memmove(mpBegin + pos + n2, mpBegin + pos + n1, (limit - n1 + 1) * sizeof(value_type));
-		memcpy(mpBegin + pos, s, n2*sizeof(value_type));
+		if (n2)
+			memcpy(mpBegin + pos, s, n2*sizeof(value_type));
 		mpEnd = mpBegin + len2;
 		return *this;
 	}
@@ -453,7 +454,8 @@ public:
 		if (n > len)
 			n = len;
 
-		memcpy(dst, mpBegin + pos, n*sizeof(value_type));
+		if (n)
+			memcpy(dst, mpBegin + pos, n*sizeof(value_type));
 		return n;
 	}
 

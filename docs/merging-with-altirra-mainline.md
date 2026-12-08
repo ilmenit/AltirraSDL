@@ -689,7 +689,9 @@ The three-way report is `syncing-with-upstream/reports/4.50-test29__to__4.50-tes
 - Preserve the portable formatting implementations when resyncing
   `VDString.cpp`. POSIX `vsnprintf` may report a length beyond the buffer
   after truncation. Each formatting attempt needs its own `va_list` copy.
-  The shared string regression now runs in Linux, Windows and macOS CI.
+  Empty string spans can have null storage. Skip the C library calls when
+  their range is empty, including search, comparison and copy. The shared
+  string regression runs in Linux, Windows and macOS CI.
 - The new compatibility database includes diagnosis text and mapper hints.
   SDL embeds the same compiled database and keeps the editor's extended
   descriptions. Recompile older external engine databases from their editable

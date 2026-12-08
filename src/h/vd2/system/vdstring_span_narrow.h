@@ -132,7 +132,8 @@ public:
 		if (n > len)
 			n = len;
 
-		memcpy(dst, mpBegin + pos, n*sizeof(value_type));
+		if (n)
+			memcpy(dst, mpBegin + pos, n*sizeof(value_type));
 		return n;
 	}
 
@@ -141,7 +142,7 @@ public:
 		size_type l2 = (size_type)(s.mpEnd - s.mpBegin);
 		size_type lm = l1 < l2 ? l1 : l2;
 
-		int r = memcmp(mpBegin, s.mpBegin, lm);
+		int r = lm ? memcmp(mpBegin, s.mpBegin, lm) : 0;
 		if (r)
 			return r;
 
@@ -222,7 +223,10 @@ public:
 	}
 
 	[[nodiscard]] size_type find(value_type c, size_type pos = 0) const {
-		VDASSERT(pos <= (size_type)(mpEnd - mpBegin));
+		// MERGE NOTE: an empty default span has null pointers.
+		if (pos >= size())
+			return npos;
+
 		const void *p = memchr(mpBegin + pos, c, mpEnd - (mpBegin + pos));
 
 		return p ? (size_type)((const value_type *)p - mpBegin) : npos;
