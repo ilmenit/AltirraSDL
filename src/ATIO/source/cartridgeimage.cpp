@@ -255,7 +255,7 @@ namespace {
 class ATCartridgeImage final : public vdrefcounted<IATCartridgeImage> {
 public:
 	void Init(ATCartridgeMode mode);
-	bool Load(const wchar_t *path, IVDRandomAccessStream& stream, ATCartLoadContext *loadCtx);
+	bool Load(const wchar_t *path, const wchar_t *imageName, IVDRandomAccessStream& stream, ATCartLoadContext *loadCtx);
 
 	void *AsInterface(uint32 id) override;
 
@@ -300,7 +300,7 @@ void ATCartridgeImage::Init(ATCartridgeMode mode) {
 	mFileSHA256 = {};
 }
 
-bool ATCartridgeImage::Load(const wchar_t *path, IVDRandomAccessStream& stream, ATCartLoadContext *loadCtx) {
+bool ATCartridgeImage::Load(const wchar_t *path, const wchar_t *imageName, IVDRandomAccessStream& stream, ATCartLoadContext *loadCtx) {
 	sint64 size = stream.Length();
 
 	if (size < 1024 || size > 128*1024*1024 + 16)
@@ -315,8 +315,12 @@ bool ATCartridgeImage::Load(const wchar_t *path, IVDRandomAccessStream& stream, 
 
 	bool validHeader = false;
 	uint32 size32 = (uint32)size;
+	// An exactly 512K .hyb file is raw, including any leading CART bytes.
+	const wchar_t *name = imageName && *imageName ? imageName : path;
+	const bool hybridImage = name && size32 == 512 * 1024
+		&& !vdwcsicmp(VDFileSplitExt(name), L".hyb");
 
-	if (!memcmp(buf, "CART", 4)) {
+	if (!hybridImage && !memcmp(buf, "CART", 4)) {
 		uint32 type = VDReadUnalignedBEU32(buf + 4);
 		uint32 checksum = VDReadUnalignedBEU32(buf + 8);
 
@@ -363,8 +367,6 @@ bool ATCartridgeImage::Load(const wchar_t *path, IVDRandomAccessStream& stream, 
 		loadCtx->mCartSize = size32;
 
 	if (!validHeader) {
-		const bool hybridImage = path && size32 == 512 * 1024
-			&& !vdwcsicmp(VDFileSplitExt(path), L".hyb");
 		if (!hybridImage && loadCtx && loadCtx->mbReturnOnUnknownMapper) {
 			loadCtx->mLoadStatus = kATCartLoadStatus_UnknownMapper;
 
@@ -556,9 +558,13 @@ bool ATLoadCartridgeImage(const wchar_t *path, IATCartridgeImage **ppImage) {
 }	
 
 bool ATLoadCartridgeImage(const wchar_t *origPath, IVDRandomAccessStream& stream, ATCartLoadContext *loadCtx, IATCartridgeImage **ppImage) {
+	return ATLoadCartridgeImage(origPath, nullptr, stream, loadCtx, ppImage);
+}
+
+bool ATLoadCartridgeImage(const wchar_t *origPath, const wchar_t *imageName, IVDRandomAccessStream& stream, ATCartLoadContext *loadCtx, IATCartridgeImage **ppImage) {
 	vdrefptr<ATCartridgeImage> cartImage(new ATCartridgeImage);
 
-	if (!cartImage->Load(origPath, stream, loadCtx))
+	if (!cartImage->Load(origPath, imageName, stream, loadCtx))
 		return false;
 
 	*ppImage = cartImage.release();

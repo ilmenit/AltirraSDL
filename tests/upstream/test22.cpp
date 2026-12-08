@@ -10,6 +10,7 @@
 #include <at/atio/image.h>
 #include <at/atio/vdiskimage.h>
 #include <at/atio/diskimage.h>
+#include <at/atio/cartridgeimage.h>
 #include <at/atio/diskfs.h>
 #include "directorywatcher.h"
 #include "diskvirtimage.h"
@@ -42,8 +43,32 @@ static void CheckJSON(const void *data, size_t size, const wchar_t *expected) {
 	Check(!wcscmp(doc.Root()[L"path"].AsString(), expected), "Unicode JSON changed path");
 }
 
+static void CheckHybridImageName() {
+	// Archive and imported streams have a logical filename distinct from their
+	// physical path. Any leading "CART" bytes in a raw Hybrid image are data.
+	std::vector<uint8> payload(512 * 1024, 0xA5);
+	memcpy(payload.data(), "CART", 4);
+	VDMemoryStream stream(payload.data(), (uint32)payload.size());
+	ATCartLoadContext cartContext {};
+	cartContext.mbReturnOnUnknownMapper = true;
+	ATImageLoadContext context {};
+	context.mpCartLoadContext = &cartContext;
+	vdrefptr<IATImage> image;
+	const wchar_t* origin = L"archive.gz";
+	Check(ATImageLoadAuto(origin, L"game.hyb", stream, &context, nullptr, nullptr, ~image),
+		"Hybrid mapper was not inferred from the logical filename");
+	Check(image->GetImageType() == kATImageType_Cartridge, "Hybrid loaded as the wrong image type");
+	auto* cart = static_cast<IATCartridgeImage*>(image.get());
+	Check(cart->GetMode() == kATCartridgeMode_5200_UltSD_Hybrid_512K,
+		"Logical Hybrid filename selected the wrong mapper");
+	Check(cart->GetPath() && !wcscmp(cart->GetPath(), origin), "Hybrid load lost the physical path");
+	Check(cart->GetImageSize() == payload.size()
+		&& !memcmp(cart->GetBuffer(), payload.data(), payload.size()), "Hybrid payload changed");
+}
+
 int main() {
 	try {
+		CheckHybridImageName();
 		for (const auto& test : Tests()) {
 			Check(test.fn() == 0, test.name);
 			printf("Passed %s\n", test.name);

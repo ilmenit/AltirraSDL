@@ -63,6 +63,7 @@ public:
 
 bool ATLoadCartridgeImage(const wchar_t *path, IATCartridgeImage **ppImage);
 bool ATLoadCartridgeImage(const wchar_t *origPath, IVDRandomAccessStream& stream, ATCartLoadContext *loadCtx, IATCartridgeImage **ppImage);
+bool ATLoadCartridgeImage(const wchar_t *origPath, const wchar_t *imageName, IVDRandomAccessStream& stream, ATCartLoadContext *loadCtx, IATCartridgeImage **ppImage);
 void ATCreateCartridgeImage(ATCartridgeMode mode, IATCartridgeImage **ppImage);
 void ATSaveCartridgeImage(IATCartridgeImage *image, const wchar_t *path, bool includeHeader);
 
