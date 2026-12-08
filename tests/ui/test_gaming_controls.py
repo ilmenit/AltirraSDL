@@ -88,7 +88,7 @@ def test_library_cache_loads_tagged_filename(request, monkeypatch, tmp_path, cac
         "games": [{
             "displayName": "Saved Game Title",
             "playCount": 7,
-            "variants": [{"path": str(game), "type": "xex",
+            "variants": [{"path": str(game), "type": "executable",
                           "fileSize": game.stat().st_size}],
         }],
     }))
