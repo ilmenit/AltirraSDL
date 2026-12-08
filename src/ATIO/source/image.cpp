@@ -395,7 +395,7 @@ bool ATImageLoadAuto(const wchar_t *origPath, const wchar_t *imagePath, ATVFSFil
 		*ppImage = basicProgramImage.release();
 	} else if (loadType == kATImageType_Cartridge) {
 		vdrefptr<IATCartridgeImage> cartImage;
-		if (!ATLoadCartridgeImage(origPath, stream, loadCtx ? loadCtx->mpCartLoadContext : nullptr, ~cartImage))
+		if (!ATLoadCartridgeImage(origPath, imagePath, stream, loadCtx ? loadCtx->mpCartLoadContext : nullptr, ~cartImage))
 			return false;
 
 		*ppImage = cartImage.release();

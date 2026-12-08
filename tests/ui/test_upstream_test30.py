@@ -1,5 +1,26 @@
-"""Exercise the debugger commands added in Altirra 4.50 test30."""
+"""Exercise the test30 debugger commands and Axlon memory configuration."""
+from pathlib import Path
+
 from .harness import AltirraTestHarness
+from .test_video_outputs import AltirraBridge
+
+
+def test_axlon_4096k_command_line_and_bridge(request, tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    with AltirraTestHarness(
+        executable=request.config.getoption("--emu-path"),
+        extra_args=["--bridge", "--axlonmemsize", "4096K"],
+    ) as emu:
+        emu.close_dialog("SetupWizard")
+        emu.wait_frames(3)
+        token_file = Path(tmp_path) / f"altirra-bridge-{emu._proc.pid}.token"
+        with AltirraBridge.from_token_file(str(token_file)) as bridge:
+            assert bridge.config("axlonmemsize")["axlonmemsize"] == "4096K"
+            for size in ("2048K", "4096K"):
+                assert bridge.config("axlonmemsize", size)["axlonmemsize"] == size
+                assert bridge.config("axlonmemsize")["axlonmemsize"] == size
+                assert bridge.config()["axlonmemsize"] == size
 
 
 def test_debugger_custom_command_and_raster_actions(request, tmp_path, monkeypatch):
