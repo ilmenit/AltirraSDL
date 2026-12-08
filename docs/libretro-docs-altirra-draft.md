@@ -71,6 +71,7 @@ extensions:
 - `.rom`
 - `.car`
 - `.a52`
+- `.hyb`
 - `.xex`
 - `.exe`
 - `.obx`
