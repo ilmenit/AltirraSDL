@@ -128,12 +128,16 @@ jobs:
                   armeabi-v7a) ABI_CODE=1 ;;
               esac
               EXPECTED_CODE=$((ABI_CODE * 100000 + BASE_VERSION_CODE))
-            BADGING=$("$AAPT2" dump badging "$SRC")
-            PACKAGE_LINE=${BADGING%%$'\n'*}
+              BADGING=$("$AAPT2" dump badging "$SRC")
+              PACKAGE_LINE=${BADGING%%$'\n'*}
               if [[ "$PACKAGE_LINE" != *" versionCode='$EXPECTED_CODE' "* ]] || \
                  [[ "$PACKAGE_LINE" != *" versionName='$VERSION' "* ]]; then
                   echo "ERROR: $SRC has incorrect manifest version: $PACKAGE_LINE"
                   echo "Expected versionName=$VERSION, versionCode=$EXPECTED_CODE"
+                  exit 1
+              fi
+              if [[ "$BADGING" != *"launchable-activity: name='org.altirra.app.AltirraLauncherActivity'"* ]]; then
+                  echo "ERROR: $SRC does not start through the crash report launcher"
                   exit 1
               fi
               DST="$OUT_DIR/AltirraSDL-${VERSION}-android-${ABI}.apk"
@@ -203,10 +207,6 @@ jobs:
             matches=(dist/AltirraSDL-*-android-${abi}.apk)
             if [ "${#matches[@]}" -ne 1 ]; then
               echo "ERROR: expected exactly one APK for ${abi}, found ${#matches[@]}" >&2
-              exit 1
-            fi
-            if [[ "$BADGING" != *"launchable-activity: name='org.altirra.app.AltirraLauncherActivity'"* ]]; then
-              echo "ERROR: $SRC does not start through the crash report launcher"
               exit 1
             fi
             mv "${matches[0]}" "dist/AltirraSDL-nightly-android-${abi}.apk"
