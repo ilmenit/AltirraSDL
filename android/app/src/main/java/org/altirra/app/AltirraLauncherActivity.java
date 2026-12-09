@@ -10,6 +10,7 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.res.Configuration;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
@@ -19,6 +20,7 @@ import android.os.PersistableBundle;
 import android.os.Process;
 import android.util.AtomicFile;
 import android.util.Log;
+import android.view.ViewGroup;
 import android.widget.Toast;
 
 import java.io.File;
@@ -38,8 +40,11 @@ import java.util.TimeZone;
 public final class AltirraLauncherActivity extends Activity {
     private static final String TAG = "AltirraSDL";
     private static final String JAVA_FAILURE = "android_last_crash.txt";
+    private static final String SHOW_DETAILS = "showCrashDetails";
     private static final int MAX_REPORT_BYTES = 16 * 1024;
     private static boolean handlerInstalled;
+    private AlertDialog summaryDialog;
+    private AlertDialog detailsDialog;
 
     static synchronized void installCrashHandler(Context context) {
         if (handlerInstalled) {
@@ -139,12 +144,13 @@ public final class AltirraLauncherActivity extends Activity {
                 : app.metaData.getString("org.altirra.app.BUILD_COMMIT", "unknown");
         long versionCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
                 ? installed.getLongVersionCode() : installed.versionCode;
-        String header = displayedTime < installed.lastUpdateTime
-                ? "This failure was recorded before the current APK was installed.\n\n"
+        boolean earlierBuild = displayedTime < installed.lastUpdateTime;
+        String header = earlierBuild
+                ? getString(R.string.crash_report_earlier_build) + "\n\n"
                 : "";
         String text = header + "Installed AltirraSDL " + installed.versionName
                 + " (APK " + versionCode + ")\n"
-                + "Build: " + commit + "\n"
+                + "Installed build: " + commit + "\n"
                 + "Device: " + Build.MANUFACTURER + " " + Build.MODEL + "\n"
                 + "Android: " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")\n"
                 + "Process: " + (Process.is64Bit() ? "64-bit" : "32-bit") + "\n"
@@ -152,33 +158,81 @@ public final class AltirraLauncherActivity extends Activity {
                 + "Latest failure: " + formatTime(displayedTime) + "\n\n"
                 + report;
 
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("Altirra closed unexpectedly")
-                .setMessage(text)
-                .setNeutralButton("Copy", null)
-                .setNegativeButton("Close", (view, which) -> {
+        summaryDialog = new AlertDialog.Builder(this)
+                .setTitle(earlierBuild
+                        ? R.string.crash_earlier_title : R.string.crash_previous_title)
+                .setMessage(earlierBuild
+                        ? R.string.crash_earlier_message : R.string.crash_previous_message)
+                .setNeutralButton(R.string.crash_details, null)
+                .setNegativeButton(R.string.crash_exit, (view, which) -> {
                     acknowledge(prefs, displayedTime, hasNativeLog ? nativeLog : null, nativeTime);
                     finish();
                 })
-                .setPositiveButton("Open", (view, which) -> {
+                .setPositiveButton(R.string.crash_start, (view, which) -> {
                     acknowledge(prefs, displayedTime, hasNativeLog ? nativeLog : null, nativeTime);
                     openEmulator();
                 })
                 .setOnCancelListener(view -> finish())
                 .create();
-        dialog.show();
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(view -> {
-            ClipData clip = ClipData.newPlainText("AltirraSDL crash report", text);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                PersistableBundle extras = new PersistableBundle();
-                extras.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true);
-                clip.getDescription().setExtras(extras);
-            }
-            getSystemService(ClipboardManager.class).setPrimaryClip(clip);
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-                Toast.makeText(this, "Crash report copied", Toast.LENGTH_SHORT).show();
-            }
-        });
+        summaryDialog.show();
+        fitLandscape(summaryDialog);
+        summaryDialog.getButton(AlertDialog.BUTTON_NEUTRAL)
+                .setOnClickListener(view -> showReportDetails(text));
+        if (state != null && state.getBoolean(SHOW_DETAILS)) {
+            showReportDetails(text);
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putBoolean(SHOW_DETAILS, detailsDialog != null && detailsDialog.isShowing());
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (detailsDialog != null) {
+            detailsDialog.dismiss();
+        }
+        if (summaryDialog != null) {
+            summaryDialog.dismiss();
+        }
+        super.onDestroy();
+    }
+
+    private void showReportDetails(String text) {
+        detailsDialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.crash_report_details_title)
+                .setMessage(text)
+                .setNegativeButton(R.string.crash_report_back, null)
+                .setPositiveButton(R.string.crash_report_copy, null)
+                .show();
+        fitLandscape(detailsDialog);
+        detailsDialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener(view -> copyReport(text));
+    }
+
+    private void fitLandscape(AlertDialog dialog) {
+        Configuration config = getResources().getConfiguration();
+        if (config.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+            // A wider button row keeps all three actions visible on short displays.
+            int width = Math.round(Math.min(config.screenWidthDp, 440)
+                    * getResources().getDisplayMetrics().density);
+            dialog.getWindow().setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+    }
+
+    private void copyReport(String text) {
+        ClipData clip = ClipData.newPlainText(getString(R.string.crash_report_details_title), text);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            PersistableBundle extras = new PersistableBundle();
+            extras.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true);
+            clip.getDescription().setExtras(extras);
+        }
+        getSystemService(ClipboardManager.class).setPrimaryClip(clip);
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            Toast.makeText(this, R.string.crash_report_copied, Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void openEmulator() {
