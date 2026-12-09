@@ -509,6 +509,27 @@ void ATUIReleaseGameplayInputsSDL3() {
 	ReleaseEmulatorInputsForUI();
 }
 
+#ifdef __ANDROID__
+static bool SDLCALL QueueAndroidLifecycleEvent(void *, SDL_Event *event) {
+	switch (event->type) {
+		case SDL_EVENT_WILL_ENTER_BACKGROUND:
+		case SDL_EVENT_DID_ENTER_BACKGROUND:
+		case SDL_EVENT_WILL_ENTER_FOREGROUND:
+		case SDL_EVENT_DID_ENTER_FOREGROUND:
+		case SDL_EVENT_TERMINATING:
+		case SDL_EVENT_LOW_MEMORY: {
+			// SDL delivers these only to watchers. Queue a copy without
+			// invoking the watchers again so the simulator handles it
+			// on its own thread.
+			SDL_Event queued = *event;
+			SDL_PeepEvents(&queued, 1, SDL_ADDEVENT, 0, 0);
+			break;
+		}
+	}
+	return true;
+}
+#endif
+
 static void HandleEvents() {
 	static bool recoveryOwnedInput = false;
 	const bool recoveryActive = ATDisplayRecovery::Active() || ATDisplayAdvisor::Active()
@@ -1189,7 +1210,7 @@ static void HandleEvents() {
 			// user's game. Save the restored game, never the online session.
 			ATNetplayGlue::DisconnectActive();
 #endif
-			if (g_mobileState.autoSaveOnSuspend)
+			if (g_mobileState.autoSaveOnSuspend && !g_uiState.exitConfirmed)
 				ATMobileUI_SaveSuspendState(g_sim, g_mobileState);
 			// Persist Machine/Display/Acceleration/Boot/View state plus
 			// the game library cache — they are not held in the registry
@@ -1247,7 +1268,7 @@ static void HandleEvents() {
 			ATNetplayGlue::DisconnectActive();
 #endif
 #ifdef __ANDROID__
-			if (g_mobileState.autoSaveOnSuspend)
+			if (g_mobileState.autoSaveOnSuspend && !g_uiState.exitConfirmed)
 				ATMobileUI_SaveSuspendState(g_sim, g_mobileState);
 #endif
 			ATPersistAllForSuspend();
@@ -1879,6 +1900,12 @@ int main(int argc, char *argv[]) {
 		ATReportFatal(phase, SDL_GetError());
 		return 1;
 	}
+
+#ifdef __ANDROID__
+	if (!SDL_AddEventWatch(QueueAndroidLifecycleEvent, nullptr))
+		SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+			"Could not watch Android lifecycle events: %s", SDL_GetError());
+#endif
 
 	if (const char *videoDriver = SDL_GetCurrentVideoDriver()) {
 		if (!strcmp(videoDriver, "offscreen") || !strcmp(videoDriver, "dummy"))

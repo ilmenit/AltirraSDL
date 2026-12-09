@@ -2521,13 +2521,15 @@ static std::string DispatchCommand(std::string cmd, ATSimulator &sim, ATUIState 
 		const auto direction = NextToken(cmd);
 		if (direction != "background" && direction != "foreground")
 			return JsonError("usage: app_lifecycle <background|foreground>");
-		SDL_Event event {};
-		event.type = direction == "background"
+		SDL_Event events[2] {};
+		events[0].type = direction == "background"
 			? SDL_EVENT_WILL_ENTER_BACKGROUND : SDL_EVENT_WILL_ENTER_FOREGROUND;
-		if (!SDL_PushEvent(&event)) return JsonError(SDL_GetError());
-		event.type = direction == "background"
+		events[1].type = direction == "background"
 			? SDL_EVENT_DID_ENTER_BACKGROUND : SDL_EVENT_DID_ENTER_FOREGROUND;
-		return SDL_PushEvent(&event) ? JsonOk() : JsonError(SDL_GetError());
+		// Inject the pair directly, without passing through Android's
+		// watcher that queues real lifecycle events.
+		return SDL_PeepEvents(events, 2, SDL_ADDEVENT, 0, 0) == 2
+			? JsonOk() : JsonError(SDL_GetError());
 	}
 	if (verb == "suspend_state") {
 		const auto action = NextToken(cmd);

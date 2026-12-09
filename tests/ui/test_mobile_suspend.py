@@ -74,6 +74,8 @@ def test_executable_suspend_survives_process_loss(suspend_environment, paused):
     finally:
         first.stop()
 
+    # A running XEX is in emulated RAM. Restoring it should not need the file.
+    image.unlink()
     second = launch(executable)
     try:
         # A new process has no XEX mounted and no in-memory boot identity.
