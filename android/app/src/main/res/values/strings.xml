@@ -1,4 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Altirra</string>
+    <string name="crash_earlier_title">Crash before update</string>
+    <string name="crash_previous_title">Previous crash</string>
+    <string name="crash_earlier_message">Altirra closed unexpectedly before this installation. You can start the installed build or review the saved report.</string>
+    <string name="crash_previous_message">Altirra closed unexpectedly the last time it ran. You can try starting it again or review the saved report.</string>
+    <string name="crash_details">Details</string>
+    <string name="crash_exit">Exit</string>
+    <string name="crash_start">Start Altirra</string>
+    <string name="crash_report_details_title">Crash report details</string>
+    <string name="crash_report_earlier_build">This failure was recorded before the current APK was installed.</string>
+    <string name="crash_report_back">Back</string>
+    <string name="crash_report_copy">Copy report</string>
+    <string name="crash_report_copied">Crash report copied</string>
 </resources>
