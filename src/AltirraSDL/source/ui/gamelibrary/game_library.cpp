@@ -21,6 +21,9 @@
 #include <vd2/vdjson/jsonwriter.h>
 #include <vd2/vdjson/jsonoutput.h>
 #include <at/atcore/vfs.h>
+#ifdef __ANDROID__
+#include <vd2/system/androiddocument.h>
+#endif
 
 #include "game_library.h"
 #include "media/metadata_settings.h"
@@ -1031,7 +1034,19 @@ bool ATGameLibrary::FindVariantBytesForCRC32(uint32_t crc32,
 	// (size, ext) bucket has 0-1 candidates).
 	for (auto &entry : mEntries) {
 		for (auto &var : entry.mVariants) {
-			if (var.mFileSize != expectedSize) continue;
+#ifdef __ANDROID__
+			const auto& source = var.mArchivePath.empty()
+				? var.mPath : var.mArchivePath;
+			if (VDIsLegacyAndroidMediaCopy(source.c_str()))
+				continue;
+#endif
+			if (var.mFileSize != expectedSize) {
+#ifdef __ANDROID__
+				// A streaming document provider may not report a size.
+				if (var.mFileSize || !VDIsAndroidDocumentPath(var.mPath.c_str()))
+#endif
+					continue;
+			}
 			if (!MatchExt8(var.mPath.c_str(), expectedExt8)) continue;
 			if (var.mPath.empty()) continue;
 
@@ -1112,6 +1127,68 @@ bool ATGameLibrary::FindVariantBytesForCRC32(uint32_t crc32,
 	return false;
 }
 
+bool ATClassifyGameLibrarySource(const VDStringW& path, GameSource& source) {
+	const wchar_t *name = VDFileSplitPath(path.c_str());
+	const bool game = ClassifyGameFilename(name) != GameMediaType::Unknown;
+	const bool archive = !game && IsArchiveExtension(name);
+	if (!game && !archive)
+		return false;
+	source = GameSource{path, archive, game};
+	return true;
+}
+
+VDStringA ATGameLibrarySourceLabel(const GameSource& source) {
+#ifdef __ANDROID__
+	const wchar_t *path = source.mPath.c_str();
+	if (VDIsAndroidDocumentPath(path))
+		return VDTextWToU8(VDFileSplitPath(path), -1);
+	if (VDIsLegacyAndroidMediaCopy(path)) {
+		VDStringA label = VDTextWToU8(VDFileSplitPath(path), -1);
+		label += " (previous Android copy)";
+		return label;
+	}
+#endif
+	return VDTextWToU8(source.mPath);
+}
+
+bool ATGameMediaSourceAvailable(const wchar_t *path) {
+	if (!path || !*path)
+		return true;
+
+	VDStringW source;
+	if (!ATVFSExtractFilePath(path, &source))
+		return true;
+
+#ifdef __ANDROID__
+	// Legacy imports have no original URI. The private bytes alone
+	// cannot establish whether the user still has the source file.
+	if (VDIsLegacyAndroidMediaCopy(source.c_str()))
+		return false;
+	const bool available = VDIsAndroidDocumentPath(source.c_str())
+		? VDGetAndroidDocumentSize(source.c_str()) >= -1
+		: VDDoesPathExist(source.c_str());
+#else
+	const bool available = VDDoesPathExist(source.c_str());
+#endif
+	if (!available)
+		return false;
+
+	// An archive can still exist after the requested game was removed
+	// from it. Check the directory without inflating the game.
+	if (wcsncmp(path, L"zip://", 6))
+		return true;
+	try {
+		const auto archivePath = ATParseVFSPath(path);
+		vdrefptr<ATVFSFileView> view;
+		ATVFSOpenFileView(archivePath.mBasePath.c_str(), false, ~view);
+		VDZipArchive zip;
+		zip.Init(&view->GetStream());
+		return zip.FindFile(archivePath.mSubPath.c_str(), true) >= 0;
+	} catch (...) {
+		return false;
+	}
+}
+
 // Build a single-variant entry in-place from a real filesystem path.
 // Mirrors the file-handling branch of ScanFolder's callback: stat the
 // file, classify the extension, build canonical name + variant label.
@@ -1119,12 +1196,21 @@ static bool BuildEntryForFile(const VDStringW &path, GameEntry &outEntry) {
 	if (path.empty())
 		return false;
 
-	VDStringA pathU8 = VDTextWToU8(path);
-	SDL_PathInfo info;
-	if (!SDL_GetPathInfo(pathU8.c_str(), &info))
-		return false;
-	if (info.type != SDL_PATHTYPE_FILE)
-		return false;
+	SDL_PathInfo info {};
+#ifdef __ANDROID__
+	if (VDIsAndroidDocumentPath(path.c_str())) {
+		const sint64 size = VDGetAndroidDocumentSize(path.c_str());
+		if (size < -1)
+			return false;
+		info.size = size < 0 ? 0 : (Uint64)size;
+	} else
+#endif
+	{
+		const VDStringA pathU8 = VDTextWToU8(path);
+		if (!SDL_GetPathInfo(pathU8.c_str(), &info)
+			|| info.type != SDL_PATHTYPE_FILE)
+			return false;
+	}
 
 	const wchar_t *lastSlash = wcsrchr(path.c_str(), L'/');
 	VDStringW fname = lastSlash ? VDStringW(lastSlash + 1) : path;
@@ -1174,6 +1260,10 @@ static bool BuildEntryForFile(const VDStringW &path, GameEntry &outEntry) {
 	// next to the file so the auto-added entry has cover art on first
 	// display (scanner's cross-folder MatchArt runs only on full rescans).
 	VDStringA parentU8 = VDTextWToU8(parentDir);
+#ifdef __ANDROID__
+	if (VDIsAndroidDocumentPath(path.c_str()))
+		return true;
+#endif
 	if (!parentU8.empty()) {
 		struct ArtCtx {
 			VDStringW lowerBase;
@@ -1271,6 +1361,14 @@ int ATGameLibrary::AddBootedGame(const VDStringW &path, bool addToLibrary) {
 	ATVFSProtocol proto = ATParseVFSPath(path.c_str(), basePath, subPath);
 	bool isInsideArchive = (proto == kATVFSProtocol_Zip
 		|| proto == kATVFSProtocol_GZip);
+
+#ifdef __ANDROID__
+	if (VDIsLegacyAndroidMediaCopy((isInsideArchive ? basePath : path).c_str())) {
+		if (wasScanning)
+			StartScan();
+		return -1;
+	}
+#endif
 
 	if (isInsideArchive) {
 		// Reject unrecognised extensions — the scanner ignores them
@@ -1422,6 +1520,8 @@ bool ATGameLibrary::RemoveEntry(size_t entryIndex) {
 	if (entryIndex >= mEntries.size())
 		return false;
 
+	const bool wasScanning = IsScanning();
+	CancelScan();
 	const GameEntry &entry = mEntries[entryIndex];
 
 	// A game added by booting it is its own file source.  Leaving that
@@ -1458,7 +1558,58 @@ bool ATGameLibrary::RemoveEntry(size_t entryIndex) {
 		try { ATRegistryFlushToDisk(); } catch (...) {}
 	}
 	SaveCache();
+	if (wasScanning)
+		StartScan();
 	return true;
+}
+
+bool ATGameLibrary::RemoveVariant(const VDStringW& path) {
+	const int index = FindEntryByVariantPath(path);
+	if (index < 0)
+		return false;
+
+	auto& variants = mEntries[index].mVariants;
+	if (variants.size() == 1)
+		return RemoveEntry(index);
+
+	const bool wasScanning = IsScanning();
+	CancelScan();
+	std::erase_if(variants, [&](const GameVariant& variant) {
+		return variant.mPath == path;
+	});
+	if (std::erase_if(mSources, [&](const GameSource& source) {
+		return source.mbIsFile && source.mPath == path;
+	})) {
+		SaveSettingsToRegistry();
+		extern void ATRegistryFlushToDisk();
+		ATRegistryFlushToDisk();
+	}
+	SaveCache();
+	if (wasScanning)
+		StartScan();
+	return true;
+}
+
+static bool SourceIncludesVariant(const GameSource& source,
+	const GameVariant& variant, bool recursive)
+{
+	const VDStringW& path = variant.mArchivePath.empty()
+		? variant.mPath : variant.mArchivePath;
+	if (source.mbIsFile)
+		return source.mPath == variant.mPath;
+	if (source.mbIsArchive)
+		return source.mPath == variant.mArchivePath;
+	const size_t length = source.mPath.size();
+	if (!length || path.size() <= length
+		|| wcsncmp(path.c_str(), source.mPath.c_str(), length))
+		return false;
+	size_t relative = length;
+	if (source.mPath.back() != L'/' && source.mPath.back() != L'\\') {
+		if (path[length] != L'/' && path[length] != L'\\')
+			return false;
+		++relative;
+	}
+	return recursive || !wcspbrk(path.c_str() + relative, L"/\\");
 }
 
 bool ATGameLibrary::WillRescanRestore(size_t entryIndex) const {
@@ -1694,6 +1845,7 @@ void ATGameLibrary::ConsumeScanResults() {
 	}
 
 	MergePlayHistory(results, mEntries);
+	KeepUnavailableEntries(results);
 	mEntries = std::move(results);
 	mLastScanTime = (uint64_t)std::time(nullptr);
 
@@ -1728,6 +1880,13 @@ void ATGameLibrary::ScanThread() {
 			std::lock_guard<std::mutex> lock(mScanMutex);
 			mScanStatus = name ? (name + 1) : srcU8.c_str();
 		}
+
+#ifdef __ANDROID__
+		// Old app-private copies have no recoverable source URI. Leave the
+		// files and configured source records intact for manual recovery.
+		if (VDIsLegacyAndroidMediaCopy(src.mPath.c_str()))
+			continue;
+#endif
 
 		if (src.mbIsFile) {
 			ScanFile(src.mPath, allEntries);
@@ -2182,6 +2341,59 @@ void ATGameLibrary::MatchArt(std::vector<GameEntry> &entries,
 // =========================================================================
 // Play history merge
 // =========================================================================
+
+void ATGameLibrary::KeepUnavailableEntries(std::vector<GameEntry>& scanned) const {
+	std::unordered_map<std::wstring_view, size_t> entriesByPath;
+	for (size_t i = 0; i < scanned.size(); ++i) {
+		for (const auto& variant : scanned[i].mVariants)
+			entriesByPath.emplace(variant.mPath.c_str(), i);
+	}
+
+	struct UnavailableEntry {
+		const GameEntry *entry;
+		size_t scannedIndex;
+		std::vector<GameVariant> variants;
+	};
+	std::vector<UnavailableEntry> unavailable;
+	for (const auto& entry : mEntries) {
+		UnavailableEntry missing{&entry, scanned.size(), {}};
+		for (const auto& variant : entry.mVariants) {
+			const auto found = entriesByPath.find(variant.mPath.c_str());
+			if (found != entriesByPath.end()) {
+				missing.scannedIndex = found->second;
+			} else if (std::any_of(mSources.begin(), mSources.end(),
+				[&](const GameSource& source) {
+					return SourceIncludesVariant(source, variant, mSettings.mbRecursive);
+				}) && !ATGameMediaSourceAvailable(variant.mPath.c_str())) {
+				missing.variants.push_back(variant);
+			}
+		}
+		if (!missing.variants.empty())
+			unavailable.push_back(std::move(missing));
+	}
+
+	if (unavailable.empty())
+		return;
+
+	// The path map refers to the scan result strings. Apply changes only
+	// after the lookup pass, since growing a variant list can move them.
+	const size_t scannedCount = scanned.size();
+	for (auto& missing : unavailable) {
+		if (missing.scannedIndex < scannedCount) {
+			auto& variants = scanned[missing.scannedIndex].mVariants;
+			for (auto& variant : missing.variants)
+				variants.push_back(std::move(variant));
+		} else {
+			auto& entry = scanned.emplace_back(*missing.entry);
+			entry.mVariants = std::move(missing.variants);
+			entry.mbNewlyAdded = false;
+		}
+	}
+	std::sort(scanned.begin(), scanned.end(),
+		[](const GameEntry& a, const GameEntry& b) {
+			return a.mDisplayName < b.mDisplayName;
+		});
+}
 
 void ATGameLibrary::MergePlayHistory(std::vector<GameEntry> &newEntries,
 	const std::vector<GameEntry> &oldEntries)

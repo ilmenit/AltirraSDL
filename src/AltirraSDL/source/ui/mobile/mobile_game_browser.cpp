@@ -780,6 +780,10 @@ static void LaunchGame(ATSimulator &sim, ATMobileUIState &mobileState,
 		return;
 
 	const auto &var = entry.mVariants[variantIndex];
+	if (ATUIConfirmUnavailableGame(var.mPath)) {
+		s_variantPickerOpen = false;
+		return;
+	}
 
 	// Picker mode: don't boot — hand off to the external callback
 	// (netplay Add-Game flow).  Drains picker state before firing so

@@ -23,6 +23,10 @@
 #define AT_UI_FILE_DIALOG_SDL3_H
 
 #include <SDL3/SDL.h>
+#include <vd2/system/VDString.h>
+
+// Convert a document-picker URI into an Atari media path with a filename.
+VDStringA ATUISelectedMediaPath(const char *path);
 
 // notifyCancellation opts into the SDL cancellation callback (an empty list).
 // Existing callers keep their historical success-only callback behavior.

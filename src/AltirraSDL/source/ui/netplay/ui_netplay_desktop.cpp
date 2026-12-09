@@ -1541,7 +1541,7 @@ namespace {
 
 	void AddOfferFileCallback(void*, const char * const *filelist, int) {
 		if (!filelist || !filelist[0]) return;
-		VDStringW wp = VDTextU8ToW(filelist[0], -1);
+		VDStringW wp = VDTextU8ToW(ATUISelectedMediaPath(filelist[0]));
 		if (wp.empty()) return;
 
 		const wchar_t *last = nullptr;

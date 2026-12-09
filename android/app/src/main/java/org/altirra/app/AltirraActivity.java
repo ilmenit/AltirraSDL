@@ -5,7 +5,6 @@ import android.content.Context;
 import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -13,8 +12,6 @@ import android.os.Environment;
 import android.os.storage.StorageManager;
 import android.os.storage.StorageVolume;
 import android.provider.Settings;
-import android.provider.OpenableColumns;
-import android.util.Base64;
 import android.util.Log;
 import android.view.View;
 import android.view.Window;
@@ -23,12 +20,9 @@ import android.view.WindowInsetsController;
 import android.widget.Toast;
 
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -53,7 +47,9 @@ import org.libsdl.app.SDLActivity;
 public class AltirraActivity extends SDLActivity {
 
     private static final int PERM_REQUEST_STORAGE = 0x4154;  // "AT"
-    private final ExecutorService mediaImports = Executors.newSingleThreadExecutor();
+    private final ExecutorService mediaRequests = Executors.newSingleThreadExecutor();
+
+    private boolean hasLaunchMedia;
 
     private static final int NIGHTLY_INSTALL_REQUEST = 0x4155;
 
@@ -67,6 +63,7 @@ public class AltirraActivity extends SDLActivity {
         AltirraLauncherActivity.installCrashHandler(getApplicationContext());
         Intent launch = getIntent();
         Uri media = getMediaUri(launch);
+        hasLaunchMedia = media != null;
         if (launch != null && launch.getData() != null) {
             // SDLActivity would otherwise send a second load using getPath(),
             // which discards the content provider and its read grant.
@@ -75,9 +72,8 @@ public class AltirraActivity extends SDLActivity {
             setIntent(sdlLaunch);
         }
         super.onCreate(state);
-        if (media != null && !mBrokenLibraries) {
-            nativeNoteMediaIntent();
-            importAndBoot(media, true);
+        if (hasLaunchMedia && !mBrokenLibraries) {
+            openMedia(media, launch.getFlags(), true);
         }
     }
 
@@ -87,13 +83,13 @@ public class AltirraActivity extends SDLActivity {
         Uri media = getMediaUri(intent);
         if (media != null && !mBrokenLibraries) {
             nativeNoteMediaIntent();
-            importAndBoot(media, false);
+            openMedia(media, intent.getFlags(), false);
         }
     }
 
     @Override
     protected void onDestroy() {
-        mediaImports.shutdownNow();
+        mediaRequests.shutdownNow();
         super.onDestroy();
     }
 
@@ -110,126 +106,54 @@ public class AltirraActivity extends SDLActivity {
         return uri;
     }
 
-    private void importAndBoot(Uri uri, boolean launch) {
-        mediaImports.execute(() -> {
+    private void openMedia(Uri uri, int flags, boolean launch) {
+        mediaRequests.execute(() -> {
             try {
-                File image = importOpenedMedia(uri);
+                AndroidDocument document = new AndroidDocument(this);
+                String path = document.reference(uri);
+                byte[] header = new byte[16];
+                int length = 0;
+                try (InputStream input = getContentResolver().openInputStream(uri)) {
+                    if (input == null) {
+                        throw new IOException("Provider returned no stream");
+                    }
+                    while (length < header.length && !Thread.currentThread().isInterrupted()) {
+                        int count = input.read(header, length, header.length - length);
+                        if (count <= 0) break;
+                        length += count;
+                    }
+                }
+                if (!nativeDetectOpenedMedia(path.getBytes(StandardCharsets.UTF_8), header, length)) {
+                    throw new IOException("Unsupported Atari media format");
+                }
                 if (!Thread.currentThread().isInterrupted()) {
-                    nativeQueueOpenedMedia(image.getAbsolutePath()
-                            .getBytes(StandardCharsets.UTF_8));
+                    document.persistReadAccess(uri, flags);
+                    nativeQueueOpenedMedia(path.getBytes(StandardCharsets.UTF_8));
                 }
             } catch (IOException | RuntimeException exception) {
-                if (Thread.currentThread().isInterrupted()) {
-                    return;
-                }
+                if (Thread.currentThread().isInterrupted()) return;
                 Log.w("AltirraSDL", "Could not read the file sent by Android", exception);
-                if (launch) {
-                    nativeQueueOpenedMedia(new byte[0]);
-                }
+                if (launch) nativeQueueOpenedMedia(new byte[0]);
                 runOnUiThread(() -> Toast.makeText(this,
                         "Altirra could not open the selected file.", Toast.LENGTH_LONG).show());
             }
         });
     }
 
-    private String openedMediaName(Uri uri) {
-        String name = null;
-        if ("content".equals(uri.getScheme())) {
-            try (Cursor cursor = getContentResolver().query(uri,
-                    new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null)) {
-                if (cursor != null && cursor.moveToFirst()) {
-                    int column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
-                    if (column >= 0) {
-                        name = cursor.getString(column);
-                    }
-                }
-            } catch (RuntimeException exception) {
-                // Some providers offer a stream but no document metadata.
-            }
-        }
-        if (name == null || name.isEmpty()) {
-            name = uri.getLastPathSegment();
-        }
-        if (name == null || name.isEmpty() || name.equals(".") || name.equals("..")) {
-            return "Atari media";
-        }
-        name = name.replaceAll("[\\\\/:\\p{Cntrl}]", "_");
-        if (name.getBytes(StandardCharsets.UTF_8).length > 240) {
-            // Preserve the extension for media whose format needs it.
-            int dot = name.lastIndexOf('.');
-            String suffix = dot >= 0 && name.length() - dot <= 16 ? name.substring(dot) : "";
-            name = name.substring(0, name.offsetByCodePoints(0,
-                    Math.min(40, name.codePointCount(0, name.length())))) + suffix;
-        }
-        return name;
+    // SDL forwards the picker URI as text. Resolve its display name on the
+    // emulation thread when the file dialog result is consumed.
+    public byte[] documentReference(byte[] uri) {
+        String path = new AndroidDocument(this).reference(
+                Uri.parse(new String(uri, StandardCharsets.UTF_8)));
+        return path.getBytes(StandardCharsets.UTF_8);
     }
 
-    private File importOpenedMedia(Uri uri) throws IOException {
-        String name = openedMediaName(uri);
-        if ("file".equals(uri.getScheme())
-                && (uri.getPath() == null || !new File(uri.getPath()).isFile())) {
-            throw new IOException("Expected a local file");
-        }
-        // The URI grant is temporary. Keep the imported image available to
-        // Recent Files and session restore without needing the grant again.
-        File directory = new File(getNoBackupFilesDir(), "opened-media");
-        if (!directory.isDirectory() && !directory.mkdirs()) {
-            throw new IOException("Could not create the media directory");
-        }
-        File temp = File.createTempFile("import-", ".part", directory);
-        try {
-            MessageDigest digest;
-            try {
-                digest = MessageDigest.getInstance("SHA-256");
-            } catch (NoSuchAlgorithmException exception) {
-                throw new IOException(exception);
-            }
-            try (InputStream in = getContentResolver().openInputStream(uri);
-                 FileOutputStream out = new FileOutputStream(temp)) {
-                if (in == null) {
-                    throw new IOException("Provider returned no input stream");
-                }
-                byte[] buffer = new byte[65536];
-                int headerLength = 0;
-                while (headerLength < 16) {
-                    if (Thread.currentThread().isInterrupted()) {
-                        throw new IOException("Import cancelled");
-                    }
-                    int count = in.read(buffer, headerLength, 16 - headerLength);
-                    if (count < 0) {
-                        break;
-                    }
-                    headerLength += count;
-                }
-                if (!nativeDetectOpenedMedia(name.getBytes(StandardCharsets.UTF_8),
-                        buffer, headerLength)) {
-                    throw new IOException("Unsupported Atari media format");
-                }
-                digest.update(buffer, 0, headerLength);
-                out.write(buffer, 0, headerLength);
-                int count;
-                while ((count = in.read(buffer)) != -1) {
-                    if (Thread.currentThread().isInterrupted()) {
-                        throw new IOException("Import cancelled");
-                    }
-                    digest.update(buffer, 0, count);
-                    out.write(buffer, 0, count);
-                }
-            }
-            String key = Base64.encodeToString(digest.digest(),
-                    Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING);
-            File destination = new File(directory, key);
-            if (!destination.isDirectory() && !destination.mkdir()) {
-                throw new IOException("Could not create the image directory");
-            }
-            File image = new File(destination, name);
-            if (!image.isFile() && !temp.renameTo(image)) {
-                throw new IOException("Could not save the imported image");
-            }
-            return image;
-        } finally {
-            temp.delete();
-        }
+    public int openDocument(byte[] reference) {
+        return new AndroidDocument(this).open(new String(reference, StandardCharsets.UTF_8));
+    }
+
+    public long documentSize(byte[] reference) {
+        return new AndroidDocument(this).size(new String(reference, StandardCharsets.UTF_8));
     }
 
     /**
@@ -265,6 +189,8 @@ public class AltirraActivity extends SDLActivity {
     public void loadLibraries() {
         try {
             super.loadLibraries();
+            // The SDL thread can start as soon as the surface is ready.
+            if (hasLaunchMedia) nativeNoteMediaIntent();
         } catch (UnsatisfiedLinkError | RuntimeException error) {
             AltirraLauncherActivity.recordJavaFailure(getApplicationContext(), error);
             throw error;
@@ -316,6 +242,16 @@ public class AltirraActivity extends SDLActivity {
         if (requestCode == NIGHTLY_INSTALL_REQUEST) {
             nativeNightlyInstallerClosed(false);
         } else {
+            if (resultCode == RESULT_OK && data != null) {
+                AndroidDocument documents = new AndroidDocument(this);
+                documents.persistReadAccess(data.getData(), data.getFlags());
+                ClipData clips = data.getClipData();
+                if (clips != null) {
+                    for (int i = 0; i < clips.getItemCount(); ++i) {
+                        documents.persistReadAccess(clips.getItemAt(i).getUri(), data.getFlags());
+                    }
+                }
+            }
             super.onActivityResult(requestCode, resultCode, data);
         }
     }

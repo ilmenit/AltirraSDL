@@ -243,6 +243,11 @@ void ATUIConfirmDiscardStorage(uint32 storageMask, std::function<void()> proceed
 // AttachDisk, path, drive), which the menu-driven File > Mount path uses.
 void ATUIPushDeferredMount(const char *utf8path, int drive, const ATMediaWriteMode *writeMode);
 void ATUIBootWithProfile(const char *utf8path, uint32 profile);
+// Returns true when the unavailable source was handled by a library prompt.
+bool ATUIConfirmUnavailableGame(const VDStringW& path);
+#ifdef __ANDROID__
+void ATUIBootAndroidMedia(const char *path);
+#endif
 // Disk Drives confirms before opening its picker; other entry points confirm
 // at the deferred execution boundary. Callbacks only enqueue plain data.
 void ATUIAttachDiskImage(const char *utf8path, int drive,

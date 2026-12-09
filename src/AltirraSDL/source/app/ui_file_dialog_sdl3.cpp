@@ -24,6 +24,18 @@
 #include <at/atcore/configvar.h>
 #include "simulator.h"
 
+#ifdef __ANDROID__
+#include <vd2/system/androiddocument.h>
+#endif
+
+VDStringA ATUISelectedMediaPath(const char *path) {
+#ifdef __ANDROID__
+	if (!strncmp(path, "content://", 10))
+		return VDAndroidDocumentReference(path);
+#endif
+	return VDStringA(path);
+}
+
 extern ATSimulator g_sim;
 
 #if defined(__EMSCRIPTEN__)

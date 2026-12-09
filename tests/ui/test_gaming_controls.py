@@ -109,6 +109,23 @@ def test_library_cache_loads_tagged_filename(request, monkeypatch, tmp_path, cac
         assert cache["games"][0]["meta"]["title"] == "Saved Game Title"
 
 
+def test_missing_library_game_can_be_kept_or_removed(emu, tmp_path):
+    profile = tmp_path / "config" / "altirra"
+    game = tmp_path / "games" / "Test Game 00.xex"
+    wait_for(emu, lambda: emu.find_item("##gamePreview_", "Play##preview"))
+    game.unlink()
+
+    for action in ("Keep in Library", "Remove from Library"):
+        emu.click("##gamePreview_", "Play##preview")
+        wait_for(emu, lambda: emu.find_item("Game file unavailable", action))
+        emu.click("Game file unavailable", action)
+        wait_for(emu, lambda: not emu.find_item("Game file unavailable", action))
+        cache = json.loads((profile / "gamelibrary.json").read_text())
+        paths = {v["path"] for e in cache["games"] for v in e["variants"]}
+        assert (str(game) in paths) == (action == "Keep in Library")
+        assert not mobile(emu)["gameLoaded"]
+
+
 @pytest.mark.parametrize("width,height",
                          [(1280, 720), (640, 360), (480, 260), (480, 854)])
 def test_details_split_full_safe_area(emu, width, height):

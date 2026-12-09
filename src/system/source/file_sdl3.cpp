@@ -17,6 +17,9 @@
 #include <vd2/system/VDString.h>
 #include <vd2/system/file.h>
 #include <vd2/system/text.h>
+#if defined(__ANDROID__) && !defined(ALTIRRA_LIBRETRO_NO_SDL3)
+#include <vd2/system/androiddocument.h>
+#endif
 
 using namespace nsVDFile;
 
@@ -125,9 +128,21 @@ uint32 VDFile::open_internal(const char *pszFilename, const wchar_t *pwszFilenam
 	// Note: kDenyRead/kDenyWrite have no POSIX equivalent; ignore
 
 	mode_t mode = S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH; // 0644
-	int fd = ::open(path, oflag, mode);
-	if (fd < 0)
-		return (uint32)errno;
+	int fd;
+#if defined(__ANDROID__) && !defined(ALTIRRA_LIBRETRO_NO_SDL3)
+	if (!strncmp(path, "androiddoc://", 13)) {
+		if (access != kRead || creation != kOpenExisting)
+			return EACCES;
+		fd = VDOpenAndroidDocument(path);
+		if (fd < 0)
+			return EACCES;
+	} else
+#endif
+	{
+		fd = ::open(path, oflag, mode);
+		if (fd < 0)
+			return (uint32)errno;
+	}
 
 	mhFile = fd;
 	mFilePosition = 0;

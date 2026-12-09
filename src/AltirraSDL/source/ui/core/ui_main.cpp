@@ -55,6 +55,7 @@
 #include "ui/gamelibrary/game_library.h"
 
 extern ATGameLibrary *GetGameLibrary();
+extern void GameBrowser_Invalidate();
 extern void GameBrowser_OnBootedGame(const VDStringW &variantPath);
 #include "ui_autosuggest.h"
 #include "../../app/disk_state.h"  // ATResolveDiskMount / Canonical
@@ -211,10 +212,8 @@ struct ATDeferredAction {
 	bool discardConfirmed = false;
 	bool profileApplied = false;
 	std::shared_ptr<ATDeferredLoad> load;
-	// kATDeferred_AttachDisk only: explicit write-mode override from the
-	// bridge MOUNT command's mode= argument. mbWriteModeOverride is false
-	// for every other producer (menu File > Mount, mobile file browser,
-	// macOS menu bar, ...), which all want the default resolution logic.
+	// Explicit write mode for bridge mounts and Android Open with.
+	// Other callers use the configured default.
 	bool mbWriteModeOverride = false;
 	ATMediaWriteMode mWriteMode = kATMediaWriteMode_RO;
 };
@@ -386,6 +385,45 @@ void ATUIPushDeferredMount(const char *utf8path, int drive, const ATMediaWriteMo
 
 	std::lock_guard<std::mutex> lock(g_deferredMutex);
 	g_deferredActions.push_back(std::move(action));
+}
+
+#ifdef __ANDROID__
+void ATUIBootAndroidMedia(const char *path) {
+	extern ATOptions g_ATOptions;
+	ATDeferredAction action;
+	action.type = kATDeferred_BootImage;
+	action.path = VDTextU8ToW(path, -1);
+	action.mbWriteModeOverride = true;
+	// Open with is a read of the original. Disk writes can be virtual or
+	// explicitly saved, without a persistent working copy of the input.
+	action.mWriteMode = static_cast<ATMediaWriteMode>(
+		g_ATOptions.mDefaultWriteMode & ~kATMediaWriteMode_AutoFlush);
+	QueueDeferred(std::move(action));
+}
+#endif
+
+bool ATUIConfirmUnavailableGame(const VDStringW& path) {
+	auto *library = GetGameLibrary();
+	if (!library || library->FindEntryByVariantPath(path) < 0
+		|| ATGameMediaSourceAvailable(path.c_str()))
+		return false;
+
+	ATUIConfirmOptions options;
+	options.title = "Game file unavailable";
+	options.message = "Altirra could not open the original game file. "
+		"If it was moved or access changed, reopen it from its current location.";
+	options.confirmLabel = "Remove from Library";
+	options.cancelLabel = "Keep in Library";
+	options.destructive = true;
+	options.stackedButtons = true;
+	if (ATUIIsGamingMode())
+		options.buttonHeight = ATTouchDp(40.0f);
+	options.onConfirm = [path] {
+		if (auto *library = GetGameLibrary(); library && library->RemoveVariant(path))
+			GameBrowser_Invalidate();
+	};
+	ATUIShowConfirm(std::move(options));
+	return true;
 }
 
 void ATUIBootWithProfile(const char *utf8path, uint32 profile) {
@@ -687,7 +725,8 @@ void ATUIPollDeferredActions() {
 					// path actually being read.  See disk_state.h for the full
 					// rationale.
 
-					mctx.mWriteMode = g_ATOptions.mDefaultWriteMode;
+					mctx.mWriteMode = a.mbWriteModeOverride
+						? a.mWriteMode : g_ATOptions.mDefaultWriteMode;
 					VDStringW resolvedPath = memoryProgram ? a.path :
 						ATResolveDiskMount(a.path.c_str(), mctx.mWriteMode);
 
@@ -885,9 +924,15 @@ void ATUIPollDeferredActions() {
 					// Executables have no mounted-media object retaining their
 					// path. Keep UI loads consistent with command-line loads so
 					// per-game checkpoints can identify this session too.
+					// Keep the selected member when the load resolved a ZIP.
+					// For writable disks the library still uses the source,
+					// never the disk_state working path.
+					const VDStringW& bootSource = !wcsncmp(
+						mctx.mOriginalPath.c_str(), L"zip://", 6)
+						? mctx.mOriginalPath : a.path;
 					if (ctx.mLoadType != kATImageType_SaveState
 						&& ctx.mLoadType != kATImageType_SaveState2)
-						ATSetLastBootMediaPathSDL3(a.path);
+						ATSetLastBootMediaPathSDL3(bootSource);
 					// URL downloads finish asynchronously while a gaming file
 					// browser may still be open. Return to the emulated display
 					// only after the image has actually loaded successfully.
@@ -914,7 +959,7 @@ void ATUIPollDeferredActions() {
 					// succeeded, so a file that failed to load no longer
 					// gets an entry.
 					if (a.type == kATDeferred_BootImage && !a.path.empty())
-						GameBrowser_OnBootedGame(a.path);
+						GameBrowser_OnBootedGame(bootSource);
 
 					// Save state loads suppress cold reset (matches Windows)
 					if (ctx.mLoadType == kATImageType_SaveState || ctx.mLoadType == kATImageType_SaveState2)

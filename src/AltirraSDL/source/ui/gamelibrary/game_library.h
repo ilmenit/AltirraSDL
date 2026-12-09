@@ -165,6 +165,9 @@ GameMediaType ClassifyExtension(const wchar_t *ext);
 bool IsSupportedGameExtension(const wchar_t *name);
 bool IsSupportedImageExtension(const wchar_t *name);
 bool IsArchiveExtension(const wchar_t *name);
+bool ATGameMediaSourceAvailable(const wchar_t *path);
+bool ATClassifyGameLibrarySource(const VDStringW& path, GameSource& source);
+VDStringA ATGameLibrarySourceLabel(const GameSource& source);
 VDStringW ExtractCanonicalName(const VDStringW &baseNameNoExt);
 VDStringW CleanDisplayName(const VDStringW &name);
 VDStringW BuildVariantLabel(const VDStringW &baseNameNoExt,
@@ -208,6 +211,7 @@ public:
 	//
 	// Returns false when the index is out of range.
 	bool RemoveEntry(size_t entryIndex);
+	bool RemoveVariant(const VDStringW& path);
 
 	// True when a later scan would find this entry's files again — that
 	// is, when they live inside a folder or archive source rather than
@@ -309,6 +313,7 @@ private:
 	void DisambiguateNames(std::vector<GameEntry> &entries);
 	void MatchArt(std::vector<GameEntry> &entries,
 		const std::vector<VDStringW> &imagePaths);
+	void KeepUnavailableEntries(std::vector<GameEntry>& scanned) const;
 	void MergePlayHistory(std::vector<GameEntry> &newEntries,
 		const std::vector<GameEntry> &oldEntries);
 

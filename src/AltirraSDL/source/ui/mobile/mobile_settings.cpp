@@ -20,6 +20,9 @@
 #include <at/atio/image.h>
 
 #include "app/nightly_update.h"
+#ifdef __ANDROID__
+#include "app/ui_file_dialog_sdl3.h"
+#endif
 #include "ui_mobile.h"
 #include "ui_main.h"
 #include "touch_controls.h"
@@ -60,6 +63,42 @@
 #include <SDL3_image/SDL_image.h>
 #endif
 #include <at/atcore/md5.h>
+
+#ifdef __ANDROID__
+extern SDL_Window *g_pWindow;
+
+static void AddAndroidLibraryFile(void *, const char *const *files, int) {
+	auto *library = GetGameLibrary();
+	if (!library || !files || !files[0])
+		return;
+
+	const VDStringW path = VDTextU8ToW(ATUISelectedMediaPath(files[0]));
+	GameSource source;
+	if (path.empty() || !ATClassifyGameLibrarySource(path, source)) {
+		ATTouchPushToast("Choose a supported Atari game or archive.",
+			ATTouchToastSeverity::Warning);
+		return;
+	}
+
+	auto sources = library->GetSources();
+	if (std::any_of(sources.begin(), sources.end(), [&](const GameSource& existing) {
+		return existing.mPath == path;
+	})) {
+		// Picking the same document can renew its access grant.
+		library->StartScan();
+		return;
+	}
+
+	library->CancelScan();
+	sources.push_back(std::move(source));
+	library->SetSources(std::move(sources));
+	library->SaveSettingsToRegistry();
+	library->StartScan();
+	GameBrowser_Invalidate();
+	extern void ATRegistryFlushToDisk();
+	ATRegistryFlushToDisk();
+}
+#endif
 
 extern ATSimulator g_sim;
 extern VDStringA ATGetConfigDir();
@@ -1294,7 +1333,7 @@ void RenderSettings(ATSimulator &sim, ATUIState &uiState,
 						continue;
 
 					ImGui::PushID(i);
-					VDStringA pathU8 = VDTextWToU8(sources[i].mPath);
+					VDStringA pathU8 = ATGameLibrarySourceLabel(sources[i]);
 					float rowH = dp(44.0f);
 					ImVec2 cursor = ImGui::GetCursorScreenPos();
 					float availW = ImGui::GetContentRegionAvail().x;
@@ -1376,7 +1415,7 @@ void RenderSettings(ATSimulator &sim, ATUIState &uiState,
 						continue;
 
 					ImGui::PushID(1000 + i);
-					VDStringA pathU8 = VDTextWToU8(sources[i].mPath);
+					VDStringA pathU8 = ATGameLibrarySourceLabel(sources[i]);
 					float rowH = dp(44.0f);
 					ImVec2 cursor = ImGui::GetCursorScreenPos();
 					float availW = ImGui::GetContentRegionAvail().x;
@@ -1472,6 +1511,15 @@ void RenderSettings(ATSimulator &sim, ATUIState &uiState,
 			ImGui::Spacing();
 			ATTouchSection("Game Files");
 
+#ifdef __ANDROID__
+			if (ATTouchButton("Add Game File", ImVec2(-1, dp(44.0f)),
+				ATTouchButtonStyle::Accent, ICON_MD_FOLDER_OPEN)) {
+				const SDL_DialogFileFilter filter{"Game file or archive", "*"};
+				ATUIShowOpenFileDialog('glig', AddAndroidLibraryFile,
+					nullptr, g_pWindow, &filter, 1, false);
+			}
+#endif
+
 			if (lib) {
 				auto sources = lib->GetSources();
 				for (int i = 0; i < (int)sources.size(); ++i) {
@@ -1479,7 +1527,7 @@ void RenderSettings(ATSimulator &sim, ATUIState &uiState,
 						continue;
 
 					ImGui::PushID(2000 + i);
-					VDStringA pathU8 = VDTextWToU8(sources[i].mPath);
+					VDStringA pathU8 = ATGameLibrarySourceLabel(sources[i]);
 					float rowH = dp(44.0f);
 					ImVec2 cursor = ImGui::GetCursorScreenPos();
 					float availW = ImGui::GetContentRegionAvail().x;

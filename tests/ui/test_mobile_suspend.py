@@ -74,8 +74,6 @@ def test_executable_suspend_survives_process_loss(suspend_environment, paused):
     finally:
         first.stop()
 
-    # A running XEX is in emulated RAM. Restoring it should not need the file.
-    image.unlink()
     second = launch(executable)
     try:
         # A new process has no XEX mounted and no in-memory boot identity.
@@ -88,6 +86,41 @@ def test_executable_suspend_survives_process_loss(suspend_environment, paused):
         assert state["mobile"]["currentScreen"] == 0
         assert state["sim"]["paused"] is paused
         assert state["sim"]["running"] is (not paused)
+    finally:
+        second.stop()
+
+
+@pytest.mark.parametrize("archived", [False, True])
+def test_deleted_source_skips_automatic_resume_and_keeps_checkpoint(suspend_environment, archived):
+    executable, image = suspend_environment
+    boot_path = image
+    if archived:
+        boot_path = image.with_suffix(".zip")
+        with zipfile.ZipFile(boot_path, "w") as archive:
+            archive.write(image, arcname=image.name)
+    first = launch(executable)
+    try:
+        boot_game(first, boot_path)
+        first.send("suspend_state save")
+        slot = Path(first.send("suspend_state path")["path"])
+        checkpoint = slot.read_bytes()
+        first._proc.kill()
+        first._proc.wait(timeout=5)
+    finally:
+        first.stop()
+
+    if archived:
+        # Keep the archive but remove the selected member.
+        with zipfile.ZipFile(boot_path, "w") as archive:
+            archive.writestr("readme.txt", "No game remains in this archive.")
+    else:
+        image.unlink()
+    second = launch(executable)
+    try:
+        second.send("mobile_screen browser")
+        assert not second.send("suspend_state restore")["restored"]
+        assert not second.query_state()["state"]["mobile"]["gameLoaded"]
+        assert slot.read_bytes() == checkpoint
     finally:
         second.stop()
 

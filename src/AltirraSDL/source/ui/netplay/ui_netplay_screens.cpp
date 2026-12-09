@@ -1730,7 +1730,7 @@ bool          s_mobileAddConfigSeeded = false;
 
 void MobileAddOfferFileCallback(void*, const char * const *filelist, int) {
 	if (!filelist || !filelist[0]) return;
-	VDStringW p = VDTextU8ToW(filelist[0], -1);
+	VDStringW p = VDTextU8ToW(ATUISelectedMediaPath(filelist[0]));
 	if (p.empty()) return;
 	const wchar_t *last = nullptr;
 	for (const wchar_t *q = p.c_str(); *q; ++q)
@@ -2834,6 +2834,10 @@ void RenderLibraryPicker() {
 		if (vc) committed = true;
 	}
 
+	if (committed && ATUIConfirmUnavailableGame(resPath)) {
+		s_libPickVariantEntry = -1;
+		committed = false;
+	}
 	if (committed) {
 		VDStringA pU8 = VDTextWToU8(resPath);
 		VDStringA nU8 = VDTextWToU8(resDisplay);

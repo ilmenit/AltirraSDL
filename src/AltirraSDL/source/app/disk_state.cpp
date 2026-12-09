@@ -33,6 +33,9 @@
 #include <SDL3/SDL_iostream.h>
 
 #include <vd2/system/VDString.h>
+#ifdef __ANDROID__
+#include <vd2/system/androiddocument.h>
+#endif
 #include <vd2/system/filesys.h>     // VDFileSplitExtRightSpan, VDDoesPathExist
 #include <vd2/system/text.h>        // VDTextWToU8 / VDTextU8ToW
 
@@ -401,6 +404,12 @@ VDStringW ATResolveDiskMount(const wchar_t *sourcePath,
 {
 	if (!sourcePath || !*sourcePath)
 		return VDStringW();
+
+#ifdef __ANDROID__
+	// Document grants give the VFS a read-only view of the original.
+	if (VDIsAndroidDocumentPath(sourcePath))
+		return VDStringW(sourcePath);
+#endif
 
 	// Idempotency:  the caller may have handed us a path that's
 	// already inside `disk_state/<sha>/` because the disk emulator

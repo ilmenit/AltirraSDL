@@ -20,6 +20,9 @@
 //	archive for details.
 
 #include <stdafx.h>
+#if defined(__ANDROID__) && !defined(ALTIRRA_LIBRETRO_NO_SDL3)
+#include <vd2/system/androiddocument.h>
+#endif
 #include <vd2/system/file.h>
 #include <vd2/system/filesys.h>
 #include <vd2/system/hash.h>
@@ -271,6 +274,16 @@ ATVFSProtocol ATParseVFSPath(const wchar_t *s, VDStringW& basePath, VDStringW& s
 
 ATVFSParsedPath ATParseVFSPath(const wchar_t *s) {
 	ATVFSParsedPath parsedPath;
+
+#if defined(__ANDROID__) && !defined(ALTIRRA_LIBRETRO_NO_SDL3)
+	// Preserve Android documents as opaque filesystem references instead
+	// of normalizing delimiters in a provider URI or its display name.
+	if (VDIsAndroidDocumentPath(s)) {
+		parsedPath.mProtocol = kATVFSProtocol_File;
+		parsedPath.mBasePath = s;
+		return parsedPath;
+	}
+#endif
 
 	// check for a protocol
 	const wchar_t *colon = wcschr(s, ':');
@@ -530,18 +543,29 @@ public:
 	{
 		mpStream = &mFileStream;
 		mFileName = VDFileSplitPath(path);
+#if defined(__ANDROID__) && !defined(ALTIRRA_LIBRETRO_NO_SDL3)
+		mbAndroidDocument = VDIsAndroidDocumentPath(path);
+#endif
 	}
 
 	bool IsSourceReadOnly() const override {
-		return (mFileStream.getAttributes() & kVDFileAttr_ReadOnly) != 0;
+		return IsSourceAlwaysReadOnly()
+			|| (mFileStream.getAttributes() & kVDFileAttr_ReadOnly) != 0;
 	}
 
 	bool IsSourceAlwaysReadOnly() const override {
+#if defined(__ANDROID__) && !defined(ALTIRRA_LIBRETRO_NO_SDL3)
+		return mbAndroidDocument;
+#else
 		return false;
+#endif
 	}
 
 private:
 	VDFileStream mFileStream;
+#if defined(__ANDROID__) && !defined(ALTIRRA_LIBRETRO_NO_SDL3)
+	bool mbAndroidDocument = false;
+#endif
 };
 
 class ATVFSFileViewGZip : public ATVFSReadOnlyFileView {
@@ -700,6 +724,11 @@ vdrefptr<ATVFSFileView> ATVFSOpenFileView(const wchar_t *vfsPath, const ATVFSPar
 		switch(parsedPath.mProtocol) {
 			case kATVFSProtocol_File:
 				view = new ATVFSFileViewDirect(parsedPath.mBasePath.c_str(), write, update);
+#if defined(__ANDROID__) && !defined(ALTIRRA_LIBRETRO_NO_SDL3)
+				// A grant to one document does not name or grant access to siblings.
+				if (VDIsAndroidDocumentPath(parsedPath.mBasePath.c_str()))
+					break;
+#endif
 				view->SetTryOpenSibling(
 					[baseDir = VDFileSplitPathLeft(parsedPath.mBasePath)](const wchar_t *name) -> vdrefptr<ATVFSFileView> {
 						VDFileStream f;

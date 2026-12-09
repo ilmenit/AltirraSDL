@@ -157,12 +157,16 @@ static void ATClearMRU() {
 
 static void BootImageCallback(void *, const char * const *filelist, int) {
 	if (!filelist || !filelist[0] || !*filelist[0]) return;
-	ATUIPushDeferred(kATDeferred_BootImage, filelist[0]);
+	const VDStringA path = ATUISelectedMediaPath(filelist[0]);
+	if (!path.empty())
+		ATUIPushDeferred(kATDeferred_BootImage, path.c_str());
 }
 
 static void OpenImageCallback(void *, const char * const *filelist, int) {
 	if (!filelist || !filelist[0] || !*filelist[0]) return;
-	ATUIPushDeferred(kATDeferred_OpenImage, filelist[0]);
+	const VDStringA path = ATUISelectedMediaPath(filelist[0]);
+	if (!path.empty())
+		ATUIPushDeferred(kATDeferred_OpenImage, path.c_str());
 }
 
 static void CartridgeAttachCallback(void *, const char * const *filelist, int) {

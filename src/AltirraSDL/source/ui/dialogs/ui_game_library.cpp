@@ -71,8 +71,9 @@ void AddFolderCallback(void *, const char * const *filelist, int) {
 
 void AddFileCallback(void *, const char * const *filelist, int) {
 	if (!filelist || !filelist[0]) return;
+	const auto path = ATUISelectedMediaPath(filelist[0]);
 	std::lock_guard<std::mutex> lock(g_pendingMutex);
-	g_pendingAddFile = filelist[0];
+	g_pendingAddFile.assign(path.c_str(), path.size());
 }
 
 // Extensions accepted by Add File/Archive — supported games + archives.
@@ -192,6 +193,8 @@ void BootVariant(ATGameLibrary &lib, size_t entryIdx, size_t variantIdx) {
 	if (variantIdx >= entries[entryIdx].mVariants.size()) return;
 
 	const auto &var = entries[entryIdx].mVariants[variantIdx];
+	if (ATUIConfirmUnavailableGame(var.mPath))
+		return;
 	VDStringA pathU8 = VDTextWToU8(var.mPath);
 	const uint32 profile = entries[entryIdx].mLaunchProfileId;
 	ATUIBootWithProfile(pathU8.c_str(), profile);
@@ -201,33 +204,6 @@ void BootVariant(ATGameLibrary &lib, size_t entryIdx, size_t variantIdx) {
 		return;
 	lib.RecordPlay(entryIdx);
 	g_pendingClose = true;
-}
-
-// Classify a freshly picked "Add File/Archive" path into the matching
-// GameSource flavour.  Archives (.zip/.atz/.arc/.gz) get mbIsArchive;
-// everything else gets mbIsFile (same as AddBootedGame's persistence
-// path).  Returns false if the extension isn't recognized at all.
-bool ClassifyAddFile(const VDStringW &path, GameSource &out) {
-	// Extract the extension.
-	const wchar_t *name = path.c_str();
-	const wchar_t *slash = nullptr;
-	for (const wchar_t *p = name; *p; ++p)
-		if (*p == L'/' || *p == L'\\') slash = p;
-	const wchar_t *base = slash ? slash + 1 : name;
-
-	out.mPath = path;
-	out.mbIsArchive = false;
-	out.mbIsFile = false;
-
-	if (IsArchiveExtension(base)) {
-		out.mbIsArchive = true;
-		return true;
-	}
-	if (IsSupportedGameExtension(base)) {
-		out.mbIsFile = true;
-		return true;
-	}
-	return false;
 }
 
 bool BeginLibraryTab(const char* label) {
@@ -864,7 +840,7 @@ void RenderTabSources(ATGameLibrary &lib, SDL_Window *window) {
 			ImGui::PushID((int)i);
 
 			ImGui::TableSetColumnIndex(0);
-			VDStringA pathU8 = VDTextWToU8(srcRef[i].mPath);
+			VDStringA pathU8 = ATGameLibrarySourceLabel(srcRef[i]);
 			ImGui::TextUnformatted(pathU8.c_str());
 
 			ImGui::TableSetColumnIndex(1);
@@ -1097,7 +1073,7 @@ void DrainPendingPicks(ATGameLibrary &lib) {
 	if (!addFile.empty()) {
 		VDStringW wpath = VDTextU8ToW(addFile.c_str(), -1);
 		GameSource src;
-		if (ClassifyAddFile(wpath, src)) {
+		if (ATClassifyGameLibrarySource(wpath, src)) {
 			auto sources = lib.GetSources();
 			bool dup = false;
 			for (const auto &s : sources)

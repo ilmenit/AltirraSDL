@@ -82,6 +82,10 @@ else()
     )
 endif()
 
+if(ANDROID AND NOT ALTIRRA_LIBRETRO_NO_SDL3)
+    list(APPEND SYSTEM_PLATFORM_SOURCES source/androiddocument_sdl3.cpp)
+endif()
+
 add_library(system STATIC ${SYSTEM_COMMON_SOURCES} ${SYSTEM_PLATFORM_SOURCES})
 
 target_include_directories(system

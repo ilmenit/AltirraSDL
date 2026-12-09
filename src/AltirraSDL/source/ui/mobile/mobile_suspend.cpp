@@ -16,6 +16,7 @@
 #include <vd2/system/text.h>
 #include <vd2/system/registry.h>
 #include <at/atcore/media.h>
+#include "ui/gamelibrary/game_library.h"
 #include <at/atio/image.h>
 
 #include "ui_mobile.h"
@@ -125,6 +126,11 @@ bool ATMobileUI_RestoreSuspendState(ATSimulator &sim,
 	}
 	if (!VDDoesPathExist(path.c_str()))
 		return false;
+	if (!ATGameMediaSourceAvailable(bootPath.c_str())) {
+		SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+			"Altirra: skipping session restore because the source is unavailable");
+		return false;
+	}
 
 	try {
 		ATImageLoadContext ctx{};

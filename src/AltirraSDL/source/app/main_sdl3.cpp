@@ -3229,7 +3229,7 @@ int main(int argc, char *argv[]) {
 		}
 #endif
 
-		// Android can finish importing before SDL's event queue exists.
+		// Android can resolve an Open with request before SDL's event queue exists.
 		// Transfer one request at a time to the regular boot handler.
 #ifdef __ANDROID__
 		if (!g_appSuspended) {
@@ -3246,7 +3246,7 @@ int main(int argc, char *argv[]) {
 						ATTouchToastSeverity::Warning);
 #endif
 				} else {
-					ATUIPushDeferred(kATDeferred_BootImage, path.c_str());
+					ATUIBootAndroidMedia(path.c_str());
 				}
 			}
 		}
