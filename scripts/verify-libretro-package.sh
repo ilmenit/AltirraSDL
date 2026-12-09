@@ -49,9 +49,14 @@ case "$ARCHIVE" in
         tar -xzf "$ARCHIVE" -C "$TMP_DIR"
         ;;
     *.zip)
-        command -v unzip >/dev/null 2>&1 \
-            || fail "unzip not found; cannot verify zip package"
-        unzip -q "$ARCHIVE" -d "$TMP_DIR"
+        if command -v unzip >/dev/null 2>&1; then
+            unzip -q "$ARCHIVE" -d "$TMP_DIR"
+        else
+            command -v cmake >/dev/null 2>&1 \
+                || fail "unzip or CMake is required to verify a zip package"
+            archive_path="$(cd "$(dirname "$ARCHIVE")" && pwd)/$(basename "$ARCHIVE")"
+            (cd "$TMP_DIR" && cmake -E tar xf "$archive_path")
+        fi
         ;;
     *)
         fail "unsupported package extension: $ARCHIVE"
