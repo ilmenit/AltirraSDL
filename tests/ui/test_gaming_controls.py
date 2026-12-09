@@ -73,6 +73,42 @@ def pane(emu, name):
                  if name in window["name"]), None)
 
 
+@pytest.mark.parametrize("cache_name", ["gamelibrary.json", "gamelibrary.json.bak"])
+def test_library_cache_loads_tagged_filename(request, monkeypatch, tmp_path, cache_name):
+    profile = tmp_path / "altirra"
+    profile.mkdir()
+    game = tmp_path / "Tagged Game (PAL, v2).xex"
+    game.write_bytes(b"\xff\xff\x00\x20\x02\x20\x4c\x00\x20")
+    (profile / "settings.ini").write_text(
+        '[User\\AltirraSDL]\n"ShownSetupWizard" = 1\n'
+        '[User\\AltirraSDL\\Mobile]\n"FirstRunComplete" = 1\n'
+        '[User\\AltirraSDL\\GameLibrary]\n"SourceCount" = 1\n'
+        f'"Source0.Path" = "{game.as_posix()}"\n"Source0.IsFile" = 1\n'
+        '[User\\AltirraSDL\\Metadata]\n"FirstRunNudgeShown" = 1\n'
+    )
+    (profile / cache_name).write_text(json.dumps({
+        "version": 3,
+        "games": [{
+            "displayName": "Tagged Game",
+            "playCount": 7,
+            "meta": {"status": "useredited", "title": "Saved Game Title"},
+            "variants": [{"path": str(game), "type": "executable",
+                          "fileSize": game.stat().st_size}],
+        }],
+    }))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+
+    with AltirraTestHarness(executable=request.config.getoption("--emu-path"),
+                            extra_args=["--ui-mode", "gaming"]) as harness:
+        harness.send("mobile_screen browser")
+        wait_for(harness, lambda: harness.find_item("##gamePreview_", "Play##preview"))
+        harness.click("##gamePreview_", "Play##preview")
+        wait_for(harness, lambda: mobile(harness)["gameLoaded"])
+        cache = json.loads((profile / "gamelibrary.json").read_text())
+        assert cache["games"][0]["playCount"] > 7
+        assert cache["games"][0]["meta"]["title"] == "Saved Game Title"
+
+
 @pytest.mark.parametrize("width,height",
                          [(1280, 720), (640, 360), (480, 260), (480, 854)])
 def test_details_split_full_safe_area(emu, width, height):
