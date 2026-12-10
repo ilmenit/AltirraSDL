@@ -94,6 +94,43 @@ elseif(ALTIRRA_FETCH_FFMPEG)
         RANLIB=${CMAKE_RANLIB}
     )
 
+    if(APPLE)
+        # x264 and FFmpeg run their own configure scripts, so they do not
+        # get the -isysroot and -mmacosx-version-min that CMake adds to its
+        # own compile lines.  CMAKE_C_COMPILER is the real toolchain binary,
+        # not the /usr/bin/cc xcrun shim, and Command Line Tools 27.2 clang
+        # has no default SDK when invoked that way: every link test fails
+        # with "ld: library 'System' not found" and x264 stops with "No
+        # working C compiler found".  Pass the same SDK and deployment
+        # target through the environment, which clang reads when no
+        # explicit flags are given.
+        set(_ALTIRRA_APPLE_SDKROOT "${CMAKE_OSX_SYSROOT}")
+        if(NOT IS_ABSOLUTE "${_ALTIRRA_APPLE_SDKROOT}")
+            set(_ALTIRRA_APPLE_SDK_NAME macosx)
+            if(CMAKE_OSX_SYSROOT)
+                set(_ALTIRRA_APPLE_SDK_NAME "${CMAKE_OSX_SYSROOT}")
+            endif()
+            execute_process(
+                COMMAND xcrun --sdk "${_ALTIRRA_APPLE_SDK_NAME}" --show-sdk-path
+                OUTPUT_VARIABLE _ALTIRRA_APPLE_SDKROOT
+                OUTPUT_STRIP_TRAILING_WHITESPACE
+                RESULT_VARIABLE _ALTIRRA_APPLE_SDKROOT_RESULT
+                ERROR_QUIET)
+            if(NOT _ALTIRRA_APPLE_SDKROOT_RESULT EQUAL 0)
+                message(FATAL_ERROR
+                    "Could not locate the macOS SDK for the bundled x264/FFmpeg build "
+                    "(xcrun --sdk ${_ALTIRRA_APPLE_SDK_NAME} --show-sdk-path failed).\n"
+                    "Install the Xcode Command Line Tools (xcode-select --install) or "
+                    "set CMAKE_OSX_SYSROOT to an SDK path.")
+            endif()
+        endif()
+        list(APPEND _ALTIRRA_COMMON_ENV "SDKROOT=${_ALTIRRA_APPLE_SDKROOT}")
+        if(CMAKE_OSX_DEPLOYMENT_TARGET)
+            list(APPEND _ALTIRRA_COMMON_ENV
+                "MACOSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}")
+        endif()
+    endif()
+
     set(_ALTIRRA_X264_CONFIGURE
         --prefix=${_ALTIRRA_X264_PREFIX}
         --enable-static
