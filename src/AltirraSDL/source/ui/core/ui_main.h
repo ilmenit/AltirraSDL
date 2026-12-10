@@ -242,7 +242,8 @@ void ATUIConfirmDiscardStorage(uint32 storageMask, std::function<void()> proceed
 // default resolution logic — identical to ATUIPushDeferred(kATDeferred_
 // AttachDisk, path, drive), which the menu-driven File > Mount path uses.
 void ATUIPushDeferredMount(const char *utf8path, int drive, const ATMediaWriteMode *writeMode);
-void ATUIBootWithProfile(const char *utf8path, uint32 profile);
+void ATUIBootWithProfile(const char *utf8path, uint32 profile,
+	bool closeGameLibrary = false);
 // Returns true when the unavailable source was handled by a library prompt.
 bool ATUIConfirmUnavailableGame(const VDStringW& path);
 #ifdef __ANDROID__

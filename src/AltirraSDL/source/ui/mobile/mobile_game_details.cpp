@@ -55,6 +55,7 @@ namespace {
 
 // Index of the entry the sheet is showing.  -1 closes it.
 int  s_detailsEntry = -1;
+VDStringW s_detailsPath;
 // One-shot: put initial gamepad focus on the primary action so a user
 // arriving with a controller can press A immediately rather than
 // D-padding down past the artwork first.
@@ -63,7 +64,15 @@ bool s_focusPlay = false;
 }  // namespace
 
 void GameDetails_Open(int entryIndex) {
+	auto *library = GetGameLibrary();
+	if (!library || entryIndex < 0
+		|| (size_t)entryIndex >= library->GetEntries().size())
+		return;
+	const auto& variants = library->GetEntries()[entryIndex].mVariants;
+	if (variants.empty())
+		return;
 	s_detailsEntry = entryIndex;
+	s_detailsPath = variants.front().mPath;
 	s_focusPlay = true;
 }
 
@@ -73,6 +82,7 @@ int GameDetails_GetEntry() {
 
 void GameDetails_Close() {
 	s_detailsEntry = -1;
+	s_detailsPath.clear();
 }
 
 void RenderGameDetails(ATSimulator &sim, ATUIState &uiState,
@@ -89,6 +99,11 @@ void RenderGameDetails(ATSimulator &sim, ATUIState &uiState,
 	ATGameLibrary &lib = *libp;
 
 	auto &entries = lib.GetEntries();
+	if (s_detailsEntry >= 0 && ((size_t)s_detailsEntry >= entries.size()
+		|| entries[s_detailsEntry].mVariants.empty()
+		|| entries[s_detailsEntry].mVariants.front().mPath != s_detailsPath))
+		s_detailsEntry = lib.FindEntryByVariantPath(s_detailsPath);
+
 	if (s_detailsEntry < 0 || (size_t)s_detailsEntry >= entries.size()) {
 		GameDetails_Close();
 		mobileState.currentScreen = ATMobileUIScreen::GameBrowser;
@@ -319,12 +334,15 @@ void RenderGameDetails(ATSimulator &sim, ATUIState &uiState,
 					"rescan will find it again. Remove that folder under "
 					"Settings > Game Library to keep it out for good.";
 			}
+			const VDStringW variantPath = entry.mVariants.front().mPath;
 			ShowConfirmDialog("Remove from library", body.c_str(),
-				[entryIdx]() {
+				[variantPath]() {
 					ATGameLibrary *l = GetGameLibrary();
 					if (!l)
 						return;
-					l->RemoveEntry((size_t)entryIdx);
+					const int index = l->FindEntryByVariantPath(variantPath);
+					if (index < 0 || !l->RemoveEntry((size_t)index))
+						return;
 					GameBrowser_Invalidate();
 					// The sheet was showing that entry; there is nothing
 					// left to show, so fall back to the browser.
@@ -385,8 +403,8 @@ void RenderGameDetails(ATSimulator &sim, ATUIState &uiState,
 			ATTouchButtonStyle::Accent, ICON_MD_PLAY_ARROW))
 		{
 			const int entryIdx = s_detailsEntry;
-			GameDetails_Close();
 			if (entry.mVariants.size() > 1) {
+				GameDetails_Close();
 				mobileState.currentScreen = ATMobileUIScreen::GameBrowser;
 				GameBrowser_ShowVariantPickerForBoot(entryIdx);
 			} else {

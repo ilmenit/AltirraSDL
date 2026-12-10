@@ -105,7 +105,7 @@ def test_library_cache_loads_tagged_filename(request, monkeypatch, tmp_path, cac
         harness.click("##gamePreview_", "Play##preview")
         wait_for(harness, lambda: mobile(harness)["gameLoaded"])
         cache = json.loads((profile / "gamelibrary.json").read_text())
-        assert cache["games"][0]["playCount"] > 7
+        assert cache["games"][0]["playCount"] == 8
         assert cache["games"][0]["meta"]["title"] == "Saved Game Title"
 
 
@@ -124,6 +124,22 @@ def test_missing_library_game_can_be_kept_or_removed(emu, tmp_path):
         paths = {v["path"] for e in cache["games"] for v in e["variants"]}
         assert (str(game) in paths) == (action == "Keep in Library")
         assert not mobile(emu)["gameLoaded"]
+
+
+def test_failed_library_boot_does_not_count_as_played(emu, tmp_path):
+    profile = tmp_path / "config" / "altirra"
+    game = tmp_path / "games" / "Test Game 00.xex"
+    wait_for(emu, lambda: emu.find_item("##gamePreview_", "Play##preview"))
+    game.write_bytes(b"")
+
+    emu.click("##gamePreview_", "Play##preview")
+    emu.wait_frames(10)
+    assert not mobile(emu)["gameLoaded"]
+    assert pane(emu, "##GameBrowser")
+    cache = json.loads((profile / "gamelibrary.json").read_text())
+    entry = next(e for e in cache["games"]
+                 if any(v["path"] == str(game) for v in e["variants"]))
+    assert entry["playCount"] == 0
 
 
 @pytest.mark.parametrize("width,height",

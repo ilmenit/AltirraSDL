@@ -94,7 +94,6 @@ int                 g_sortColumn       = 0;     // 0 Name 1 Type 2 LastPlayed 3 
 bool                g_sortDescending   = false;
 bool                g_openVariantPopup = false;
 bool                g_openClearLibPopup = false;
-bool                g_pendingClose     = false; // request dialog dismiss after a successful boot
 size_t              g_variantEntryIdx  = 0;
 
 // Filtered + sorted row order, rebuilt inside the table each frame and
@@ -183,27 +182,15 @@ void CommitSources(ATGameLibrary &lib, std::vector<GameSource> sources,
 	ATRegistryFlushToDisk();
 }
 
-// Boot a single variant path.  Pushes the shared deferred action so the
-// main loop does the actual Load + ColdReset + Resume (same path that
-// "Boot Image..." and the Gaming Mode browser take).  Sets the pending-
-// close flag so the caller dismisses the dialog after dispatch.
+// The deferred boot closes the library only after a successful load.
 void BootVariant(ATGameLibrary &lib, size_t entryIdx, size_t variantIdx) {
 	const auto &entries = lib.GetEntries();
-	if (entryIdx >= entries.size())                return;
-	if (variantIdx >= entries[entryIdx].mVariants.size()) return;
+	if (entryIdx >= entries.size()) return;
+	const auto& entry = entries[entryIdx];
+	if (variantIdx >= entry.mVariants.size()) return;
 
-	const auto &var = entries[entryIdx].mVariants[variantIdx];
-	if (ATUIConfirmUnavailableGame(var.mPath))
-		return;
-	VDStringA pathU8 = VDTextWToU8(var.mPath);
-	const uint32 profile = entries[entryIdx].mLaunchProfileId;
-	ATUIBootWithProfile(pathU8.c_str(), profile);
-	// The deferred action reports the error on the main thread. Keep the
-	// library open and do not record a play for a missing assigned setup.
-	if (profile != kATProfileId_Invalid && !ATSettingsIsValidProfile(profile))
-		return;
-	lib.RecordPlay(entryIdx);
-	g_pendingClose = true;
+	const VDStringA path = VDTextWToU8(entry.mVariants[variantIdx].mPath);
+	ATUIBootWithProfile(path.c_str(), entry.mLaunchProfileId, true);
 }
 
 bool BeginLibraryTab(const char* label) {
@@ -1165,11 +1152,4 @@ void ATUIRenderGameLibrary(ATSimulator & /*sim*/, ATUIState &state, SDL_Window *
 
 	ImGui::End();
 
-	// A successful boot closes the dialog so the user sees the running
-	// game.  Mirrors the Gaming-Mode browser, which navigates back to the
-	// emulator screen after dispatch.
-	if (g_pendingClose) {
-		state.showGameLibrary = false;
-		g_pendingClose = false;
-	}
 }

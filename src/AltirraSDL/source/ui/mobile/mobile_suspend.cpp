@@ -35,17 +35,13 @@ constexpr const char *kSuspendPath = "Suspend state path";
 constexpr const char *kSuspendMedia = "Suspend media path";
 constexpr const char *kSuspendPaused = "Suspend paused";
 
-void ClearSuspendRecord(const VDStringW& path, bool clearAny = false) {
+void ClearSuspendRecord() {
 	VDRegistryAppKey key(kSuspendKey, true);
-	VDStringW recordedPath;
-	if (key.getString(kSuspendPath, recordedPath)
-		&& (clearAny || recordedPath == path))
-	{
-		key.removeValue(kSuspendPath);
-		key.removeValue(kSuspendMedia);
-		key.removeValue(kSuspendPaused);
-		ATRegistryFlushToDisk();
-	}
+	if (!key.removeValue(kSuspendPath))
+		return;
+	key.removeValue(kSuspendMedia);
+	key.removeValue(kSuspendPaused);
+	ATRegistryFlushToDisk();
 }
 
 } // namespace
@@ -146,15 +142,13 @@ bool ATMobileUI_RestoreSuspendState(ATSimulator &sim,
 			return true;
 		}
 	} catch (const MyError &e) {
+		// Loading can fail when a mounted document loses access. Keep the
+		// checkpoint so the user can regrant access and retry.
 		VDStringA u8 = VDTextWToU8(path);
 		fprintf(stderr, "[mobile] LoadState(%s) failed: %s\n",
 			u8.c_str(), e.c_str());
-		VDRemoveFile(path.c_str());
-		ClearSuspendRecord(path);
 	} catch (...) {
 		fprintf(stderr, "[mobile] LoadState threw unknown exception\n");
-		VDRemoveFile(path.c_str());
-		ClearSuspendRecord(path);
 	}
 	return false;
 }
@@ -165,5 +159,5 @@ void ATMobileUI_ClearSuspendState() {
 		VDRemoveFile(path.c_str());
 	// "Exit without saving" must not revive another game's older recovery
 	// pointer. Its per-game quicksave remains available for manual loading.
-	ClearSuspendRecord(path, true);
+	ClearSuspendRecord();
 }

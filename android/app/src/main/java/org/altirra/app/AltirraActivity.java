@@ -73,7 +73,7 @@ public class AltirraActivity extends SDLActivity {
         }
         super.onCreate(state);
         if (hasLaunchMedia && !mBrokenLibraries) {
-            openMedia(media, launch.getFlags(), true);
+            openMedia(media, launch.getFlags());
         }
     }
 
@@ -83,7 +83,7 @@ public class AltirraActivity extends SDLActivity {
         Uri media = getMediaUri(intent);
         if (media != null && !mBrokenLibraries) {
             nativeNoteMediaIntent();
-            openMedia(media, intent.getFlags(), false);
+            openMedia(media, intent.getFlags());
         }
     }
 
@@ -106,7 +106,7 @@ public class AltirraActivity extends SDLActivity {
         return uri;
     }
 
-    private void openMedia(Uri uri, int flags, boolean launch) {
+    private void openMedia(Uri uri, int flags) {
         mediaRequests.execute(() -> {
             try {
                 AndroidDocument document = new AndroidDocument(this);
@@ -133,7 +133,6 @@ public class AltirraActivity extends SDLActivity {
             } catch (IOException | RuntimeException exception) {
                 if (Thread.currentThread().isInterrupted()) return;
                 Log.w("AltirraSDL", "Could not read the file sent by Android", exception);
-                if (launch) nativeQueueOpenedMedia(new byte[0]);
                 runOnUiThread(() -> Toast.makeText(this,
                         "Altirra could not open the selected file.", Toast.LENGTH_LONG).show());
             }

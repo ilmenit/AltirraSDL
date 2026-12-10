@@ -96,22 +96,33 @@ final class AndroidDocument {
             if (asset == null) return -1;
             ParcelFileDescriptor descriptor = asset.getParcelFileDescriptor();
             long size = descriptor.getStatSize();
-            if (asset.getStartOffset() == 0 && size >= 0 && asset.getLength() == size) {
+            long length = asset.getLength();
+            if (asset.getStartOffset() == 0 && size >= 0 && length == size
+                    && !descriptor.canDetectErrors()) {
                 return descriptor.detachFd();
             }
 
             // Pipes and slices need a seekable view. Unlink the scratch file
             // while it is still empty so a process kill cannot leave a copy.
             File scratch = File.createTempFile("document-", ".tmp", context.getCacheDir());
-            try (FileOutputStream output = new FileOutputStream(scratch);
-                    ParcelFileDescriptor input = ParcelFileDescriptor.open(
-                            scratch, ParcelFileDescriptor.MODE_READ_ONLY);
-                    InputStream stream = asset.createInputStream()) {
-                if (!scratch.delete()) throw new IOException("Cannot unlink document scratch file");
-                byte[] buffer = new byte[65536];
-                int count;
-                while ((count = stream.read(buffer)) != -1) {
-                    output.write(buffer, 0, count);
+            try (ParcelFileDescriptor input = ParcelFileDescriptor.open(
+                    scratch, ParcelFileDescriptor.MODE_READ_ONLY)) {
+                try (FileOutputStream output = new FileOutputStream(scratch);
+                        InputStream stream = asset.createInputStream()) {
+                    if (!scratch.delete()) {
+                        throw new IOException("Cannot unlink document scratch file");
+                    }
+                    byte[] buffer = new byte[65536];
+                    long copied = 0;
+                    int count;
+                    while ((count = stream.read(buffer)) != -1) {
+                        output.write(buffer, 0, count);
+                        copied += count;
+                    }
+                    descriptor.checkError();
+                    if (length >= 0 && copied != length) {
+                        throw new IOException("Incomplete Android document");
+                    }
                 }
                 return input.detachFd();
             } finally {

@@ -3237,17 +3237,13 @@ int main(int argc, char *argv[]) {
 				ATNightlyNoteInteraction();
 			std::string path;
 			if (ATAndroid_PollOpenedMedia(path)) {
-				if (path.empty()) {
-					if (!g_mobileState.gameLoaded)
-						ATMobileUI_RestoreSuspendState(g_sim, g_mobileState);
 #ifdef ALTIRRA_NETPLAY_ENABLED
-				} else if (ATNetplayGlue::IsSessionEngaged()) {
+				if (ATNetplayGlue::IsSessionEngaged()) {
 					ATTouchPushToast("End the Online Play session to open another game.",
 						ATTouchToastSeverity::Warning);
+				} else
 #endif
-				} else {
 					ATUIBootAndroidMedia(path.c_str());
-				}
 			}
 		}
 #endif

@@ -211,6 +211,7 @@ struct ATDeferredAction {
 	uint32 mProfile = kATProfileId_Invalid;
 	bool discardConfirmed = false;
 	bool profileApplied = false;
+	bool closeGameLibrary = false;
 	std::shared_ptr<ATDeferredLoad> load;
 	// Explicit write mode for bridge mounts and Android Open with.
 	// Other callers use the configured default.
@@ -422,15 +423,18 @@ bool ATUIConfirmUnavailableGame(const VDStringW& path) {
 		if (auto *library = GetGameLibrary(); library && library->RemoveVariant(path))
 			GameBrowser_Invalidate();
 	};
-	ATUIShowConfirm(std::move(options));
+	ShowMediaConfirmation(std::move(options));
 	return true;
 }
 
-void ATUIBootWithProfile(const char *utf8path, uint32 profile) {
+void ATUIBootWithProfile(const char *utf8path, uint32 profile,
+	bool closeGameLibrary)
+{
 	ATDeferredAction action;
 	action.type = kATDeferred_BootImage;
 	action.path = VDTextU8ToW(utf8path, -1);
 	action.mProfile = profile;
+	action.closeGameLibrary = closeGameLibrary;
 	std::lock_guard<std::mutex> lock(g_deferredMutex);
 	g_deferredActions.push_back(std::move(action));
 }
@@ -589,6 +593,10 @@ void ATUIPollDeferredActions() {
 					a.type == kATDeferred_BootImage, a.mProfile);
 				continue;
 			}
+			if (a.type == kATDeferred_BootImage && !a.load
+				&& ATUIConfirmUnavailableGame(a.path))
+				continue;
+
 			uint32 discardMask = 0;
 			int discardUnit = -1;
 			if (a.type == kATDeferred_BootImage || a.type == kATDeferred_BootProgramData)
@@ -960,6 +968,10 @@ void ATUIPollDeferredActions() {
 					// gets an entry.
 					if (a.type == kATDeferred_BootImage && !a.path.empty())
 						GameBrowser_OnBootedGame(bootSource);
+					if (a.closeGameLibrary) {
+						extern ATUIState g_uiState;
+						g_uiState.showGameLibrary = false;
+					}
 
 					// Save state loads suppress cold reset (matches Windows)
 					if (ctx.mLoadType == kATImageType_SaveState || ctx.mLoadType == kATImageType_SaveState2)
@@ -1643,6 +1655,9 @@ void ATUIPollDeferredActions() {
 			}
 		} catch (const MyError& e) {
 			RestoreMediaLoad(a.load);
+			if (a.type == kATDeferred_BootImage
+				&& ATUIConfirmUnavailableGame(a.path))
+				continue;
 			g_toolsResultMessage = VDStringA("Error: ") + e.c_str();
 			g_showToolsResult = true;
 		} catch (...) {

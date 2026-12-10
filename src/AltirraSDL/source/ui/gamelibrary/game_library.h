@@ -302,7 +302,7 @@ public:
 private:
 	bool WriteCacheFile(const VDStringW &path) const;
 
-	void ScanThread();
+	void ScanThread(bool recursive, bool crossFolderArt);
 	void ScanFolder(const VDStringW &path, bool recursive,
 		std::vector<GameEntry> &outEntries, std::vector<VDStringW> &outImages);
 	void ScanArchive(const VDStringW &path,
@@ -312,7 +312,7 @@ private:
 	void GroupVariants(std::vector<GameEntry> &entries);
 	void DisambiguateNames(std::vector<GameEntry> &entries);
 	void MatchArt(std::vector<GameEntry> &entries,
-		const std::vector<VDStringW> &imagePaths);
+		const std::vector<VDStringW> &imagePaths, bool crossFolder);
 	void KeepUnavailableEntries(std::vector<GameEntry>& scanned) const;
 	void MergePlayHistory(std::vector<GameEntry> &newEntries,
 		const std::vector<GameEntry> &oldEntries);

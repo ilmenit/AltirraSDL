@@ -1616,25 +1616,10 @@ bool ATGameLibrary::WillRescanRestore(size_t entryIndex) const {
 	if (entryIndex >= mEntries.size())
 		return false;
 
-	// Same containment rules as PurgeRemovedSourceEntries, minus the
-	// file-source case: those sources are dropped along with the entry,
-	// so they cannot bring it back.
-	for (const auto &var : mEntries[entryIndex].mVariants) {
-		for (const auto &src : mSources) {
-			if (src.mbIsFile)
-				continue;
-
-			if (src.mbIsArchive) {
-				if (var.mArchivePath == src.mPath)
-					return true;
-				continue;
-			}
-
-			const VDStringW &sp = src.mPath;
-			const VDStringW &vp = var.mPath;
-			if (vp.size() > sp.size()
-				&& wcsncmp(vp.c_str(), sp.c_str(), sp.size()) == 0
-				&& (vp[sp.size()] == L'/' || vp[sp.size()] == L'\\'))
+	for (const auto& variant : mEntries[entryIndex].mVariants) {
+		for (const auto& source : mSources) {
+			if (!source.mbIsFile
+				&& SourceIncludesVariant(source, variant, mSettings.mbRecursive))
 				return true;
 		}
 	}
@@ -1657,39 +1642,28 @@ void ATGameLibrary::ClearHistory() {
 static const char kGameLibKey[] = "GameLibrary";
 
 void ATGameLibrary::SetSources(std::vector<GameSource> sources) {
+	// Results from the previous source list may still be waiting to be
+	// published. Discard them before changing the source list.
+	CancelScan();
 	mSources = std::move(sources);
 }
 
 void ATGameLibrary::PurgeRemovedSourceEntries() {
-	if (mSources.empty()) {
-		mEntries.clear();
-		return;
+	bool changed = false;
+	for (auto& entry : mEntries) {
+		changed |= std::erase_if(entry.mVariants, [&](const GameVariant& variant) {
+			return std::none_of(mSources.begin(), mSources.end(),
+				[&](const GameSource& source) {
+					return SourceIncludesVariant(source, variant, mSettings.mbRecursive);
+				});
+		}) != 0;
 	}
-
-	mEntries.erase(
-		std::remove_if(mEntries.begin(), mEntries.end(),
-			[this](const GameEntry &entry) -> bool {
-				for (const auto &var : entry.mVariants) {
-					for (const auto &src : mSources) {
-						if (src.mbIsFile) {
-							if (var.mPath == src.mPath)
-								return false;
-						} else if (src.mbIsArchive) {
-							if (var.mArchivePath == src.mPath)
-								return false;
-						} else {
-							const VDStringW &sp = src.mPath;
-							const VDStringW &vp = var.mPath;
-							if (vp.size() > sp.size()
-								&& wcsncmp(vp.c_str(), sp.c_str(), sp.size()) == 0
-								&& (vp[sp.size()] == L'/' || vp[sp.size()] == L'\\'))
-								return false;
-						}
-					}
-				}
-				return true;
-			}),
-		mEntries.end());
+	if (changed) {
+		std::erase_if(mEntries, [](const GameEntry& entry) {
+			return entry.mVariants.empty();
+		});
+		SaveCache();
+	}
 }
 
 void ATGameLibrary::SetSettings(const GameLibrarySettings &settings) {
@@ -1806,13 +1780,16 @@ void ATGameLibrary::StartScan() {
 	// scan completes well under one frame.  Running it on a background
 	// thread would require -pthread + SharedArrayBuffer — see
 	// docs/BUILD.md "WebAssembly Build".
-	ScanThread();
+	ScanThread(mSettings.mbRecursive, mSettings.mbCrossFolderArt);
 	// Consume the results synchronously so callers see the refreshed
 	// entry list immediately (mirrors what ConsumeScanResults does on
 	// desktop after the thread completes).
 	ConsumeScanResults();
 #else
-	mScanThread = std::thread([this]() { ScanThread(); });
+	mScanThread = std::thread([this, recursive = mSettings.mbRecursive,
+		crossFolderArt = mSettings.mbCrossFolderArt]() {
+			ScanThread(recursive, crossFolderArt);
+		});
 #endif
 }
 
@@ -1826,6 +1803,7 @@ void ATGameLibrary::CancelScan() {
 		mScanThread.join();
 	}
 #endif
+	mScanComplete.store(false, std::memory_order_release);
 	mScanning.store(false, std::memory_order_release);
 }
 
@@ -1866,7 +1844,7 @@ void ATGameLibrary::ConsumeScanResults() {
 	mScanning.store(false, std::memory_order_release);
 }
 
-void ATGameLibrary::ScanThread() {
+void ATGameLibrary::ScanThread(bool recursive, bool crossFolderArt) {
 	std::vector<GameEntry> allEntries;
 	std::vector<VDStringW> allImages;
 
@@ -1893,7 +1871,7 @@ void ATGameLibrary::ScanThread() {
 		} else if (src.mbIsArchive) {
 			ScanArchive(src.mPath, allEntries, allImages);
 		} else {
-			ScanFolder(src.mPath, mSettings.mbRecursive, allEntries, allImages);
+			ScanFolder(src.mPath, recursive, allEntries, allImages);
 		}
 	}
 
@@ -1906,7 +1884,7 @@ void ATGameLibrary::ScanThread() {
 	}
 	GroupVariants(allEntries);
 	DisambiguateNames(allEntries);
-	MatchArt(allEntries, allImages);
+	MatchArt(allEntries, allImages, crossFolderArt);
 
 	std::sort(allEntries.begin(), allEntries.end(),
 		[](const GameEntry &a, const GameEntry &b) {
@@ -2258,7 +2236,7 @@ struct ImageInfo {
 };
 
 void ATGameLibrary::MatchArt(std::vector<GameEntry> &entries,
-	const std::vector<VDStringW> &imagePaths)
+	const std::vector<VDStringW> &imagePaths, bool crossFolder)
 {
 	// Build image index: lowercase basename (no ext) → list of images with dirs
 	std::unordered_map<std::wstring, std::vector<ImageInfo>> imageMap;
@@ -2283,7 +2261,6 @@ void ATGameLibrary::MatchArt(std::vector<GameEntry> &entries,
 		imageMap[key].push_back(std::move(info));
 	}
 
-	bool crossFolder = mSettings.mbCrossFolderArt;
 
 	for (auto &entry : entries) {
 		if (!entry.mArtPath.empty())
@@ -2364,7 +2341,10 @@ void ATGameLibrary::KeepUnavailableEntries(std::vector<GameEntry>& scanned) cons
 			} else if (std::any_of(mSources.begin(), mSources.end(),
 				[&](const GameSource& source) {
 					return SourceIncludesVariant(source, variant, mSettings.mbRecursive);
-				}) && !ATGameMediaSourceAvailable(variant.mPath.c_str())) {
+				})) {
+				// The scan could not see this variant. Reopening its provider
+				// here can block the UI and can disagree with the scan if
+				// access returns between scanning and publishing results.
 				missing.variants.push_back(variant);
 			}
 		}

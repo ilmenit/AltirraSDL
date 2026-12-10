@@ -12,6 +12,7 @@ NEXT_COMMIT = "b2" * 20
 @pytest.fixture
 def start(request, tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setenv("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1")
     config = tmp_path / "altirra"
     config.mkdir()
     (config / "settings.ini").write_text(
@@ -89,6 +90,47 @@ def test_later_closes_dialog_and_never_persists(start):
         emu.click("Nightly Updates", "Always auto-update")
         emu.wait_frames(4)
     assert '"Preference" = 1' in config.read_text()
+
+
+def test_gaming_update_with_controller(start):
+    launch, config = start
+    with launch("gaming", COMMIT) as emu:
+        emu.send("set_window_size 480 260")
+        emu.send("physical_focus gained")
+        later = wait_for_item(emu, "Later")
+        controller = emu.send("virtual_controller attach gamepad")["index"]
+
+        def press(button):
+            emu.send(f"virtual_controller button {controller} {button} 1")
+            emu.wait_frames(3)
+            emu.send(f"virtual_controller button {controller} {button} 0")
+            emu.wait_frames(3)
+
+        emu.wait_frames(5)
+        assert emu.query_state()["state"]["mobile"]["navFocusId"] == later["id"]
+        skip = wait_for_item(emu, "Skip this version")
+        first = wait_for_item(emu, "Open Nightly downloads")
+        for _ in range(8):
+            focus = emu.query_state()["state"]["mobile"]["navFocusId"]
+            if focus == skip["id"]:
+                break
+            # Move into the scrollable choices, then down if focus
+            # landed on the first action.
+            press(12 if focus == first["id"] else 11)
+        assert emu.query_state()["state"]["mobile"]["navFocusId"] == skip["id"]
+        press(0)  # A confirms the selected action.
+        assert not emu.find_item("Nightly Updates", "Later")
+        emu.send(f"virtual_controller detach {controller}")
+
+    assert f'"Skipped commit" = "{COMMIT}"' in config.read_text()
+    with launch("gaming", NEXT_COMMIT) as emu:
+        wait_for_item(emu, "Later")
+        controller = emu.send("virtual_controller attach gamepad")["index"]
+        emu.wait_frames(5)
+        press(1)  # B dismisses the modal without skipping the update.
+        assert not emu.find_item("Nightly Updates", "Later")
+        emu.send(f"virtual_controller detach {controller}")
+    assert f'"Skipped commit" = "{COMMIT}"' in config.read_text()
 
 
 @pytest.mark.parametrize("malformed", [False, True])

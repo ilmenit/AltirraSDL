@@ -607,12 +607,17 @@ void ATNightlyRender(ATSimulator& sim, ATUIState& state) {
 
 	const auto viewport = ImGui::GetMainViewport();
 	const bool gaming = ATUIIsGamingMode();
+#ifdef __ANDROID__
+	const bool canClose = true;
+#else
+	const bool canClose = g_state != State::Installing;
+#endif
 	ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Always, ImVec2(.5f, .5f));
 	const auto width = std::min(ATTouchDp(450.0f), viewport->WorkSize.x - ATTouchDp(24.0f));
 	const auto height = std::min(ATTouchDp(gaming ? 380.0f : 286.0f),
 		viewport->WorkSize.y - ATTouchDp(24.0f));
 	ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Always);
-	if (!ImGui::BeginPopupModal(kPopup, &g_open,
+	if (!ImGui::BeginPopupModal(kPopup, !gaming && canClose ? &g_open : nullptr,
 		ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoResize
 			| ImGuiWindowFlags_NoMove)) {
 		g_later = true;
@@ -621,11 +626,26 @@ void ATNightlyRender(ATSimulator& sim, ATUIState& state) {
 		return;
 	}
 
-	const bool appearing = ImGui::IsWindowAppearing();
+	static State previousState = State::Idle;
+	const bool focusFooter = ImGui::IsWindowAppearing()
+		|| (gaming && previousState != g_state);
+	previousState = g_state;
 	const float footer = gaming ? ATTouchDp(46.0f) : ImGui::GetFrameHeightWithSpacing();
 	if (ImGui::BeginChild("##nightlyBody", ImVec2(0, -footer),
 		ImGuiChildFlags_NavFlattened)) {
-		if (ATUIIsGamingMode()) ATTouchDragScroll();
+		if (gaming) {
+			ATTouchDragScroll();
+			// With the footer focused, the backend's proportional
+			// scroll inputs otherwise have no scrollable target.
+			if (GImGui->NavWindow == ImGui::GetCurrentWindow()->ParentWindow) {
+				const float scroll =
+					ImGui::GetKeyData(ImGuiKey_GamepadLStickDown)->AnalogValue
+					- ImGui::GetKeyData(ImGuiKey_GamepadLStickUp)->AnalogValue;
+				if (scroll != 0.0f)
+					ImGui::SetScrollY(ImGui::GetScrollY() + scroll
+						* ImGui::GetFontSize() * 100.0f * ImGui::GetIO().DeltaTime);
+			}
+		}
 		switch (g_state) {
 			case State::Checking: ImGui::TextUnformatted("Checking GitHub Nightly..."); break;
 			case State::Current: ImGui::TextUnformatted("You're up to date."); break;
@@ -635,7 +655,7 @@ void ATNightlyRender(ATSimulator& sim, ATUIState& state) {
 				if (!CanInstall())
 					ImGui::TextWrapped("Download this update from GitHub for your installation.");
 				// Update is explicit in this dialog, even when the preference changes.
-				if (Button(CanInstall() ? "Update" : "Open Nightly downloads", true)) {
+				if (Button(CanInstall() ? "Download update" : "Open Nightly downloads", true)) {
 					g_show = true;
 					if (CanInstall()) BeginDownload();
 					else SDL_OpenURL(kRelease);
@@ -690,20 +710,27 @@ void ATNightlyRender(ATSimulator& sim, ATUIState& state) {
 			g_later = true;
 		}
 		ImGui::Spacing();
-		ImGui::TextUnformatted("On startup");
+		if (gaming)
+			ATTouchSection("On startup");
+		else
+			ImGui::TextUnformatted("On startup");
+		ImGui::BeginDisabled(g_state == State::Installing);
 		RenderOptions();
-		if (ATUIIsGamingMode()) ATTouchEndDragScroll();
+		ImGui::EndDisabled();
+		if (gaming) ATTouchEndDragScroll();
 	}
 	ImGui::EndChild();
-	if (appearing)
+	if (focusFooter && canClose)
 		ImGui::SetKeyboardFocusHere();
-	const bool closing = Button("Later") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)
-		|| (ATUIIsGamingMode() && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false));
-#ifndef __ANDROID__
-	if (closing && g_state != State::Installing) {
-#else
-	if (closing) {
-#endif
+	ImGui::BeginDisabled(!canClose);
+	const char *closeLabel = g_state == State::Current ? "Done"
+		: g_state == State::Error ? "Close" : "Later";
+	const bool later = Button(closeLabel);
+	ImGui::SetItemDefaultFocus();
+	ImGui::EndDisabled();
+	const bool back = ImGui::IsKeyPressed(ImGuiKey_Escape, false)
+		|| (gaming && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false));
+	if (canClose && (later || back)) {
 		ImGui::CloseCurrentPopup();
 		g_open = g_requested = false;
 		g_later = true;

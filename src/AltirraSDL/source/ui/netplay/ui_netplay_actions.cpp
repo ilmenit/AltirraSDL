@@ -592,6 +592,13 @@ ATNetplay::NetBootConfig BuildBootConfig(const HostedGame& o) {
 
 void StartCoordForHostedGame(HostedGame& o) {
 	if (ATNetplayGlue::HostExists(o.id.c_str())) return;
+	if (!o.gamePath.empty()
+		&& !ATGameMediaSourceAvailable(VDTextU8ToW(o.gamePath.c_str(), -1).c_str())) {
+		DisableHostedGame(o.id);
+		o.state = HostedGameState::Failed;
+		o.lastError = "Game file unavailable. Reopen the original file and try again.";
+		return;
+	}
 
 #if defined(__EMSCRIPTEN__)
 	// M3.4 — broker session adoption.  When the broker page pre-
@@ -1689,13 +1696,13 @@ void SubmitHostGameFileForGame(const char *gameId) {
 		ATVFSOpenFileView(VDTextU8ToW(o->gamePath.c_str(), -1).c_str(),
 			false, ~view);
 		if (!view) {
-			o->lastError = "cannot open game file";
+			ATNetplayUI_HostBootFailed(gameId, "Cannot open the game file.");
 			return;
 		}
 		IVDRandomAccessStream& fs = view->GetStream();
 		sint64 sz = fs.Length();
 		if (sz <= 0 || sz > 32 * 1024 * 1024) {
-			o->lastError = "game file is empty or too large";
+			ATNetplayUI_HostBootFailed(gameId, "Game file is empty or too large.");
 			return;
 		}
 		fs.Seek(0);
@@ -1719,9 +1726,9 @@ void SubmitHostGameFileForGame(const char *gameId) {
 		ATNetplayGlue::SubmitHostSnapshot(gameId,
 			bytes.data(), bytes.size());
 	} catch (const MyError& e) {
-		o->lastError = std::string("read game file failed: ") + e.c_str();
+		ATNetplayUI_HostBootFailed(gameId, e.c_str());
 	} catch (...) {
-		o->lastError = "read game file failed (unknown)";
+		ATNetplayUI_HostBootFailed(gameId, "Cannot read the game file.");
 	}
 }
 

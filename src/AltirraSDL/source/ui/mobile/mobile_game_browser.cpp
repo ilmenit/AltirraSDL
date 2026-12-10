@@ -765,8 +765,7 @@ static void CancelPicker() {
 	if (cb) cb();
 }
 
-static void LaunchGame(ATSimulator &sim, ATMobileUIState &mobileState,
-	size_t entryIndex, int variantIndex)
+static void LaunchGame(size_t entryIndex, int variantIndex)
 {
 	if (!s_gameLibrary)
 		return;
@@ -780,15 +779,15 @@ static void LaunchGame(ATSimulator &sim, ATMobileUIState &mobileState,
 		return;
 
 	const auto &var = entry.mVariants[variantIndex];
-	if (ATUIConfirmUnavailableGame(var.mPath)) {
-		s_variantPickerOpen = false;
-		return;
-	}
 
 	// Picker mode: don't boot — hand off to the external callback
 	// (netplay Add-Game flow).  Drains picker state before firing so
 	// the callback can safely open other screens.
 	if (s_pickerMode && s_pickerCb) {
+		if (ATUIConfirmUnavailableGame(var.mPath)) {
+			s_variantPickerOpen = false;
+			return;
+		}
 		VDStringW pickPath  = var.mPath;
 		VDStringW pickName  = entry.mDisplayName;
 		VDStringW pickLabel = var.mLabel;
@@ -802,19 +801,8 @@ static void LaunchGame(ATSimulator &sim, ATMobileUIState &mobileState,
 
 	VDStringA pathU8 = VDTextWToU8(var.mPath);
 	ATUIBootWithProfile(pathU8.c_str(), entry.mLaunchProfileId);
-	// Leave the browser and pause state intact when the deferred action
-	// reports a missing assigned profile; this was not a successful play.
-	if (entry.mLaunchProfileId != kATProfileId_Invalid
-		&& !ATSettingsIsValidProfile(entry.mLaunchProfileId))
-		return;
-	mobileState.gameLoaded = true;
-	mobileState.currentScreen = ATMobileUIScreen::None;
-	s_currentGameVariantPath = var.mPath;
-	s_gameLibrary->RecordPlay(entryIndex);
-	s_letterFilterIdx = -1;
+	// The deferred boot owns play history, screen changes and resume.
 	s_variantPickerOpen = false;
-	s_needsRefresh = true;
-	sim.Resume();
 }
 
 static void ShowVariantPicker(size_t entryIndex) {
@@ -828,10 +816,10 @@ static void ShowVariantPicker(size_t entryIndex) {
 // launch and picker logic — picker-mode hand-off, play-count
 // recording and the resume-after-boot sequencing all live in
 // LaunchGame and must stay in exactly one place.
-void GameBrowser_LaunchEntry(ATSimulator &sim, ATMobileUIState &mobileState,
+void GameBrowser_LaunchEntry(ATSimulator &, ATMobileUIState &,
 	size_t entryIndex, int variantIndex)
 {
-	LaunchGame(sim, mobileState, entryIndex, variantIndex);
+	LaunchGame(entryIndex, variantIndex);
 }
 
 void GameBrowser_ShowVariantPickerForBoot(int entryIdx) {
@@ -1168,7 +1156,7 @@ static void RenderVariantPicker(ATSimulator &sim, ATMobileUIState &mobileState) 
 						closePopup();
 						cb(path);
 					} else {
-						LaunchGame(sim, mobileState,
+						LaunchGame(
 							s_variantPickerEntry, i);
 						closePopup();
 					}
@@ -1287,7 +1275,7 @@ static void RenderGameTile(ATSimulator &sim, ATMobileUIState &mobileState,
 	{
 		if (!ATTouchIsDraggingBeyondSlop()) {
 			if (entry.mVariants.size() == 1)
-				LaunchGame(sim, mobileState, entryIndex, 0);
+				LaunchGame(entryIndex, 0);
 			else if (entry.mVariants.size() > 1)
 				ShowVariantPicker(entryIndex);
 		}
@@ -1456,7 +1444,7 @@ static void RenderGameRow(ATSimulator &sim, ATMobileUIState &mobileState,
 	{
 		if (!ATTouchIsDraggingBeyondSlop()) {
 			if (entry.mVariants.size() == 1)
-				LaunchGame(sim, mobileState, entryIndex, 0);
+				LaunchGame(entryIndex, 0);
 			else if (entry.mVariants.size() > 1)
 				ShowVariantPicker(entryIndex);
 		}
