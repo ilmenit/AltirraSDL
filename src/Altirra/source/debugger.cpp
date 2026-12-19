@@ -9954,7 +9954,21 @@ void ATConsoleCmdDiskTrack(ATDebuggerCmdParser& parser) {
 
 	ATDebuggerCmdSwitchNumArg diskNoArg("d", 1, 15, 1);
 	ATDebuggerCmdExprNum trackArg(true, false, 0, 65535);
-	parser >> diskNoArg >> trackArg >> 0;
+	ATDebuggerCmdSwitchStrArg posArg("p");
+
+	parser >> diskNoArg >> trackArg >> posArg >> 0;
+
+	double basePos = 0;
+
+	if (posArg.IsValid()) {
+		errno = 0;
+		basePos = strtod(posArg.GetValue(), nullptr);
+
+		if (errno || !VDVerifyFiniteDouble(basePos))
+			basePos = 0;
+
+		basePos -= floor(basePos);
+	}
 
 	ATDiskInterface& diskIf = g_sim.GetDiskInterface(diskNoArg.GetValue() - 1);
 	IATDiskImage *image = diskIf.GetDiskImage();
@@ -9971,15 +9985,15 @@ void ATConsoleCmdDiskTrack(ATDebuggerCmdParser& parser) {
 	uint32 vsecBase = track * geom.mSectorsPerTrack + 1;
 
 	struct SecInfo : public ATDiskPhysicalSectorInfo {
-		uint32 mVirtSec;
-		int mPhantomIndex;
-
-		bool operator<(const SecInfo& x) const {
-			return mRotPos < x.mRotPos;
-		}
+		uint32 mVirtSec = 0;
+		int mPhantomIndex = 0;
+		uint8 mChecksum = 0;
 	};
 
+	vdblock<uint8> buf(64*1024);
+
 	vdfastvector<SecInfo> sectors;
+	const bool dynImage = image->IsDynamic();
 
 	for(uint32 i=0; i<geom.mSectorsPerTrack; ++i) {
 		uint32 vsec = vsecBase + i;
@@ -9987,27 +10001,48 @@ void ATConsoleCmdDiskTrack(ATDebuggerCmdParser& parser) {
 
 		for(uint32 phantomIdx = 0; phantomIdx < phantomCount; ++phantomIdx) {
 			ATDiskPhysicalSectorInfo psi;
+			uint32 psec = 0;
 
-			if (diskIf.GetSectorInfo(vsec, phantomIdx, psi)) {
+			if (diskIf.GetSectorInfo(vsec, phantomIdx, psi, &psec)) {
 				SecInfo& si = sectors.push_back();
 
 				si.mVirtSec = vsec;
 				si.mPhantomIndex = phantomIdx;
 
 				static_cast<ATDiskPhysicalSectorInfo&>(si) = psi;
+
+				si.mRotPos -= basePos;
+				si.mRotPos -= floorf(si.mRotPos);
+
+				if (!dynImage) {
+					uint32 vsecSize = std::min<uint32>(64*1024, image->GetSectorSize(vsec - 1));
+
+					memset(buf.data(), 0, vsecSize);
+					image->ReadPhysicalSector(psec, buf.data(), vsecSize);
+
+					si.mChecksum = ATComputeSIOChecksum(buf.data(), vsecSize);
+				}
 			}
 		}
 	}
 
-	std::sort(sectors.begin(), sectors.end());
+	std::sort(sectors.begin(), sectors.end(),
+		[](const SecInfo& x, const SecInfo& y) {
+			return x.mRotPos < y.mRotPos;
+		}
 
+	);
+
+	ATConsoleWrite("  Vsec  Idx   Pos   Size   Chk   Status\n");
+	ATConsoleWrite("------------------------------------------------------\n");
 	for(const SecInfo& si : sectors) {
-		ATConsolePrintf("%4d/%d  %2d   %5.3f  %4d  $%02X  %s%s%s%s%s\n",
+		ATConsolePrintf("%4d/%d  %2d   %5.3f  %4d   $%02X   $%02X  %s%s%s%s%s\n",
 			si.mVirtSec,
 			si.mPhantomIndex + 1,
 			si.mVirtSec - vsecBase + 1,
 			si.mRotPos,
 			si.mPhysicalSize,
+			si.mChecksum,
 			si.mFDCStatus
 			, (si.mFDCStatus & 0x18) == 0x10 ? " data-crc" : ""
 			, (si.mFDCStatus & 0x18) == 0x00 ? " address-crc" : ""
@@ -10056,7 +10091,9 @@ void ATConsoleCmdDiskDumpSec(ATDebuggerCmdParser& parser) {
 				buf[i] = ~buf[i];
 		}
 
-		ATConsolePrintf("Sector %d / $%X (%u bytes) #%d:\n", sector, sector, len, psec.mPhysOrder + 1);
+		const uint8 chk = ATComputeSIOChecksum(buf.data(), len);
+
+		ATConsolePrintf("Sector %d / $%X (%u bytes) #%d | [SIO checksum $%02X]\n", sector, sector, len, psec.mPhysOrder + 1, chk);
 
 		VDStringA line;
 		for(uint32 i=0; i<len; i+=16) {
@@ -10436,8 +10473,9 @@ void ATConsoleCmdBasicDumpLine(ATDebuggerCmdParser& parser) {
 	ATDebuggerCmdSwitch continuousArg("c", false);
 	ATDebuggerCmdSwitch tbxlArg("t", false);
 	ATDebuggerCmdSwitch tokenArg("k", false);
+	ATDebuggerCmdSwitch varNameArg("v", false);
 
-	parser >> tokenArg >> tbxlArg >> continuousArg >> offsetArg >> addrArg >> 0;
+	parser >> tokenArg >> tbxlArg >> continuousArg >> offsetArg >> addrArg >> varNameArg >> 0;
 	
 	IATDebugTarget *target = g_debugger.GetTarget();
 
@@ -10888,7 +10926,7 @@ invalid:
 											;
 									}
 
-									if (vaddr < vvtp) {
+									if (vaddr < vvtp && !varNameArg) {
 										size_t curLen = line.size();
 
 										varValid = true;
@@ -10902,7 +10940,7 @@ invalid:
 											uint8 b = target->DebugReadByte(vaddr++);
 											uint8 c = b & 0x7f;
 
-											if (c < 0x20 || c >= 0x7f) {
+											if (c < 0x21 || c >= 0x7f) {
 												varValid = false;
 												break;
 											}

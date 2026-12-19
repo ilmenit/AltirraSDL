@@ -197,6 +197,7 @@ void ATDiskEmulator::Reset() {
 
 	mTransferLength = 0;
 	mPhantomSectorCounter = 0;
+	mGlobalPhantomSectorPhase = 0;
 
 	uint32 rotationOffset = ATRandomizeAdvanceFast(g_ATRandomizationSeeds.mDiskStartPos) % mpProfile->mCyclesPerDiskRotation;
 
@@ -385,6 +386,7 @@ public:
 		rw.Transfer("exact_active_command_search_start_rot_pos", &mActiveCommandSearchStartRotPos);
 		rw.Transfer("exact_custom_code_state", &mCustomCodeState);
 		rw.Transfer("exact_phantom_sector_counter", &mPhantomSectorCounter);
+		rw.Transfer("exact_global_phantom_sector_phase", &mGlobalPhantomSectorPhase);
 		rw.Transfer("exact_weak_bit_lfsr", &mWeakBitLFSR);
 		rw.Transfer("exact_sectors_per_track", &mSectorsPerTrack);
 		rw.Transfer("exact_track_count", &mTrackCount);
@@ -477,6 +479,7 @@ public:
 	float mActiveCommandSearchStartRotPos = {};
 	uint8 mCustomCodeState = {};
 	uint32 mPhantomSectorCounter = {};
+	uint32 mGlobalPhantomSectorPhase = 0;
 	uint32 mWeakBitLFSR = {};
 	uint32 mSectorsPerTrack = {};
 	uint32 mTrackCount = {};
@@ -564,6 +567,7 @@ void ATDiskEmulator::SaveState(IATObjectState **pp) const {
 	state->mActiveCommandSearchStartRotPos = mActiveCommandSearchStartRotPos;
 	state->mCustomCodeState = mCustomCodeState;
 	state->mPhantomSectorCounter = mPhantomSectorCounter;
+	state->mGlobalPhantomSectorPhase = mGlobalPhantomSectorPhase;
 	state->mWeakBitLFSR = mWeakBitLFSR;
 	state->mSectorsPerTrack = mSectorsPerTrack;
 	state->mTrackCount = mTrackCount;
@@ -677,6 +681,7 @@ void ATDiskEmulator::LoadState(const IATObjectState& state0) {
 		mActiveCommandSearchStartRotPos = state.mActiveCommandSearchStartRotPos;
 		mCustomCodeState = state.mCustomCodeState;
 		mPhantomSectorCounter = state.mPhantomSectorCounter;
+	mGlobalPhantomSectorPhase = state.mGlobalPhantomSectorPhase & 1;
 		mWeakBitLFSR = state.mWeakBitLFSR;
 		mSectorsPerTrack = state.mSectorsPerTrack;
 		mTrackCount = state.mTrackCount;
@@ -1125,7 +1130,21 @@ void ATDiskEmulator::InitSectorInfoArrays() {
 
 	mBootSectorCount = image->GetBootSectorCount();
 	mSectorSize = image->GetSectorSize();
-	mbAccurateSectorPrediction = (image->GetTimingMode() == kATDiskTimingMode_UsePrecise);
+
+	// Keep Flip/Flop phase separate from the selected physical sector.
+	mGlobalPhantomSectorPhase = 0;
+
+	// cache new image's preferred timing mode
+	switch(image->GetTimingMode()) {
+		case kATDiskTimingMode_UsePrecise:
+		case kATDiskTimingMode_Any:
+			mbDefinedSectorOrdering = false;
+			break;
+
+		default:
+			mbDefinedSectorOrdering = true;
+			break;
+	}
 }
 
 void ATDiskEmulator::SetupTransferSpeed(bool highSpeed) {
@@ -1595,12 +1614,13 @@ bool ATDiskEmulator::ProcessCommandReadWriteCommon(bool isWrite) {
 			bool foundInvalidAddressField = false;
 
 			if (vsi.mNumPhysSectors) {
-				// choose a physical sector
-				if (mbAccurateSectorPrediction || mbAccurateSectorTiming) {
-					// compute post-seek rotational position
-					postSeekPosition = mRotationalCounter % mpProfile->mCyclesPerDiskRotation;
-					mActiveCommandSearchStartRotPos = mRotations + (float)postSeekPosition / (float)mpProfile->mCyclesPerDiskRotation;
+				// compute post-seek rotational position (this is still done for logging purposes if defined
+				// sector order is active)
+				postSeekPosition = mRotationalCounter % mpProfile->mCyclesPerDiskRotation;
+				mActiveCommandSearchStartRotPos = mRotations + (float)postSeekPosition / (float)mpProfile->mCyclesPerDiskRotation;
 
+				// choose a physical sector
+				if (!mbDefinedSectorOrdering) {
 					uint32 bestDelay = 0xFFFFFFFFU;
 
 					physSector = vsi.mFirstPhysSector;
@@ -1649,12 +1669,36 @@ bool ATDiskEmulator::ProcessCommandReadWriteCommon(bool isWrite) {
 						}
 					}
 				} else {
-					uint32 phantomIdx = evs.mPhantomSectorCounter;
+					const auto timingMode = image->GetTimingMode();
+					uint32 phantomIdx = 0;
 
+					if (timingMode == kATDiskTimingMode_UseGlobalOrderedMax2) {
+						// reset global counter if sector 1 is accessed
+						if (sector == 1)
+							mGlobalPhantomSectorPhase = 0;
+					}
+
+					if (vsi.mNumPhysSectors > 1) {
+						if (timingMode == kATDiskTimingMode_UseGlobalOrderedMax2) {
+							// select phantom sector based on global counter; limit to two choices only
+							// (this matches APE for Windows 3.0.2 behavior).
+							phantomIdx = mGlobalPhantomSectorPhase;
+							mGlobalPhantomSectorPhase ^= 1;
+						} else {
+							phantomIdx = evs.mPhantomSectorCounter;
+
+							if (++evs.mPhantomSectorCounter >= vsi.mNumPhysSectors)
+								evs.mPhantomSectorCounter = 0;
+						}
+
+						phantomIdx %= vsi.mNumPhysSectors;
+					}
+
+					// check if order has been forced for this index and override if so
 					for(const auto& psec : image->GetPhysicalSectorsForVirtualSector(sector - 1)) {
 						const ExtPhysSector& eps = mExtPhysSectors[psec.mPhysIndex];
 
-						if (eps.mForcedOrder == evs.mPhantomSectorCounter) {
+						if (eps.mForcedOrder == phantomIdx) {
 							phantomIdx = psec.mPhysOrder;
 							break;
 						}
@@ -1667,9 +1711,6 @@ bool ATDiskEmulator::ProcessCommandReadWriteCommon(bool isWrite) {
 					physSector = curPhysIndex;
 					foundSector = true;
 					foundValidAddressField = true;
-
-					if (++evs.mPhantomSectorCounter >= vsi.mNumPhysSectors)
-						evs.mPhantomSectorCounter = 0;
 				}
 			}
 
@@ -1794,9 +1835,11 @@ bool ATDiskEmulator::ProcessCommandReadWriteCommon(bool isWrite) {
 				secondByteDelay += mTransferCompleteRotPos - postSeekPosition;
 			}
 
-			// Check if we got an error.
+			// Check if we got an error and should retry. This is suppressed if defined sector
+			// ordering is in use, as we don't want the drive firmware retries to affect the
+			// returned sector order.
 			const uint32 maxRetryState = (mpProfile->mbRetryMode1050 ? 14 : 16);
-			if (mFDCStatus != 0xFF && mActiveCommandState < maxRetryState) {
+			if (mFDCStatus != 0xFF && mActiveCommandState < maxRetryState && !mbDefinedSectorOrdering) {
 				// Check if we're modeling the 810 or 1050. The 810 does four tries overall
 				// with a possible recalibrate between the first two and second two attempts;
 				// the 1050 does two tries with a recalibrate or restep in between.

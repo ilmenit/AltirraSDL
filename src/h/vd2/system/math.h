@@ -26,6 +26,7 @@
 #ifndef f_VD2_SYSTEM_MATH_H
 #define f_VD2_SYSTEM_MATH_H
 
+#include <bit>
 #include <math.h>
 #include <vd2/system/vdtypes.h>
 
@@ -241,6 +242,14 @@ inline uint8 VDClampedRoundFixedToUint8Fast(float x) {
 sint64 VDMulDiv64(sint64 a, sint64 b, sint64 c);
 
 ///////////////////////////////////////////////////////////////////////////
+
+inline bool VDVerifyFiniteFloat(float v) {
+	return (std::bit_cast<uint32>(v) & 0x7FFFFFFF) < 0x7F800000;
+}
+
+inline bool VDVerifyFiniteDouble(double v) {
+	return (std::bit_cast<uint64>(v) & UINT64_C(0x7FFFFFFF'FFFFFFFF)) < UINT64_C(0x7FF00000'00000000);
+}
 
 bool VDVerifyFiniteFloats(const float *p, uint32 n);
 

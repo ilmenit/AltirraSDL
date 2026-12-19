@@ -439,7 +439,7 @@ uint32 ATDiskInterface::GetSectorPhantomCount(uint16 sector) const {
 	return vsi.mNumPhysSectors;
 }
 
-bool ATDiskInterface::GetSectorInfo(uint16 sector, int phantomIdx, ATDiskPhysicalSectorInfo& info) const {
+bool ATDiskInterface::GetSectorInfo(uint16 sector, int phantomIdx, ATDiskPhysicalSectorInfo& info, uint32 *psecOut) const {
 	if (!mpDiskImage)
 		return false;
 
@@ -455,6 +455,9 @@ bool ATDiskInterface::GetSectorInfo(uint16 sector, int phantomIdx, ATDiskPhysica
 	uint32 psec = vsi.mFirstPhysSector;
 	for(int i = 0; i < phantomIdx; ++i)
 		psec = mpDiskImage->GetNextPhysicalSector(psec);
+
+	if (psecOut)
+		*psecOut = psec;
 
 	mpDiskImage->GetPhysicalSectorInfo(psec, info);
 	return true;

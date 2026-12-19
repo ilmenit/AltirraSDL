@@ -275,6 +275,7 @@ public:
 
 	void Init(uint32 sectorCount, uint32 bootSectorCount, uint32 sectorSize);
 	void Init(const ATDiskGeometryInfo& geometry);
+	void Init(const ATDiskGeometryInfo& geometry, const uint32 *sectorCountOverride);
 	void Load(const wchar_t *s);
 	void Load(const wchar_t *origPath, const wchar_t *imagePath, bool hasWritableSourceType, IVDRandomAccessStream& stream);
 
@@ -331,7 +332,7 @@ public:
 	bool IsSafeToReinterleave() const override;
 	void Reinterleave(ATDiskInterleave interleave) override;
 
-protected:
+private:
 	struct VirtSectorInfo : public ATDiskVirtualSectorInfo {
 	};
 
@@ -347,8 +348,9 @@ protected:
 	void LoadXFD(IVDRandomAccessStream& stream, sint64 fileSize);
 	void LoadDCM(IVDRandomAccessStream& stream, uint32 len, const wchar_t *origPath, const uint8 *header);
 	void LoadATX(IVDRandomAccessStream& stream, uint32 len, const uint8 *header);
-	void LoadP2(IVDRandomAccessStream& stream, uint32 len, const uint8 *header);
+	void LoadP2(const uint8 *header);
 	void LoadP3(IVDRandomAccessStream& stream, uint32 len, const uint8 *header);
+	void SetTimingModeP2P3(uint8 mode);
 	void LoadATR(IVDRandomAccessStream& stream, uint32 len, const wchar_t *origPath, const uint8 *header);
 	void LoadARC(IVDRandomAccessStream& stream, const wchar_t *origPath);
 	void ComputeGeometry();
@@ -390,47 +392,52 @@ ATDiskImage::ATDiskImage() {
 }
 
 void ATDiskImage::Init(uint32 sectorCount, uint32 bootSectorCount, uint32 sectorSize) {
-	mBootSectorCount = bootSectorCount;
-	mSectorSize = sectorSize;
-
-	ClearSectorsAndFreeList();
-
-	mImage.clear();
-	mImage.resize(128 * bootSectorCount + sectorSize * (sectorCount - bootSectorCount), 0);
-	mVirtSectors.resize(sectorCount);
-
-	ComputeGeometry();
-
-	const bool mfm = mGeometry.mbMFM;
-
-	ATDiskPhysicalSectorInfo psi;
-
-	for(uint32 i=0; i<sectorCount; ++i) {
-		psi.mImageOffset= i < mBootSectorCount ? 128*i : 128*mBootSectorCount + mSectorSize*(i-mBootSectorCount);
-		psi.mDiskOffset	= -1;
-		psi.mImageSize	= i < mBootSectorCount ? 128 : mSectorSize;
-		psi.mPhysicalSize = mSectorSize;
-		psi.mbDirty		= true;
-		psi.mbMFM		= mfm;
-		psi.mRotPos		= 0;
-		psi.mFDCStatus	= 0xFF;
-		psi.mWeakDataOffset = -1;
-		AddPhysicalSector(i, psi, false, nullptr, 0);
+	// we need to recheck these here as some of the geometry fields are narrower
+	if (sectorCount < 1
+		|| sectorCount > 65535
+		|| bootSectorCount > sectorCount
+		|| sectorSize < 128
+		|| sectorSize > 65535)
+	{
+		throw VDException("Invalid disk geometry.");
 	}
 
-	Reinterleave(kATDiskInterleave_Default);
+	const ATDiskGeometryInfo& newGeometry = ATDiskCreateDefaultGeometry(
+		sectorCount, sectorSize, bootSectorCount
+	);
 
-	mbDirty = true;
-	mbDiskFormatDirty = true;
-	mImageFileCRC.reset();
-	mImageFileSHA256.reset();
-
-	mPath = L"(New disk)";
-	mbHasDiskSource = false;
+	return Init(newGeometry, &sectorCount);
 }
 
 void ATDiskImage::Init(const ATDiskGeometryInfo& geometry) {
-	const uint32 sectorCount = geometry.mTrackCount * geometry.mSideCount * geometry.mSectorsPerTrack;
+	return Init(geometry, nullptr);
+}
+
+void ATDiskImage::Init(const ATDiskGeometryInfo& geometry, const uint32 *sectorCountOverride) {
+	const auto throwInvalid = [] [[noreturn]] {
+		throw VDException("Invalid disk geometry.");
+	};
+
+	if (geometry.mTrackCount == 0
+		|| geometry.mSideCount < 1
+		|| geometry.mSideCount > 2
+		|| geometry.mSectorsPerTrack < 1
+		|| geometry.mSectorsPerTrack > 65535)
+	{
+		throwInvalid();
+	}
+
+	const uint32 sectorCount = sectorCountOverride ? *sectorCountOverride
+		: geometry.mTrackCount * geometry.mSideCount * geometry.mSectorsPerTrack;
+
+	if (sectorCount < 1
+		|| sectorCount > 65535
+		|| geometry.mBootSectorCount > sectorCount
+		|| geometry.mSectorSize < 128
+		|| geometry.mSectorSize > 65535)
+	{
+		throwInvalid();
+	}
 
 	mGeometry = geometry;
 	mGeometry.mTotalSectorCount = sectorCount;
@@ -484,16 +491,21 @@ void ATDiskImage::Load(const wchar_t *origPath, const wchar_t *imagePath, bool h
 
 	if (!vdwcsicmp(ext, L".arc")) {
 		LoadARC(stream, origPath);
-	} else if (fileSize <= 65535 * 128 && imagePath && !vdwcsicmp(ext, L".xfd")) {
+	} else if (fileSize <= 65535 * 256 && imagePath && !vdwcsicmp(ext, L".xfd")) {
 		LoadXFD(stream, fileSize);
 	} else {
 		
 		uint8 header[16];
 		stream.Read(header, 16);
 
-		sint32 len = VDClampToSint32(stream.Length()) - 16;
+		// In theory, we just read 16 bytes and so the length should not be less than
+		// 16. However, there's a possibility that OS-level or remote shenanigans make
+		// this happen, so ensure that we don't try to allocate 4GB of RAM.
+		sint32 len = std::max<sint32>(0, VDClampToSint32(stream.Length()) - 16);
 		mImage.resize(len);
-		stream.Read(mImage.data(), len);
+
+		if (len)
+			stream.Read(mImage.data(), len);
 
 		{
 			VDCRCChecker crcChecker(VDCRCTable::CRC32);
@@ -516,7 +528,7 @@ void ATDiskImage::Load(const wchar_t *origPath, const wchar_t *imagePath, bool h
 		} else if (header[0] == 'A' && header[1] == 'T' && header[2] == '8' && header[3] == 'X') {
 			LoadATX(stream, len, header);
 		} else if (header[2] == 'P' && header[3] == '2') {
-			LoadP2(stream, len, header);
+			LoadP2(header);
 		} else if (header[2] == 'P' && header[3] == '3') {
 			LoadP3(stream, len, header);
 		} else if (header[0] == 0x96 && header[1] == 0x02) {
@@ -525,7 +537,7 @@ void ATDiskImage::Load(const wchar_t *origPath, const wchar_t *imagePath, bool h
 			// Hmm. Okay, we don't recognize the signature on this file. Let's
 			// check if it is a multiple of 128 bytes. If so, assume it's a headerless
 			// XFD image. There are ".ATR" files stored this way. :-/
-			if (!(fileSize & 127)) {
+			if (!(fileSize & 127) && fileSize <= 65535 * 256) {
 				stream.Seek(0);
 				LoadXFD(stream, fileSize);
 			} else if (origPath)
@@ -573,6 +585,9 @@ void ATDiskImage::LoadXFD(IVDRandomAccessStream& stream, sint64 fileSize) {
 		mSectorSize = 128;
 		sectorCount = len >> 7;
 	}
+
+	if (sectorCount > 65535)
+		sectorCount = 65535;
 
 	ClearSectorsAndFreeList();
 
@@ -650,7 +665,7 @@ void ATDiskImage::LoadDCM(IVDRandomAccessStream& stream, uint32 len, const wchar
 
 			// This check has to be after the 0x45 token check, as it's legal to have a sector number of
 			// 0 before it.
-			if (!sectorNum)
+			if (!sectorNum || sectorNum > 65535)
 				throw ATInvalidDiskFormatException(origPath);
 
 			uint8 c;
@@ -732,6 +747,9 @@ void ATDiskImage::LoadDCM(IVDRandomAccessStream& stream, uint32 len, const wchar
 
 			AddPhysicalSector(sectorNum - 1, psi, false, nullptr, 0);
 
+			if (mImage.size() + psi.mImageSize > 256 * 1024 * 1024)
+				throw VDException("Unsupported DCM disk image: Image contains more than 256MB of sector data.");
+
 			mImage.insert(mImage.end(), sectorBuffer, sectorBuffer + psi.mImageSize);
 
 			// increment sector number if sequential flag is set, else read new sector number
@@ -784,9 +802,18 @@ void ATDiskImage::LoadDCM(IVDRandomAccessStream& stream, uint32 len, const wchar
 }
 
 void ATDiskImage::LoadATX(IVDRandomAccessStream& stream, uint32 len, const uint8 *header) {
+	sint64 imageSize = stream.Length();
+	sint32 imageSize32 = (sint32)imageSize;
+
+	if (imageSize != imageSize32)
+		throw MyError("Invalid ATX image: file exceeds 2GB in size.");
+
 	ATXHeader atxhdr;
 	stream.Seek(0);
 	stream.Read(&atxhdr, sizeof atxhdr);
+
+	if (atxhdr.mTrackDataOffset > (uint32)imageSize32)
+		throw MyError("Invalid ATX image: invalid track data offset");
 
 	stream.Seek(atxhdr.mTrackDataOffset);
 
@@ -794,12 +821,6 @@ void ATDiskImage::LoadATX(IVDRandomAccessStream& stream, uint32 len, const uint8
 	mBootSectorCount = 3;
 
 	ClearSectorsAndFreeList();
-
-	sint64 imageSize = stream.Length();
-	sint32 imageSize32 = (sint32)imageSize;
-
-	if (imageSize != imageSize32)
-		throw MyError("Invalid ATX image: file exceeds 2GB in size.");
 
 	vdblock<uint8> trackBuf;
 	vdfastvector<ATXSectorHeader> sectorHeaders;
@@ -835,8 +856,8 @@ void ATDiskImage::LoadATX(IVDRandomAccessStream& stream, uint32 len, const uint8
 			break;
 
 		sint32 actual = stream.ReadData(&trkhdr, sizeof trkhdr);
-		if (actual < sizeof(trkhdr)) {
-			if (actual == 0)
+		if (actual < (sint32)sizeof(trkhdr)) {
+			if (actual <= 0)
 				break;
 
 			// Gracefully handle an ATX image with an extra couple of null DWORDs (seen in Candy Factory);
@@ -849,7 +870,7 @@ void ATDiskImage::LoadATX(IVDRandomAccessStream& stream, uint32 len, const uint8
 		}
 
 		// validate track
-		if (trackBaseOffset + trkhdr.mSize > imageSize)
+		if ((sint64)trackBaseOffset + trkhdr.mSize > imageSize)
 			throw MyError("Invalid ATX image: Chunk at %08X extends beyond end of file.", (uint32)trackBaseOffset);
 
 		if (trkhdr.mSize < sizeof trkhdr)
@@ -873,7 +894,7 @@ void ATDiskImage::LoadATX(IVDRandomAccessStream& stream, uint32 len, const uint8
 		const uint32 track = trkhdr.mTrackNum;
 		const uint32 side = trkhdr.mSide;
 		if (seenTracks[track * 2 + side])
-			throw MyError("Invalid ATX image: Track header at %08X duplicates track %d, first seen at %08X.", (uint32)trackBaseOffset, track, seenTracks[track]);
+			throw MyError("Invalid ATX image: Track header at %08X duplicates track %d, first seen at %08X.", (uint32)trackBaseOffset, track, seenTracks[track * 2 + side]);
 
 		seenTracks[track * 2 + side] = (uint32)trackBaseOffset;
 
@@ -885,7 +906,7 @@ void ATDiskImage::LoadATX(IVDRandomAccessStream& stream, uint32 len, const uint8
 		bool foundSectorList = false;
 
 		for(uint32 chunkOffset = trkhdr.mDataOffset;;) {
-			if (trkhdr.mSize - chunkOffset < sizeof(ATXTrackChunkHeader))
+			if (chunkOffset > trkhdr.mSize || trkhdr.mSize - chunkOffset < sizeof(ATXTrackChunkHeader))
 				throw MyError("Invalid ATX image: Unterminated chunk chain.");
 
 			uint32 chunkSize = VDReadUnalignedLEU32(&trackBuf[chunkOffset]);
@@ -900,7 +921,7 @@ void ATDiskImage::LoadATX(IVDRandomAccessStream& stream, uint32 len, const uint8
 				break;
 			}
 
-			if (chunkOffset + chunkSize > trkhdr.mSize)
+			if (UINT32_MAX - chunkOffset < chunkSize || chunkOffset + chunkSize > trkhdr.mSize)
 				throw MyError("Invalid ATX image: Chunk at %08x extends outside of track at %08x.", (uint32)chunkOffset + (uint32)trackBaseOffset, (uint32)trackBaseOffset);
 
 			if (chunkSize < sizeof(ATXTrackChunkHeader))
@@ -952,7 +973,7 @@ void ATDiskImage::LoadATX(IVDRandomAccessStream& stream, uint32 len, const uint8
 		for(uint32 k=0; k<trkhdr.mNumSectors; ++k) {
 			const ATXSectorHeader& sechdr = sectorHeaders[k];
 
-			// extended the track ID array if needed
+			// extend the track ID array if needed
 			if (trackIds.size() <= sechdr.mIndex)
 				trackIds.resize(sechdr.mIndex + 1, -1);
 
@@ -977,10 +998,25 @@ void ATDiskImage::LoadATX(IVDRandomAccessStream& stream, uint32 len, const uint8
 			PhysicalSector& psec = psecs.push_back();
 			ATDiskPhysicalSectorInfo& psi = psec.mInfo;
 			psi.mFDCStatus = ~sechdr.mFDCStatus | 0xc0;		// purpose of bit 7 is unknown
-			psi.mImageOffset = (sint32)mImage.size();
-			psi.mDiskOffset = trackBaseOffset + sechdr.mDataOffset;
+			psi.mImageOffset = 0;
 			psi.mPhysicalSize = psi.mFDCStatus & 0x04 ? defaultSectorSize : defaultLongSectorSize;
-			psi.mImageSize = sechdr.mFDCStatus & 0x10 ? 0 : hasFullLongSectors ? psi.mPhysicalSize : defaultSectorSize;
+
+			// check if the sector has an address frame but no data frame (RNF)
+			if (sechdr.mFDCStatus & 0x10) {
+				// no data frame -- ignore the specified data offset
+				psi.mDiskOffset = 0;
+				psi.mImageSize = 0;
+			} else {
+				// has data frame -- loosely validate just the starting offset just to avoid
+				// overflow; validating the full range must wait until we have the sector image size
+				psi.mDiskOffset = trackBaseOffset + sechdr.mDataOffset;
+
+				if (sechdr.mDataOffset >= trkhdr.mSize)
+					throw MyError("Invalid protected disk: track %u, sector %u has invalid sector data offset.", track, sechdr.mIndex);
+
+				psi.mImageSize = hasFullLongSectors ? psi.mPhysicalSize : defaultSectorSize;
+			}
+
 			psi.mRotPos = (float)sechdr.mTimingOffset / (float)kBitsPerTrackFM;
 			psi.mRotPos -= floorf(psi.mRotPos);
 			psi.mWeakDataOffset = -1;
@@ -1000,17 +1036,6 @@ void ATDiskImage::LoadATX(IVDRandomAccessStream& stream, uint32 len, const uint8
 				, psi.mFDCStatus & 0x04 ? "" : " long"
 				, psi.mWeakDataOffset >= 0 ? " weak" : ""
 				);
-
-			// Missing sectors do not have data.
-			if (!(sechdr.mFDCStatus & 0x10)) {
-				uint32 dataEnd = sechdr.mDataOffset + psi.mImageSize;
-
-				if (sechdr.mDataOffset < sectorDataStart || (dataEnd - sectorDataStart) > sectorDataLen)
-					throw MyError("Invalid protected disk: track %u, sector %u extends outside of sector data region.", track, sechdr.mIndex);
-
-				const uint8 *srcData = &trackBuf[sechdr.mDataOffset];
-				mImage.insert(mImage.end(), srcData, srcData + psi.mImageSize);
-			}
 		}
 
 		// process extra sector data
@@ -1042,24 +1067,61 @@ void ATDiskImage::LoadATX(IVDRandomAccessStream& stream, uint32 len, const uint8
 				if (ch.mType == ATXTrackChunkHeader::kTypeWeakBits) {
 					uint16 weakOffset = VDFromLE16(ch.mData);
 
-					if (weakOffset < psi.mPhysicalSize) {
-						psi.mWeakDataOffset = weakOffset;
+					// clamp to avoid losing overly large offsets; they will be later clamped to
+					// the final physical sector size below
+					psi.mWeakDataOffset = (sint16)std::min<uint16>(weakOffset, 0x7FFF);
 
-						g_ATLCDiskImage("Sector index %d -> weak offset %d\n"
-							, phyIndex
-							, weakOffset
-							);
-					}
+					g_ATLCDiskImage("Sector index %d -> weak offset %d\n"
+						, phyIndex
+						, weakOffset
+						);
 				} else if (ch.mType == ATXTrackChunkHeader::kTypeExtSectorHeader) {
 					const uint8 secSizeCode = ch.mData & 3;
 
 					if (!(psi.mFDCStatus & 0x04) && secSizeCode >= 2) {
 						psi.mPhysicalSize = 128 << secSizeCode;
+
+						if (hasFullLongSectors && psi.mImageSize > 0)
+							psi.mImageSize = psi.mPhysicalSize;
 					}
 				}
 			}
 
 			chunkOffset += chunkSize;
+		}
+
+		// finalize sector data now that image size is now determined
+		for(uint32 k=0; k<trkhdr.mNumSectors; ++k) {
+			const ATXSectorHeader& sechdr = sectorHeaders[k];
+			PhysicalSector& psec = psecs[phySectorLookup[k]];
+			ATDiskPhysicalSectorInfo& psi = psec.mInfo;
+
+			// now that we have both the weak data offset and the physical size, double check
+			// if the weak data offset is beyond end of sector, and clamp it if so; we leave it
+			// set in case this was meant to indicate an unstable CRC
+			if (psi.mWeakDataOffset >= 0 && (uint32)psi.mWeakDataOffset > (uint32)psi.mPhysicalSize)
+				psi.mWeakDataOffset = (sint16)psi.mPhysicalSize;
+
+			// skip sector if it has no data field
+			if (psi.mImageSize == 0)
+				continue;
+
+			const uint32 trackRelDataOffset = sechdr.mDataOffset - sectorDataStart;
+
+			if (sechdr.mDataOffset < sectorDataStart ||
+				trackRelDataOffset > sectorDataLen ||
+				sectorDataLen - trackRelDataOffset < psi.mImageSize)
+			{
+				throw MyError("Invalid ATX image: track %u, sector %u extends outside of sector data region.", track, sechdr.mIndex);
+			}
+
+			const uint8 *srcData = &trackBuf[sechdr.mDataOffset];
+			psi.mImageOffset = (sint32)mImage.size();
+
+			if (mImage.size() + psi.mImageSize > 256 * 1024 * 1024)
+				throw VDException("Unsupported ATX image: contains more than 256MB of sector data.");
+
+			mImage.insert(mImage.end(), srcData, srcData + psi.mImageSize);
 		}
 	}
 
@@ -1182,13 +1244,21 @@ void ATDiskImage::LoadATX(IVDRandomAccessStream& stream, uint32 len, const uint8
 	mGeometry.mbMFM = isTrack0MFM;
 }
 
-void ATDiskImage::LoadP2(IVDRandomAccessStream& stream, uint32 len, const uint8 *header) {
+void ATDiskImage::LoadP2(const uint8 *header) {
 	mBootSectorCount = 3;
 	mSectorSize = 128;
 	mImageFormat = kATDiskImageFormat_P2;
-	mTimingMode = kATDiskTimingMode_UseOrdered;
 
-	int sectorCount = VDReadUnalignedBEU16(&header[0]);
+	SetTimingModeP2P3(header[4]);
+
+	const uint32 imageSectorCount = VDReadUnalignedBEU16(&header[0]);
+
+	const auto throwInvalid = [] [[noreturn]] {
+		throw VDException("Invalid protected disk image.");
+	};
+
+	if (mImage.size() < imageSectorCount * (128 + 12))
+		throwInvalid();
 
 	g_ATLCDiskImage("PRO header: %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X\n"
 		, header[0]
@@ -1208,8 +1278,10 @@ void ATDiskImage::LoadP2(IVDRandomAccessStream& stream, uint32 len, const uint8 
 		, header[14]
 		, header[15]);
 
+	const uint32 sectorCount = std::min<uint32>(imageSectorCount, 720);
+
 	// read sector headers
-	for(int i=0; i<sectorCount; ++i) {
+	for(uint32 i=0; i<sectorCount; ++i) {
 		const uint8 *sectorhdr = &mImage[(128+12) * i];
 
 		g_ATLCDiskImage("Sector %03d: %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X\n"
@@ -1227,34 +1299,40 @@ void ATDiskImage::LoadP2(IVDRandomAccessStream& stream, uint32 len, const uint8 
 			, sectorhdr[10]
 			, sectorhdr[11]);
 
-		mPhysSectors.push_back();
-		PhysSectorInfo& psi = mPhysSectors.back();
+		PhysSectorInfo psiBase;
+		psiBase.mImageOffset= (128+12)*i+12;
+		psiBase.mDiskOffset = psiBase.mImageOffset + 16;
+		psiBase.mImageSize		= 128;
+		psiBase.mPhysicalSize	= 128;
+		psiBase.mFDCStatus	= sectorhdr[1];
+		psiBase.mRotPos		= 0;
+		psiBase.mWeakDataOffset = -1;
+		psiBase.mbDirty		= false;
+		psiBase.mbMFM		= false;
 
-		psi.mImageOffset= (128+12)*i+12;
-		psi.mDiskOffset = psi.mImageOffset + 16;
-		psi.mImageSize		= 128;
-		psi.mPhysicalSize	= 128;
-		psi.mFDCStatus	= sectorhdr[1];
-		psi.mRotPos		= 0;
-		psi.mWeakDataOffset = -1;
-		psi.mbDirty		= false;
-		psi.mbMFM		= false;
-
-		if (!(psi.mFDCStatus & 0x10)) {
-			psi.mImageSize = 0;
+		if (!(psiBase.mFDCStatus & 0x10)) {
+			psiBase.mImageSize = 0;
 		}
 
-		mVirtSectors.push_back();
+		mVirtSectors.emplace_back();
+		AddPhysicalSector(i, psiBase, false, nullptr, 0);
 
 		uint16 phantomSectorCount = sectorhdr[5];
 		if (phantomSectorCount) {
-			sectorCount -= phantomSectorCount;
+			if (phantomSectorCount > 5)
+				throwInvalid();
 
 			for(uint32 j=0; j<phantomSectorCount; ++j) {
-				uint32 phantomSectorOffset = sectorCount + sectorhdr[7 + j] - 1;
-				uint32 phantomSectorByteOffset = (128+12) * phantomSectorOffset;
-				if (phantomSectorByteOffset + 128 > mImage.size())
-					throw MyError("Invalid protected disk.");
+				const uint32 phantomSectorNum = sectorhdr[7 + j];
+
+				if (!phantomSectorNum)
+					throwInvalid();
+
+				uint32 imageSectorIndex = 720 + phantomSectorNum - 1;
+				if (imageSectorIndex >= imageSectorCount)
+					throwInvalid();
+
+				uint32 phantomSectorByteOffset = (128+12) * imageSectorIndex;
 				const uint8 *sectorhdr2 = &mImage[phantomSectorByteOffset];
 
 				ATDiskPhysicalSectorInfo psi;
@@ -1303,41 +1381,60 @@ void ATDiskImage::LoadP3(IVDRandomAccessStream& stream, uint32 len, const uint8 
 	mBootSectorCount = 3;
 	mSectorSize = 128;
 	mImageFormat = kATDiskImageFormat_P3;
-	mTimingMode = kATDiskTimingMode_UseOrdered;
 
+	SetTimingModeP2P3(header[4]);
+
+	const size_t imageSize = mImage.size();
 	uint32 sectorCount = VDReadUnalignedBEU16(&header[6]);
 
-	// read sector headers
+	const auto throwInvalid = [] [[noreturn]] {
+		throw VDException("Invalid protected disk image.");
+	};
+
+	if (imageSize < sectorCount * (128 + 12))
+		throwInvalid();
+
+	// init virtual sectors
+	mVirtSectors.clear();
+	mVirtSectors.resize(sectorCount);
+
+	// compute disk geometry (must happen after virtual sectors allocated)
+	ComputeGeometry();
+
+	// read physical headers
 	for(uint32 i=0; i<sectorCount; ++i) {
 		const uint8 *sectorhdr = &mImage[(128+12) * i];
 
-		g_ATLCDiskImage("Sector %03d: %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X\n"
-			, i + 1
-			, sectorhdr[0]
-			, sectorhdr[1]
-			, sectorhdr[2]
-			, sectorhdr[3]
-			, sectorhdr[4]
-			, sectorhdr[5]
-			, sectorhdr[6]
-			, sectorhdr[7]
-			, sectorhdr[8]
-			, sectorhdr[9]
-			, sectorhdr[10]
-			, sectorhdr[11]);
-
 		uint32 phantomSectorCount = sectorhdr[5];
 
-		mVirtSectors.push_back();
+		if (phantomSectorCount > 5)
+			throwInvalid();
 
 		for(uint32 j=0; j<=phantomSectorCount; ++j) {
 			uint8 idx = sectorhdr[6 + j];
 
 			uint32 phantomSectorOffset = idx ? sectorCount + idx - 1 : i;
 			uint32 phantomSectorByteOffset = (128+12) * phantomSectorOffset;
-			if (phantomSectorByteOffset + 128 > mImage.size())
-				throw MyError("Invalid protected disk.");
+			if (phantomSectorByteOffset >= imageSize || imageSize - phantomSectorByteOffset < 128 + 12)
+				throwInvalid();
+
 			const uint8 *sectorhdr2 = &mImage[phantomSectorByteOffset];
+
+			g_ATLCDiskImage("Sector %03d/%d: %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X\n"
+				, i + 1
+				, j + 1
+				, sectorhdr2[0]
+				, sectorhdr2[1]
+				, sectorhdr2[2]
+				, sectorhdr2[3]
+				, sectorhdr2[4]
+				, sectorhdr2[5]
+				, sectorhdr2[6]
+				, sectorhdr2[7]
+				, sectorhdr2[8]
+				, sectorhdr2[9]
+				, sectorhdr2[10]
+				, sectorhdr2[11]);
 
 			ATDiskPhysicalSectorInfo psi;
 			psi.mImageOffset= phantomSectorByteOffset+12;
@@ -1348,7 +1445,7 @@ void ATDiskImage::LoadP3(IVDRandomAccessStream& stream, uint32 len, const uint8 
 			psi.mRotPos		= 0;
 			psi.mWeakDataOffset = -1;
 			psi.mbDirty		= false;
-			psi.mbMFM		= false;
+			psi.mbMFM		= mGeometry.mbMFM;
 
 			if (!(psi.mFDCStatus & 0x10)) {
 				psi.mImageSize = 0;
@@ -1358,12 +1455,51 @@ void ATDiskImage::LoadP3(IVDRandomAccessStream& stream, uint32 len, const uint8 
 		}
 	}
 
-	ComputeGeometry();
 	Reinterleave(kATDiskInterleave_Default);
 }
 
+void ATDiskImage::SetTimingModeP2P3(uint8 mode) {
+	// Byte offset 4 in the PRO P2 and P3 header indicates the ProSystem
+	// emulation mode, in the order listed in the original APE software.
+	// Currently we only support global and local sector ordering.
+	//
+	// In practice, a lot of disk images use mode 2 (Global Flip/Flop).
+	// This is also the only mode supported by the trial version of
+	// APE. APE for Windows will let you change the mode, but only mode 2
+	// does anything and all other modes are silently disabled. This
+	// limitation is mentioned in the APE for DOS documentation.
+
+	mTimingMode = kATDiskTimingMode_UsePerSectorOrdered;
+
+	switch(mode) {
+		case 0:		// Simple Emulation
+		case 1:		// Full Random
+			break;
+
+		case 2:		// Global Flip/Flop
+			mTimingMode = kATDiskTimingMode_UseGlobalOrderedMax2;
+			break;
+
+		case 3:		// Global Flop/Flip
+		case 4:		// Heuristic
+		case 5:		// Sticky
+		case 6:		// Reverse Sticky
+		case 7:		// Shimmering
+		case 8:		// Reverse Shimmer
+		case 9:		// Rolling Thunder
+			break;
+	}
+}
+
 void ATDiskImage::LoadATR(IVDRandomAccessStream& stream, uint32 len, const wchar_t *origPath, const uint8 *header) {
+	const auto throwInvalid = [] [[noreturn]] {
+		throw VDException("Invalid ATR disk image.");
+	};
+
 	mSectorSize = header[4] + 256*header[5];
+
+	if (mSectorSize < 128)
+		throwInvalid();
 
 	uint32 imageBootSectorCount = 0;
 	bool packedBootSectors = false;
@@ -1377,7 +1513,7 @@ void ATDiskImage::LoadATR(IVDRandomAccessStream& stream, uint32 len, const wchar
 		if (mSectorSize == 256) {
 			uint32 headerParas = header[2] + 256*header[3];
 
-			if (!(headerParas & 0x0f)) {
+			if (!(headerParas & 0x0f) && len >= 3 * 256) {
 				imageBootSectorCount = 0;
 
 				// Okay, now we need to check for REALLY screwed up images where the
@@ -1427,7 +1563,9 @@ void ATDiskImage::LoadATR(IVDRandomAccessStream& stream, uint32 len, const wchar
 	uint32 partialSector = (len - 128*imageBootSectorCount) % mSectorSize;
 	uint32 sectorCount = wholeSectors + imageBootSectorCount;
 
-	if (partialSector) {
+	if (sectorCount > 65535)
+		sectorCount = 65535;
+	else if (partialSector) {
 		++sectorCount;
 
 		mImage.resize(mImage.size() + (mSectorSize - partialSector), 0);
@@ -1478,6 +1616,10 @@ void ATDiskImage::LoadARC(IVDRandomAccessStream& stream, const wchar_t *origPath
 	uint32 mapSectors = 0;
 	uint32 fileCount = 0;
 
+	const auto throwDiskTooLarge = [] [[noreturn]] {
+		throw VDException("ARC archive contains too much data to fit on a disk image.");
+	};
+
 	ATDiskFSEntryInfo entryInfo;
 	ATDiskFSFindHandle fh = arcfs->FindFirst(ATDiskFSKey::None, entryInfo);
 	if (fh != ATDiskFSFindHandle::Invalid) {
@@ -1485,6 +1627,9 @@ void ATDiskImage::LoadARC(IVDRandomAccessStream& stream, const wchar_t *origPath
 			do {
 				uint32 size = entryInfo.mBytes;
 				uint32 secs = ((size + 127) >> 7);
+
+				if (65535 - dataSectors < secs)
+					throwDiskTooLarge();
 
 				dataSectors += secs;
 				mapSectors += (secs + 59) / 60;
@@ -1518,6 +1663,10 @@ void ATDiskImage::LoadARC(IVDRandomAccessStream& stream, const wchar_t *origPath
 
 	// compute total sector count needed
 	uint32 totalSectors = bitmapSectors + nonBitmapSectors;
+
+	// fail if the disk image exceeds SIO limits
+	if (totalSectors > 65535)
+		throwDiskTooLarge();
 
 	// increase to a "nice" disk size if too small
 	if (totalSectors < 720)
@@ -1677,7 +1826,7 @@ void ATDiskImage::Save(const wchar_t *s, ATDiskImageFormat format) {
 			supportPhantoms = true;
 			supportErrors = true;
 			supportWeakSectors = false;
-			maxPhantoms = 7;
+			maxPhantoms = 6;
 			break;
 
 		case kATDiskImageFormat_ATX:
@@ -2149,8 +2298,6 @@ void ATDiskImage::Resize(uint32 newSectors) {
 
 		// Run through the list and collapse gaps, turning ranges into remapping pairs
 		// as we go.
-		uint32 dstLastStart = 0;
-		uint32 dstLastEnd = 0;
 		uint32 srcLastStart = 0;
 		uint32 srcLastEnd = 0;
 		uint32 imageSizeDelta = 0;
@@ -2158,35 +2305,40 @@ void ATDiskImage::Resize(uint32 newSectors) {
 		for(auto& span : imageSpans) {
 			if (span.first > srcLastEnd) {
 				// shift the previous block
-				memmove(&mImage[dstLastStart], &mImage[srcLastStart], dstLastEnd - dstLastStart);
+				memmove(&mImage[srcLastStart - imageSizeDelta], &mImage[srcLastStart], srcLastEnd - srcLastStart);
 
-				// remove the gap from the remapping
+				// accumulate the free space from the gap before this span
 				imageSizeDelta += span.first - srcLastEnd;
 
-				// start a new block
-				dstLastStart = dstLastEnd;
+				// start a new block with this span
 				srcLastStart = span.first;
 				srcLastEnd = span.second;
 			} else if (span.second > srcLastEnd) {
+				// overlapping or abutting block -- extend current block to span end
 				srcLastEnd = span.second;
-				dstLastEnd = srcLastEnd - imageSizeDelta;
 			}
 
+			// remap this span by the current accumulated shift
 			span.second = span.first - imageSizeDelta;
 		}
 
 		// shift the last block
-		memmove(&mImage[dstLastStart], &mImage[srcLastStart], dstLastEnd - dstLastStart);
+		if (srcLastEnd > srcLastStart)
+			memmove(&mImage[srcLastStart - imageSizeDelta], &mImage[srcLastStart], srcLastEnd - srcLastStart);
 
 		// trim the image buffer; note that this won't actually release
 		// memory, but it does prevent us from accumulating cruft on a later
 		// extend
-		mImage.resize(dstLastEnd);
+		mImage.resize(srcLastEnd - imageSizeDelta);
 
 		// relocate all offsets
 		for(auto& ps : mPhysSectors) {
-			ps.mImageOffset = std::lower_bound(imageSpans.begin(), imageSpans.end(), ps.mImageOffset,
-				[](const Span& a, uint32 b) { return a.first < b; })->second;
+			if (ps.mImageSize) {
+				ps.mImageOffset = std::lower_bound(imageSpans.begin(), imageSpans.end(), ps.mImageOffset,
+					[](const Span& a, uint32 b) { return a.first < b; })->second;
+			} else {
+				ps.mImageOffset = 0;
+			}
 		}
 	} else {
 		// We're growing. Extend the image first.
@@ -2266,15 +2418,18 @@ void ATDiskImage::FormatTrack(uint32 vsIndexStart, uint32 vsCount, const ATDiskV
 		const ATDiskVirtualSectorInfo& vsi0 = mVirtSectors[0];
 
 		if (vsi0.mNumPhysSectors) {
-			const ATDiskPhysicalSectorInfo *psis = &mPhysSectors[vsi0.mFirstPhysSector];
+			uint32 physIndex = vsi0.mFirstPhysSector;
 
 			mGeometry.mbMFM = false;
 
 			for(uint32 i=0; i<vsi0.mNumPhysSectors; ++i) {
-				if (psis[i].mbMFM) {
+				const auto& psi = mPhysSectors[physIndex];
+				if (psi.mbMFM) {
 					mGeometry.mbMFM = true;
 					break;
 				}
+
+				physIndex = psi.mNextPhysIndex;
 			}
 		}
 	}
@@ -2310,7 +2465,7 @@ void ATDiskImage::Reinterleave(ATDiskInterleave interleave) {
 			float posInc = 1.0f / (float)n;
 
 			for(uint32 i=0; i<n; ++i) {
-				mPhysSectors[psec].mRotPos = pos;
+				mPhysSectors[psec].mRotPos = pos - floorf(pos);
 				pos += posInc;
 
 				psec = mPhysSectors[psec].mNextPhysIndex;
@@ -2428,22 +2583,27 @@ void ATDiskImage::SaveXFD(IVDRandomAccessStream& fs, PhysSectors& phySecs) {
 }
 
 void ATDiskImage::SaveP2(IVDRandomAccessStream& f, PhysSectors& phySecs) {
-	// select emulation mode
+	// select emulation mode and count physical sectors
 	uint8 mode = 0x00;
+	uint32 encodedSectorCount = 0;
 
 	for(const VirtSectorInfo& vsi : mVirtSectors) {
 		if (vsi.mNumPhysSectors > 1) {
 			// select flip/flop if there are any phantom sectors
 			mode = 0x02;
-			break;
 		}
+
+		if (vsi.mNumPhysSectors == 0)
+			++encodedSectorCount;
+		else
+			encodedSectorCount += vsi.mNumPhysSectors;
 	}
 
 	// write file header
 	const uint32 numSectors = (uint32)mVirtSectors.size();
 	uint8 header[16] = {0};
 
-	VDWriteUnalignedBEU16(&header[0], (uint16)mPhysSectors.size());
+	VDWriteUnalignedBEU16(&header[0], encodedSectorCount);
 	header[2] = (uint8)'P';
 	header[3] = (uint8)'2';
 	header[4] = mode;
@@ -2496,7 +2656,10 @@ void ATDiskImage::SaveP2(IVDRandomAccessStream& f, PhysSectors& phySecs) {
 
 		// set drive and FDC status and copy sector data
 		if (psi) {
-			memcpy(sectorData.mData, &mImage[psi->mImageOffset], 128);
+			memset(sectorData.mData, 0, sizeof sectorData.mData);
+
+			if (psi->mImageSize)
+				memcpy(sectorData.mData, &mImage[psi->mImageOffset], std::min<size_t>(128, psi->mImageSize));
 
 			sectorData.mStatus[1] = psi->mFDCStatus;
 		} else {
@@ -2525,20 +2688,25 @@ void ATDiskImage::SaveP2(IVDRandomAccessStream& f, PhysSectors& phySecs) {
 void ATDiskImage::SaveP3(IVDRandomAccessStream& f, PhysSectors& phySecs) {
 	// select emulation mode
 	uint8 mode = 0x00;
+	uint32 encodedSectorCount = 0;
 
 	for(const VirtSectorInfo& vsi : mVirtSectors) {
 		if (vsi.mNumPhysSectors > 1) {
 			// select flip/flop if there are any phantom sectors
 			mode = 0x02;
-			break;
 		}
+
+		if (vsi.mNumPhysSectors == 0)
+			++encodedSectorCount;
+		else
+			encodedSectorCount += vsi.mNumPhysSectors;
 	}
 
 	// write file header
 	const uint32 numSectors = (uint32)mVirtSectors.size();
 	uint8 header[16] = {0};
 
-	VDWriteUnalignedBEU16(&header[0], (uint16)mPhysSectors.size());
+	VDWriteUnalignedBEU16(&header[0], (uint16)encodedSectorCount);
 	header[2] = (uint8)'P';
 	header[3] = (uint8)'3';
 	header[4] = mode;
@@ -2589,7 +2757,10 @@ void ATDiskImage::SaveP3(IVDRandomAccessStream& f, PhysSectors& phySecs) {
 
 		// set drive and FDC status and copy sector data
 		if (psi) {
-			memcpy(sectorData.mData, &mImage[psi->mImageOffset], 128);
+			memset(sectorData.mData, 0, sizeof sectorData.mData);
+
+			if (psi->mImageSize)
+				memcpy(sectorData.mData, &mImage[psi->mImageOffset], std::min<size_t>(128, psi->mImageSize));
 
 			sectorData.mStatus[1] = psi->mFDCStatus;
 		} else {

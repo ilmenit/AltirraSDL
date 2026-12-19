@@ -29,9 +29,18 @@ class IVDRandomAccessStream;
 class IATDiskImage;
 
 enum ATDiskTimingMode {
+	// no timing mode preferred
 	kATDiskTimingMode_Any,
+
+	// prefer using sector angular position
 	kATDiskTimingMode_UsePrecise,
-	kATDiskTimingMode_UseOrdered
+
+	// prefer using global rotation for all virtual sectors with phantoms, max
+	// two only
+	kATDiskTimingMode_UseGlobalOrderedMax2,
+
+	// prefer using local rotation for all virtual sectors with phantoms
+	kATDiskTimingMode_UsePerSectorOrdered,
 };
 
 struct ATDiskVirtualSectorInfo {
