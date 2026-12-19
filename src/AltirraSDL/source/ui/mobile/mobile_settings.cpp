@@ -337,9 +337,7 @@ void RenderSettings(ATSimulator &sim, ATUIState &uiState,
 				ICON_MD_VIDEOGAME_ASSET };
 
 			cats[n++] = { "Save State",
-				VDStringA().sprintf("Auto-save: %s  \xC2\xB7  Restore: %s",
-					mobileState.autoSaveOnSuspend ? "on" : "off",
-					mobileState.autoRestoreOnStart ? "on" : "off"),
+				VDStringA("Continue checkpoints and quick saves"),
 				ATMobileSettingsPage::SaveState,
 				ICON_MD_SAVE };
 
@@ -887,7 +885,20 @@ void RenderSettings(ATSimulator &sim, ATUIState &uiState,
 
 		// --- Sub-page: Save State ---
 		if (s_settingsPage == ATMobileSettingsPage::SaveState) {
-		ATTouchSection("Save State");
+		ATTouchSection("Continue checkpoints");
+		ATTouchMutedText(
+			"Continue loads the latest checkpoint for that game version. "
+			"Start fresh boots the game normally and keeps the earlier "
+			"checkpoint until you save a new one.");
+
+		if (ATTouchToggle("Save when switching games",
+			&mobileState.autoSaveOnGameSwitch))
+		{
+			SaveMobileConfig(mobileState);
+		}
+		ATTouchMutedText(
+			"Save the current game before opening a different game. "
+			"Resume current session returns to your live progress from the library.");
 
 		if (ATTouchToggle("Auto-save on background",
 			&mobileState.autoSaveOnSuspend))
@@ -903,7 +914,8 @@ void RenderSettings(ATSimulator &sim, ATUIState &uiState,
 			SaveMobileConfig(mobileState);
 		}
 		ATTouchMutedText(
-			"Save when exiting with the exit confirmation disabled.");
+			"Save a checkpoint when exiting with the exit confirmation disabled. "
+			"With confirmation enabled, choose Save & exit.");
 
 		if (ATTouchToggle("Resume last game on startup",
 			&mobileState.autoRestoreOnStart))
@@ -911,15 +923,26 @@ void RenderSettings(ATSimulator &sim, ATUIState &uiState,
 			SaveMobileConfig(mobileState);
 		}
 		ATTouchMutedText(
-			"Open the last game directly when its checkpoint is available. "
-			"Otherwise open the Game Library.");
+			"Open the last played game if it has a startup checkpoint. "
+			"If you started a new game and left before saving, open the library.");
 
-		ImGui::Spacing();
+		ImGui::BeginDisabled(!mobileState.gameLoaded
+			|| ATGetLastBootMediaPathSDL3().empty());
+		if (ATTouchButton("Save checkpoint now", ImVec2(-1, dp(48.0f)),
+			ATTouchButtonStyle::Accent, ICON_MD_SAVE)) {
+			std::string error;
+			if (ATMobileUI_SaveSuspendState(sim, mobileState, &error))
+				ATTouchPushFeedback("Checkpoint saved",
+					"Continue will pick up from here.", ATTouchToastSeverity::Success);
+			else
+				ShowInfoModal("Could not save checkpoint", error.c_str());
+		}
+		ImGui::EndDisabled();
 
-		// Manual save / load buttons — always available so the user
-		// can checkpoint a run independently of the auto-save setting.
+		ATTouchSection("Quick saves");
+		ATTouchMutedText("Use Quick Load to restore your manual quick save.");
 		float halfW = (ImGui::GetContentRegionAvail().x - dp(8.0f)) * 0.5f;
-		if (ATTouchButton("Save State Now", ImVec2(halfW, dp(56.0f)),
+		if (ATTouchButton("Quick Save", ImVec2(halfW, dp(56.0f)),
 			ATTouchButtonStyle::Accent, ICON_MD_SAVE))
 		{
 			try {
@@ -932,7 +955,7 @@ void RenderSettings(ATSimulator &sim, ATUIState &uiState,
 			}
 		}
 		ImGui::SameLine();
-		if (ATTouchButton("Load State Now", ImVec2(halfW, dp(56.0f)),
+		if (ATTouchButton("Quick Load", ImVec2(halfW, dp(56.0f)),
 			ATTouchButtonStyle::Neutral, ICON_MD_RESTORE)) {
 			VDStringW path = QuickSaveStatePath();
 			if (!VDDoesPathExist(path.c_str())) {

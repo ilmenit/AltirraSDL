@@ -95,6 +95,7 @@ static void LoadMobileConfig(ATMobileUIState &mobileState) {
 	mobileState.layoutConfig.controlOpacity = opacityPct / 100.0f;
 	mobileState.layoutConfig.hapticEnabled = key.getBool("HapticEnabled", true);
 	mobileState.autoSaveOnSuspend   = key.getBool("AutoSaveOnSuspend", true);
+	mobileState.autoSaveOnGameSwitch = key.getBool("AutoSaveOnGameSwitch", true);
 	mobileState.saveStateOnExit     = key.getBool("SaveStateOnExit", false);
 	mobileState.autoRestoreOnStart  = key.getBool("AutoRestoreOnStart",
 		key.getBool("FirstRunComplete", false));
@@ -134,6 +135,7 @@ void SaveMobileConfig(const ATMobileUIState &mobileState) {  // shared via mobil
 		key.setInt("ControlOpacity", pct);
 		key.setBool("HapticEnabled", mobileState.layoutConfig.hapticEnabled);
 		key.setBool("AutoSaveOnSuspend",  mobileState.autoSaveOnSuspend);
+		key.setBool("AutoSaveOnGameSwitch", mobileState.autoSaveOnGameSwitch);
 		key.setBool("SaveStateOnExit",    mobileState.saveStateOnExit);
 		key.setBool("AutoRestoreOnStart", mobileState.autoRestoreOnStart);
 		key.setBool("FxScanlines",      mobileState.fxScanlines);
@@ -484,7 +486,9 @@ void ATMobileUI_ShowExitEmulatorConfirm(ATSimulator &sim,
 			discardAndQuit();
 		return;
 	}
-	ShowConfirmDialog("Exit Emulator", "Save this game before exiting?", saveAndQuit);
+	ShowConfirmDialog("Exit Emulator",
+		"Save a checkpoint for Continue before exiting? "
+		"Exit without saving keeps any earlier checkpoint.", saveAndQuit);
 	s_confirmActionLabel = "Save & exit";
 	s_confirmAlternateAction = discardAndQuit;
 	s_confirmAlternateLabel = "Exit without saving";

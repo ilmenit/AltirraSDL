@@ -189,18 +189,19 @@ void DrawText(const GameEntry &entry, const ATMobilePalette &pal,
 // The two-button footer, identical in both docks.  Returns nothing —
 // both actions are terminal for this frame's panel.
 void DrawActions(ATSimulator &sim, ATMobileUIState &mobileState,
-	int entryIndex, const GameEntry &entry, float availW)
+	int entryIndex, const GameEntry &entry, float availW, bool canContinue,
+	const VDStringA &checkpointCaption)
 {
 	const float btnH = dp(ATTouch::kButtonHeightNormal);
 	const float gap = dp(8.0f);
 	const float halfW = (availW - gap) * 0.5f;
 
-	const bool canContinue = entry.mVariants.size() == 1
-		&& ATMobileUI_HasCheckpoint(entry.mVariants.front().mPath);
 	if (canContinue) {
 		if (ATTouchButton("Continue", ImVec2(-1, btnH),
 			ATTouchButtonStyle::Accent, ICON_MD_PLAY_ARROW))
 			GameBrowser_ContinueVariant(entry.mVariants.front().mPath);
+		if (!checkpointCaption.empty())
+			ATTouchMutedText(checkpointCaption.c_str());
 	}
 	if (ATTouchButton(canContinue ? "Start fresh##preview" : "Play##preview", ImVec2(halfW, btnH),
 		ATTouchButtonStyle::Accent, ICON_MD_PLAY_ARROW))
@@ -321,8 +322,17 @@ void GamePreview_Render(ATSimulator &sim, ATMobileUIState &mobileState,
 		|| previousFrame != frame - 1;
 	previousEntry = entryIndex;
 	previousFrame = frame;
-	const float footerH = dp(ATTouch::kButtonHeightNormal)
+	uint64 savedAt = 0;
+	const bool canContinue = entry.mVariants.size() == 1
+		&& ATMobileUI_HasCheckpoint(entry.mVariants.front().mPath, &savedAt);
+	const VDStringA checkpointCaption = GameBrowser_CheckpointCaption(savedAt);
+	const float actionH = dp(ATTouch::kButtonHeightNormal)
 		+ ImGui::GetStyle().ItemSpacing.y;
+	float footerH = canContinue ? 2 * actionH : actionH;
+	if (!checkpointCaption.empty())
+		footerH += ImGui::CalcTextSize(checkpointCaption.c_str(), nullptr,
+			false, ImGui::GetContentRegionAvail().x).y
+			+ ImGui::GetStyle().ItemSpacing.y;
 
 	// Give the artwork and synopsis one scrolling surface. A reader can
 	// move the artwork fully out of view while the actions stay available.
@@ -342,7 +352,7 @@ void GamePreview_Render(ATSimulator &sim, ATMobileUIState &mobileState,
 	ImGui::EndChild();
 
 	DrawActions(sim, mobileState, entryIndex, entry,
-		ImGui::GetContentRegionAvail().x);
+		ImGui::GetContentRegionAvail().x, canContinue, checkpointCaption);
 
 	ImGui::EndChild();
 	ImGui::PopStyleVar(2);
