@@ -20,6 +20,7 @@ class ATSimulator;
 // Global enable flag — set by --test-mode command line argument.
 // When false, all test mode code is skipped (zero overhead).
 extern bool g_testModeEnabled;
+extern bool g_testLibraryExitOnBack;
 // Synthetic physical_focus events also drive focus-dependent diagnostics.
 bool ATTestModeWindowFocused(bool nativeFocus);
 

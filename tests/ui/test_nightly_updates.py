@@ -125,10 +125,12 @@ def test_gaming_update_with_controller(start):
     assert f'"Skipped commit" = "{COMMIT}"' in config.read_text()
     with launch("gaming", NEXT_COMMIT) as emu:
         wait_for_item(emu, "Later")
+        emu.send("mobile_exit_confirm on_back")
         controller = emu.send("virtual_controller attach gamepad")["index"]
         emu.wait_frames(5)
         press(1)  # B dismisses the modal without skipping the update.
         assert not emu.find_item("Nightly Updates", "Later")
+        assert not emu.find_item("##MobileConfirm", "Confirm")
         emu.send(f"virtual_controller detach {controller}")
     assert f'"Skipped commit" = "{COMMIT}"' in config.read_text()
 

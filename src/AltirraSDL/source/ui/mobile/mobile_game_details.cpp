@@ -142,7 +142,7 @@ void RenderGameDetails(ATSimulator &sim, ATUIState &uiState,
 		// so we must NOT also handle them here — a single Back press
 		// would otherwise pop two levels at once.
 		const VDStringA displayName = VDTextWToU8(entry.mDisplayName);
-		if (ATTouchScreenHeader(displayName.c_str())) {
+		if (ATTouchScreenHeader(displayName.c_str()) && !MobileDialogOwnsInput()) {
 			GameDetails_Close();
 			mobileState.currentScreen = ATMobileUIScreen::GameBrowser;
 			ImGui::End();

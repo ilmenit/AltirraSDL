@@ -88,6 +88,7 @@ extern VDVideoDisplaySDL3 *g_pDisplay;
 #include <cmath>
 
 bool g_testModeEnabled = false;
+bool g_testLibraryExitOnBack = false;
 extern ATMobileUIState g_mobileState;
 extern ATUICommandManager& ATUIGetCommandManager();
 extern SDL_Window *g_pWindow;
@@ -2409,6 +2410,13 @@ static std::string DispatchCommand(std::string cmd, ATSimulator &sim, ATUIState 
 	}
 
 	if (verb == "mobile_exit_confirm") {
+		const auto when = NextToken(cmd);
+		if (when == "on_back") {
+			g_testLibraryExitOnBack = true;
+			return JsonOk();
+		}
+		if (!when.empty())
+			return JsonError("usage: mobile_exit_confirm [on_back]");
 		ATUISetMode(ATUIMode::Gaming);
 		ATUIApplyModeStyle(1.0f);
 		ATMobileUI_ShowExitEmulatorConfirm(sim, state, g_mobileState);
@@ -3742,7 +3750,7 @@ static std::string DispatchCommand(std::string cmd, ATSimulator &sim, ATUIState 
 			"\"mobile_hamburger\","
 			"\"mobile_screen <browser|details|settings|files|menu|none>\","
 			"\"set_window_size <w> <h>\","
-			"\"mobile_exit_confirm\","
+			"\"mobile_exit_confirm [on_back]\","
 			"\"send_text <utf8>\","
 			"\"click <window> <label>\","
 			"\"click_label <window> <label with spaces>\","

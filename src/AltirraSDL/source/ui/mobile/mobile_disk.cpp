@@ -387,8 +387,8 @@ void RenderMobileDiskManager(ATSimulator &sim, ATUIState &uiState,
 		| ImGuiWindowFlags_NoBackground;
 
 	if (ImGui::Begin("##MobileDiskMgr", nullptr, flags)) {
-		// ESC / B-button / Backspace returns to hamburger.
-		if (!s_confirmActive && !s_infoModalOpen) {
+		// The disk variant picker closes before Back can leave Disk Drives.
+		if (!MobileDialogOwnsInput() && !GameBrowser_IsVariantPickerOpen()) {
 			bool back = ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false);
 			if (!ImGui::IsAnyItemActive()) {
 				back = back

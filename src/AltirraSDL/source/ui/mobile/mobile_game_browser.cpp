@@ -30,6 +30,9 @@
 #include "ui_mode.h"
 #include "ui_frame_capture.h"
 #include "oshelper.h"
+#ifndef __ANDROID__
+#include "ui_testmode.h"
+#endif
 #include <vd2/system/error.h>
 #include <vd2/system/filesys.h>
 #include <vd2/Kasumi/pixmap.h>
@@ -707,11 +710,16 @@ static void RenderLetterPickerModal(ImGuiIO &io,
 
 // Variant picker popup
 static bool s_variantPickerOpen = false;
+
 static size_t s_variantPickerEntry = 0;
 // When set, the picker is in "swap" mode: tapping a variant hands the
 // path to the callback instead of booting it.  Used by the Disk
 // Drives "Select" button to LoadDisk() without resetting the session.
 static std::function<void(const VDStringW &)> s_variantPickerSwapCb;
+
+bool GameBrowser_IsVariantPickerOpen() {
+	return s_variantPickerOpen;
+}
 
 // ── External-picker mode ──────────────────────────────────────────
 // When the Game Browser is opened by an external screen (currently
@@ -1067,23 +1075,21 @@ static void RenderVariantPicker(ATSimulator &sim, ATMobileUIState &mobileState) 
 	static bool prevOpen = false;
 	const char *kPopupId = "##MobileVariantPicker";
 
-	if (!s_variantPickerOpen || !s_gameLibrary) {
-		// Clean up any stale swap callback if the picker was closed
-		// by external state (library shutdown, etc.).
-		if (!s_variantPickerOpen) {
-			s_variantPickerSwapCb = nullptr;
-			prevOpen = false;
+	if (!s_variantPickerOpen || !s_gameLibrary
+		|| s_variantPickerEntry >= s_gameLibrary->GetEntries().size()) {
+		// A rescan or external picker cancellation can invalidate the
+		// entry while its ImGui popup is still open.
+		if (prevOpen && ImGui::BeginPopupModal(kPopupId)) {
+			ImGui::CloseCurrentPopup();
+			ImGui::EndPopup();
 		}
+		s_variantPickerOpen = false;
+		s_variantPickerSwapCb = nullptr;
+		prevOpen = ImGui::IsPopupOpen(kPopupId);
 		return;
 	}
 
 	auto &entries = s_gameLibrary->GetEntries();
-	if (s_variantPickerEntry >= entries.size()) {
-		s_variantPickerOpen = false;
-		s_variantPickerSwapCb = nullptr;
-		prevOpen = false;
-		return;
-	}
 
 	if (!prevOpen) {
 		ImGui::OpenPopup(kPopupId);
@@ -1689,24 +1695,13 @@ void RenderGameBrowser(ATSimulator &sim, ATUIState &uiState,
 				ImGuiChildFlags_NavFlattened);
 		}
 
-		// ── Gamepad / keyboard back navigation ───────────────────
-		// ESC / B / Backspace: context-dependent.
-		// If search or variant picker is active, close it.
-		// If a game was running, return to it.
-		// Otherwise this IS the home screen — on Android we minimize
-		// the activity to the launcher (the Android idiom for "Back
-		// on root"), which keeps the process alive in the background
-		// so the user can resume from the task switcher.  On desktop
-		// there is no equivalent gesture, so Back on root is a no-op
-		// and the user closes the window through normal OS chrome.
-		//
-		// When the letter picker modal is open it owns the back key —
-		// we must not also process it here, otherwise a single ESC
-		// press would close the modal AND pop the browser.
+		// Back belongs to the foreground dialog or picker while it is
+		// open. Otherwise clear the active filter, leave the picker mode,
+		// or return to the game. Android asks to quit at the library root.
+		const bool libraryOwnsBack = !actionsOwnInput && !MobileDialogOwnsInput()
+			&& !s_letterPickerOpen && !s_variantPickerOpen;
 		bool backPressed = false;
-		if (!actionsOwnInput && !s_confirmActive && !s_infoModalOpen
-			&& !s_letterPickerOpen)
-		{
+		if (libraryOwnsBack) {
 			backPressed = ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false);
 			if (!ImGui::IsAnyItemActive()) {
 				backPressed = backPressed
@@ -1715,10 +1710,13 @@ void RenderGameBrowser(ATSimulator &sim, ATUIState &uiState,
 			}
 		}
 
+#ifdef __ANDROID__
+		constexpr bool exitOnRootBack = true;
+#else
+		const bool exitOnRootBack = g_testLibraryExitOnBack;
+#endif
 		if (backPressed) {
-			if (s_variantPickerOpen) {
-				s_variantPickerOpen = false;
-			} else if (s_searchActive) {
+			if (s_searchActive) {
 				s_searchBuf[0] = '\0';
 				s_searchFilter.clear();
 				s_searchActive = false;
@@ -1731,14 +1729,9 @@ void RenderGameBrowser(ATSimulator &sim, ATUIState &uiState,
 				// Picker mode: back exits the picker without booting.
 				CancelPicker();
 			} else if (mobileState.gameLoaded) {
-				mobileState.currentScreen = ATMobileUIScreen::None;
-				sim.Resume();
-			} else {
-#ifdef __ANDROID__
-				// Root Game Library screen with no game: ask for a clean
-				// emulator exit instead of silently backgrounding the app.
+				ATMobileUI_CloseMenu(sim, mobileState);
+			} else if (exitOnRootBack) {
 				ATMobileUI_ShowExitEmulatorConfirm(sim, uiState, mobileState);
-#endif
 			}
 		}
 
@@ -2158,8 +2151,7 @@ void RenderGameBrowser(ATSimulator &sim, ATUIState &uiState,
 				if (ImGui::IsItemFocused() || ImGui::IsItemActive())
 					letterBarHasFocus = true;
 
-				if (!actionsOwnInput && !s_confirmActive && !s_infoModalOpen
-					&& ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+				if (libraryOwnsBack && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
 					s_searchBuf[0] = '\0';
 					s_searchFilter.clear();
 					s_searchActive = false;

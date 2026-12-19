@@ -26,6 +26,7 @@
 
 #include "ui_mobile.h"
 #include "ui_main.h"
+#include "ui_confirm_dialog.h"
 #include "touch_controls.h"
 #include "touch_widgets.h"
 #include "simulator.h"
@@ -389,11 +390,13 @@ bool s_showAllFiles = false;
 VDStringA s_infoModalTitle;
 VDStringA s_infoModalBody;
 bool      s_infoModalOpen = false;
+int       s_infoModalOpenedFrame = -1;
 
 void ShowInfoModal(const char *title, const char *body) {
 	s_infoModalTitle = title ? title : "";
 	s_infoModalBody  = body ? body : "";
 	s_infoModalOpen  = true;
+	s_infoModalOpenedFrame = ImGui::GetCurrentContext() ? ImGui::GetFrameCount() : -1;
 }
 
 // Confirm dialog — reuses the same mobile sheet renderer as the
@@ -407,6 +410,12 @@ std::function<void()> s_confirmAlternateAction;
 const char *s_confirmActionLabel = "Confirm";
 const char *s_confirmAlternateLabel = nullptr;
 bool      s_confirmActive = false;
+int       s_confirmOpenedFrame = -1;
+
+bool MobileDialogOwnsInput() {
+	return s_confirmActive || s_infoModalOpen || ATUIIsConfirmDialogActive()
+		|| ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
+}
 
 void ShowConfirmDialog(const char *title, const char *body,
 	std::function<void()> onConfirm)
@@ -418,6 +427,7 @@ void ShowConfirmDialog(const char *title, const char *body,
 	s_confirmAlternateAction = nullptr;
 	s_confirmAlternateLabel = nullptr;
 	s_confirmActive = true;
+	s_confirmOpenedFrame = ImGui::GetCurrentContext() ? ImGui::GetFrameCount() : -1;
 }
 
 // Public forwarders — give non-mobile translation units (ui_main.cpp
@@ -860,10 +870,11 @@ void ATMobileUI_OpenMenu(ATSimulator &sim, ATMobileUIState &mobileState) {
 }
 
 void ATMobileUI_CloseMenu(ATSimulator &sim, ATMobileUIState &mobileState) {
+	const bool wasPaused = MobileSessionWasPaused(sim, mobileState);
 	mobileState.currentScreen = ATMobileUIScreen::None;
 	mobileState.touchOverlayIdleSeconds = 0.0f;
 	s_menuPauseActive = false;
-	if (!s_wasPausedBeforeMenu)
+	if (!wasPaused)
 		sim.Resume();
 }
 
