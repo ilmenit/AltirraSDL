@@ -29,6 +29,7 @@ struct ATVorbisCodeBook {
 	static constexpr uint32_t kQuickMask = kQuickTableSize - 1;
 
 	uint32_t mDimension;
+	uint32_t mEntries;
 	bool mbQuickOnly;
 
 	uint16_t mQuickTable[kQuickTableSize][2];
@@ -250,7 +251,7 @@ private:
 
 	struct MappingInfo {
 		uint8_t mNumSubMaps = 0;			// 1..16 
-		uint8_t mNumCouplingSteps = 0;		// 0..256
+		uint16_t mNumCouplingSteps = 0;		// 0..256
 
 		CouplingStep mCouplingSteps[256] {};
 
@@ -316,7 +317,7 @@ private:
 	vdfastvector<ResidueInfo> mResidues;
 
 	vdfastvector<ModeInfo> mModes;
-	vdfastvector<MappingInfo> mMappings;
+	vdvector<MappingInfo> mMappings;
 
 	uint8_t *mpPacketSrc = nullptr;
 	uint32_t mPacketLenLeft = 0;

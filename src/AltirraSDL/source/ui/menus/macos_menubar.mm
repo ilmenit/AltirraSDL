@@ -455,7 +455,7 @@ static void BuildFileMenu(NSMenu *menu) {
 		});
 		AddItem(casMenu, @"Load...", false, true, [=]{
 			static const SDL_DialogFileFilter casFilters[] = {
-				{ "Cassette Images", "cas;wav" }, { "All Files", "*" },
+				{ "Cassette Images", "cas;wav;flac;ogg" }, { "All Files", "*" },
 			};
 			ATUIShowOpenFileDialog('cass', [](void *, const char * const *fl, int) {
 				if (fl && fl[0])

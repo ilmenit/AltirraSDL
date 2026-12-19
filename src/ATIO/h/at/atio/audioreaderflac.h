@@ -55,8 +55,11 @@ private:
 		VDFORCEINLINE sint32 GetBitsSigned(uint32 n);
 		VDFORCEINLINE sint32 GetBitsSignedLong(uint32 n);
 
-		template<bool T_HaveLzcnt>
 		VDFORCEINLINE uint32 GetUnaryValue();
+
+#if defined(VD_CPU_X86) || defined(VD_CPU_X64)
+		VDFORCEINLINE uint32 GetUnaryValue_LZCNT();
+#endif
 
 		VDFORCEINLINE void Refill();
 
@@ -88,7 +91,20 @@ private:
 	template<int Order>
 	void ReconstructLPC_Narrow_SSSE3(sint32 *y, uint32 n, const sint32 *lpcCoeffs, int qlpShift);
 
-	void ParseResiduals(BitReader& __restrict bitReader, std::span<sint32> buffer, uint32 order);
+	void ParseResiduals(BitReader& VDRESTRICT bitReader, std::span<sint32> buffer, uint32 order);
+
+	void ParseResidualsRiceGolomb(BitReader& VDRESTRICT bitReader, uint32 riceParam, std::span<sint32> partition);
+
+	template<auto T_RiceParam>
+	void ParseResidualsRiceGolomb2(BitReader& VDRESTRICT bitReader, std::span<sint32> partition);
+
+	template<auto T_RiceParam>
+	void ParseResidualsRiceGolomb3(BitReader& VDRESTRICT bitReader, std::span<sint32> partition);
+
+#if defined(VD_CPU_X86) || defined(VD_CPU_X64)
+	template<auto T_RiceParam>
+	void ParseResidualsRiceGolomb3_LZCNT(BitReader& VDRESTRICT bitReader, std::span<sint32> partition);
+#endif
 
 	bool TryRead(void *buf, uint32 bytes);
 	void Read(void *buf, uint32 bytes);

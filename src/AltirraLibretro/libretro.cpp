@@ -249,12 +249,12 @@ constexpr int kMaxAdvancePerFrame = 2000000;
 
 double MasterClockForStandard(ATVideoStandard standard) {
 	if (standard == kATVideoStandard_SECAM)
-		return kATMasterClock_SECAM;
+		return kATMasterClock_SECAM<double>;
 
 	const bool hz50 =
 		standard != kATVideoStandard_NTSC
 		&& standard != kATVideoStandard_PAL60;
-	return hz50 ? kATMasterClock_PAL : kATMasterClock_NTSC;
+	return hz50 ? kATMasterClock_PAL<double> : kATMasterClock_NTSC<double>;
 }
 
 void UpdateAudioClockForStandard(ATVideoStandard standard) {

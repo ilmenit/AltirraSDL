@@ -77,8 +77,8 @@ uint32_t FramePeriodUs(const ATNetplay::NetBootConfig& config) {
 	switch ((ATVideoStandard)config.videoStandard) {
 		case kATVideoStandard_PAL: rate = kATFrameRate_PAL; break;
 		case kATVideoStandard_SECAM: rate = kATFrameRate_SECAM; break;
-		case kATVideoStandard_PAL60: rate = kATMasterClock_PAL / (114.0 * 262.0); break;
-		case kATVideoStandard_NTSC50: rate = kATMasterClock_NTSC / (114.0 * 312.0); break;
+		case kATVideoStandard_PAL60: rate = kATMasterClock_PAL<double> / (114.0 * 262.0); break;
+		case kATVideoStandard_NTSC50: rate = kATMasterClock_NTSC<double> / (114.0 * 312.0); break;
 		default: break;
 	}
 	return (uint32_t)(1000000.0 / rate + 0.5);

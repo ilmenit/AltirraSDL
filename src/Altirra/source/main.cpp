@@ -494,9 +494,9 @@ void ATUIUpdateSpeedTiming() {
 	// PAL: 1.773447MHz master clock, 312 scanlines of 114 clocks each
 	// SECAM: 1.7815MHz master clock, 312 scanlines of 114 clocks each
 	static constexpr double kMasterClocks[3]={
-		kATMasterClock_NTSC,
-		kATMasterClock_PAL,
-		kATMasterClock_SECAM,
+		kATMasterClock_NTSC<double>,
+		kATMasterClock_PAL<double>,
+		kATMasterClock_SECAM<double>,
 	};
 
 	static constexpr double kPeriods[3][3]={

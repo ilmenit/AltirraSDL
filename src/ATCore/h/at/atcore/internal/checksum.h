@@ -28,8 +28,8 @@ void ATChecksumUpdateSHA256_Reference(ATChecksumStateSHA256& VDRESTRICT state, c
 #if VD_CPU_X86 || VD_CPU_X64
 void ATChecksumUpdateSHA256_Scalar(ATChecksumStateSHA256& VDRESTRICT state, const void *src, size_t numBlocks);
 
-template<bool useSSSE3>
 void ATChecksumUpdateSHA256_SSE2(ATChecksumStateSHA256& VDRESTRICT state, const void *src, size_t numBlocks);
+void ATChecksumUpdateSHA256_SSSE3(ATChecksumStateSHA256& VDRESTRICT state, const void *src, size_t numBlocks);
 
 void ATChecksumUpdateSHA256_SHA(ATChecksumStateSHA256& VDRESTRICT state, const void *src, size_t numBlocks);
 void ATChecksumUpdateSHA256_Optimized(ATChecksumStateSHA256& VDRESTRICT state, const void *src, size_t numBlocks);

@@ -233,7 +233,11 @@ player3		= $0780
 		sta		dmhindex-$20
 
 		ldx		#15
-		sta:rpl	dmhistory,x-
+history_loop:
+		sta		dmhistory,x
+		sta		dmhistory-$20,x
+		dex
+		bpl		history_loop
 
 		ldx		#1
 		stx		musdelay

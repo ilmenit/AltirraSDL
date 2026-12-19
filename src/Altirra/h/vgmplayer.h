@@ -31,7 +31,7 @@ public:
 	ATDeviceVGMPlayer();
 	~ATDeviceVGMPlayer();
 
-	void Load(ATPokeyEmulator& pokey, double cyclesPerSecond, IVDStream& stream);
+	void Load(ATPokeyEmulator& pokey, IVDStream& stream);
 
 	bool IsStereo() const { return mbStereo; }
 	bool IsPAL() const { return mbPAL; }

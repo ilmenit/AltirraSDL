@@ -3225,7 +3225,7 @@ void ATSimulator::LoadProgram(const wchar_t *path, IATBlobImage *image, ATImageT
 				vdrefptr<ATDeviceVGMPlayer> vgmDev(new ATDeviceVGMPlayer);
 				VDMemoryStream ms(image->GetBuffer(), image->GetSize());
 
-				vgmDev->Load(mPokey, mScheduler.GetRate().asDouble(), ms);
+				vgmDev->Load(mPokey, ms);
 
 				SetDualPokeysEnabled(vgmDev->IsStereo());
 				SetVideoStandard(vgmDev->IsPAL() ? kATVideoStandard_PAL : kATVideoStandard_NTSC);

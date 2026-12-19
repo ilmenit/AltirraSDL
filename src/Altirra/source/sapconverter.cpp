@@ -482,7 +482,7 @@ void ATConvertSAPToPlayer(const void *sap, uint32 len, vdfastvector<uint8>& resu
 		uint32 endAddr = (uint32)(result.size() - basePos) + 0x1000 - 1;
 
 		if (endAddr > 0xBFFF)
-			throw MyError("Unable to load SAP type D file because sound data is too large (%u bytes after encoding).", endAddr - 0x1000 + 1);
+			throw VDException("Unable to load SAP type R file because sound data is too large (%u bytes after encoding).", endAddr - 0x1000 + 1);
 
 		result[basePos - 2] = (uint8)(endAddr >> 0);
 		result[basePos - 1] = (uint8)(endAddr >> 8);

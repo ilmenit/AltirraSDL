@@ -85,6 +85,7 @@ public:
 	IATCassetteImage *GetImage() const { return mpImage; }
 	const wchar_t *GetPath() const { return mImagePath.c_str(); }
 	bool IsImagePersistent() const { return mbImagePersistent; }
+	bool IsImagePersistentReadOnly() const { return mbImagePersistentReadOnly; }
 	bool IsImageDirty() const { return mbImageDirty; }
 
 	float GetLength() const;
@@ -314,7 +315,14 @@ private:
 
 	IATCassetteImage *mpImage = nullptr;
 	VDStringW mImagePath;
+
+	// image has a persistent path that can be used to access the backing file later
 	bool	mbImagePersistent = false;
+
+	// image has a persistent path, but only for read only; do not recommend to save
+	// back to it because it's not a good default to overwrite (e.g. .data.cas of a pair).
+	bool	mbImagePersistentReadOnly = false;
+
 	bool	mbImageDirty = false;
 
 	ATCassetteWriteCursor mWriteCursor {};

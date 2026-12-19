@@ -19,7 +19,8 @@
 //
 // - Decoded float32s are clamped to +/-63 exponent (matches reference
 //   decoder).
-// - Codebooks are limited to 1M total values.
+// - Codebooks are limited to 1M total values each and 64M total.
+// - Codewords are limited to 32 bits when implicitly encoded.
 // - Residue classbooks may not have zero dimension, due to integer
 //   division during decode.
 // - Floor 0 rate and bark map size cannot be zero, due to floating point
@@ -31,6 +32,7 @@
 #include "stdafx.h"
 #include <numbers>
 #include <numeric>
+#include <vd2/system/bitmath.h>
 #include <vd2/system/math.h>
 #include <vd2/system/zip.h>
 #include <at/atio/vorbismisc.h>
@@ -47,10 +49,18 @@ void ATVorbisCodeBook::BuildQuickTable() {
 	memset(mQuickTable, 0xFF, sizeof mQuickTable);
 	mbQuickOnly = true;
 
-	if (mLengths.size() > 65534) {
-		mbQuickOnly = false;
-	} else {
-		for(const auto& len : mLengths) {
+	// Check if the codeword has an index that can't fit in the quick
+	// table.
+	for(const auto val : mValues) {
+		if (val >= 0xFFFF) {
+			mbQuickOnly = false;
+			break;
+		}
+	}
+
+	if (mbQuickOnly) {
+		// Check if any codewords are too long to fit into the quick table
+		for(const auto len : mLengths) {
 			if (len > kQuickBits) {
 				mbQuickOnly = false;
 				break;
@@ -58,19 +68,21 @@ void ATVorbisCodeBook::BuildQuickTable() {
 		}
 	}
 
-	size_t n = std::min<size_t>(mLengths.size(), 65534);
+	size_t n = mLengths.size();
 
 	if (n == 1) {
 		// single-code codebook
-		for(auto& qe : mQuickTable) {
-			qe[0] = 0;
-			qe[1] = 1;
+		if (mbQuickOnly) {
+			for(auto& qe : mQuickTable) {
+				qe[0] = (uint16)mValues[0];
+				qe[1] = 1;
+			}
 		}
 	} else {
 		for(size_t i = 0; i < n; ++i) {
 			uint32_t len = mLengths[i];
 
-			if (len <= kQuickBits) {
+			if (len <= kQuickBits && mValues[i] < 0xFFFF) {
 				uint32_t val = Rev32(mCodewords[i]);
 
 				uint32_t step = 1U << len;
@@ -262,6 +274,8 @@ void ATVorbisDecoder::ReadSetupHeader() {
 
 	mCodeBooks.resize(numCodebooks);
 
+	uint64_t totalCodeBookSize = 0;
+
 	for(uint32_t cb = 0; cb < numCodebooks; ++cb) {
 		uint32_t cbSig = reader(24);
 		if (cbSig != 0x564342)
@@ -277,12 +291,19 @@ void ATVorbisDecoder::ReadSetupHeader() {
 			throw ATVorbisException("Invalid empty codebook");
 
 		// limit codebook size to 1M total output values
-		if ((uint64_t)cbDim * cbEnt >= UINT64_C(0x100000))
+		uint64_t codeBookSize = cbDim ? (uint64_t)cbDim * cbEnt : cbEnt;
+
+		if (codeBookSize >= UINT64_C(0x100000))
 			throw ATVorbisException("Codebook too large");
+
+		totalCodeBookSize += codeBookSize;
+		if (totalCodeBookSize >= UINT64_C(0x4000000))
+			throw ATVorbisException("Codebooks too large");
 
 		bool ordered = reader(1) != 0;
 
 		codebook.mDimension = cbDim;
+		codebook.mEntries = cbEnt;
 
 		vdfastvector<uint32_t> lengths(cbEnt, 0);
 
@@ -305,6 +326,12 @@ void ATVorbisDecoder::ReadSetupHeader() {
 			uint32_t cbLen = reader(5) + 1;
 
 			do {
+				// Spec issue: Ordered codebooks use implicit lengths and aren't explicitly limited
+				// by the spec; we limit to 32 based on the similar inherent limitation in unordered
+				// codebook encoding.
+				if (cbLen > 32)
+					throw ATVorbisException("Invalid codebook");
+
 				uint32_t runLen = reader(ilog(cbEnt - cbIdx));
 
 				if (runLen > cbEnt - cbIdx)
@@ -312,6 +339,7 @@ void ATVorbisDecoder::ReadSetupHeader() {
 
 				for(uint32_t i=0; i<runLen; ++i)
 					lengths[cbIdx++] = cbLen;
+
 				++cbLen;
 			} while(cbIdx < cbEnt);
 		}
@@ -325,6 +353,8 @@ void ATVorbisDecoder::ReadSetupHeader() {
 
 			if (i >= cbEnt)
 				throw ATVorbisException("Invalid empty codebook");
+
+			const uint32_t firstPopulatedCodeIndex = i;
 
 			// split tree down to first code
 			for(uint32_t j = 0; j < lengths[i]; ++j)
@@ -378,8 +408,20 @@ void ATVorbisDecoder::ReadSetupHeader() {
 				codebook.mLengths[i] = lengths[codewords[i].second];
 			}
 
-			if (std::any_of(std::begin(nextCode), std::end(nextCode), [](uint32_t v) { return v != 0; }))
-				throw ATVorbisException("Incomplete or overflowed codebook");
+			if (std::any_of(std::begin(nextCode), std::end(nextCode), [](uint32_t v) { return v != 0; })) {
+				// The prefix code tree is either over or underfilled. There is one exception that
+				// we have to check for -- a sparse tree that has more than one codebook entry but
+				// exactly one allocated. This is a specific exemption in the spec. It must be exactly
+				// one code of length 1. Otherwise, the codebook falls out of this exemption and
+				// must be rejected as ill-formed.
+
+				if (lengths[firstPopulatedCodeIndex] != 1
+					|| std::any_of(lengths.begin() + firstPopulatedCodeIndex + 1, lengths.end(),
+						[](uint32_t len) { return len != 0; }))
+				{
+					throw ATVorbisException("Incomplete or overflowed codebook");
+				}
+			}
 		} else {
 			if (lengths[0] != 1)
 				throw ATVorbisException("Invalid single-code codebook");
@@ -399,7 +441,7 @@ void ATVorbisDecoder::ReadSetupHeader() {
 		// Other scalar codebooks do not use the dimension, however. We take the compatible
 		// approach and validate dimension only when used for a residue classbook.
 
-		if ((cbLookupType == 1 || cbLookupType == 2) && !codebook.mDimension)
+		if ((cbLookupType == 1 || cbLookupType == 2) && !cbDim)
 			throw ATVorbisException("Invalid zero dimension on VQ-encoded codebook");
 
 		switch(cbLookupType) {
@@ -415,23 +457,53 @@ void ATVorbisDecoder::ReadSetupHeader() {
 					const uint32_t valBits = reader(4) + 1;
 					const bool seqp = reader(1) != 0;
 
-					// compute total number of multiplicand values; this is determined by lookup1_values()
+					// Compute total number of multiplicand values; this is determined by lookup1_values()
 					// in the spec, which requires the highest value for which value^dim <= codebook entry
-					// count
+					// count.
+					//
+					// Note that this calc can be potentially slow for large codebooks of low dimension.
+					// Codebooks per spec can have 16M entries and up to 64K dimensions; we limit them to
+					// 1M values for safety reasons. 1D and 2D lattices are special cased here to reduce
+					// worst case impact; beyond that the max loops for general case is tolerable.
 					uint32_t numMult = 0;
-					for(;;) {
-						++numMult;
 
-						uint32_t t = 1;
-						for(uint32_t i = 0; i < cbDim; ++i)
-							t *= numMult;
+					if (cbDim == 1) {
+						numMult = cbEnt;
+					} else {
+						// Start initial estimate based on floor(log2). numMult > 0 is always the case
+						// since it could only be zero for an empty codebook, which is rejected above.
+						// This means that we can safely start at numMult = 1.
+						numMult = 1 << (VDFindHighestSetBitFast(cbEnt) / cbDim);
 
-						if (t > cbEnt) {
-							// It is possible for this to end up being 0, but that can only happen if
-							// the number of entries is 0, in which case we will never attempt to divide
-							// by it.
-							--numMult;
-							break;
+						if (cbDim == 2) {
+							for(;;) {
+								++numMult;
+
+								uint32_t t = numMult * numMult;
+								if (t > cbEnt) {
+									--numMult;
+									break;
+								}
+							}
+						} else {
+							for(;;) {
+								++numMult;
+
+								uint32_t t = 1;
+								for(uint32_t i = 0; i < cbDim; ++i) {
+									t *= numMult;
+
+									if (t > cbEnt)
+										break;
+								}
+
+								if (t > cbEnt) {
+									// This can only decrement to 0 if the codebook is empty, which is rejected
+									// during codebook decoding -- so division by numMult=0 isn't an issue.
+									--numMult;
+									break;
+								}
+							}
 						}
 					}
 
@@ -466,7 +538,7 @@ void ATVorbisDecoder::ReadSetupHeader() {
 				break;
 
 			case 2:
-				// Lookup type 1: VQ explicit
+				// Lookup type 2: VQ explicit
 				{
 					const float minv = reader.ReadFloat();
 					const float delv = reader.ReadFloat();
@@ -499,6 +571,9 @@ void ATVorbisDecoder::ReadSetupHeader() {
 		}
 
 		codebook.BuildQuickTable();
+
+		if (reader.CheckEop())
+			throw ATVorbisException("End of packet during header decode");
 	}
 
 	// read time domain transforms
@@ -606,12 +681,12 @@ void ATVorbisDecoder::ReadSetupHeader() {
 
 			uint32_t rangeBits = reader(4);
 
+			floor1.mFloorX[0] = 0;
+			floor1.mFloorX[1] = 1 << rangeBits;
+
+			uint32_t n = 2;
+
 			if (rangeBits) {
-				floor1.mFloorX[0] = 0;
-				floor1.mFloorX[1] = 1 << rangeBits;
-
-				uint32_t n = 2;
-
 				for(uint32_t j=0; j<numParts; ++j) {
 					uint32_t partClass = floor1.mPartClass[j];
 					uint32_t partClassDim = floor1.mClassDims[partClass];
@@ -623,47 +698,53 @@ void ATVorbisDecoder::ReadSetupHeader() {
 						floor1.mFloorX[n++] = (uint16_t)reader(rangeBits);
 					}
 				}
+			} else {
+				// If rangeBits == 0, this is a degenerate case where any non-empty partitions will
+				// result in a decoding error since there will be duplicate X=0 endpoints -- but we
+				// must still validate this.
+				if (numParts > 0)
+					throw ATVorbisException("Invalid floor definition");
+			}
 
-				floor1.mNumValues = n;
+			floor1.mNumValues = n;
 
-				// precompute sort order
-				for(uint32_t j = 0; j < n; ++j)
-					floor1.mSortOrder[j] = (uint8_t)j;
+			// precompute sort order
+			for(uint32_t j = 0; j < n; ++j)
+				floor1.mSortOrder[j] = (uint8_t)j;
 
-				std::sort(floor1.mSortOrder, floor1.mSortOrder + n,
-					[&floorX = floor1.mFloorX](uint32_t x, uint32_t y) {
-						return floorX[x] < floorX[y];
-					}
-				);
-
-				// scan the floor X list in sorted order and reject the floor definition if
-				// there are duplicate points; this is prohibited by [7.2.2. header decode].
-				for(uint32_t j = 0; j < n - 1; ++j) {
-					if (floor1.mFloorX[floor1.mSortOrder[j]] == floor1.mFloorX[floor1.mSortOrder[j+1]])
-						throw ATVorbisException("Invalid duplicate X values in floor 1 definition");
+			std::sort(floor1.mSortOrder, floor1.mSortOrder + n,
+				[&floorX = floor1.mFloorX](uint32_t x, uint32_t y) {
+					return floorX[x] < floorX[y];
 				}
+			);
 
-				// precompute position table for each offset
-				uint8_t posTable[sizeof(floor1.mFloorX) / sizeof(floor1.mFloorX[0])];
-				for(uint32_t j = 0; j < n; ++j)
-					posTable[floor1.mSortOrder[j]] = j;
+			// scan the floor X list in sorted order and reject the floor definition if
+			// there are duplicate points; this is prohibited by [7.2.2. header decode].
+			for(uint32_t j = 0; j < n - 1; ++j) {
+				if (floor1.mFloorX[floor1.mSortOrder[j]] == floor1.mFloorX[floor1.mSortOrder[j+1]])
+					throw ATVorbisException("Invalid duplicate X values in floor 1 definition");
+			}
 
-				// precompute low/high neighbor offsets
-				for(uint32_t j = 2; j < n; ++j) {
-					uint32_t pos = posTable[j];
+			// precompute position table for each offset
+			uint8_t posTable[sizeof(floor1.mFloorX) / sizeof(floor1.mFloorX[0])];
+			for(uint32_t j = 0; j < n; ++j)
+				posTable[floor1.mSortOrder[j]] = j;
 
-					uint32_t hiPos = pos;
-					uint32_t loPos = pos;
+			// precompute low/high neighbor offsets
+			for(uint32_t j = 2; j < n; ++j) {
+				uint32_t pos = posTable[j];
 
-					while(loPos > 0 && floor1.mSortOrder[loPos] >= j)
-						--loPos;
+				uint32_t hiPos = pos;
+				uint32_t loPos = pos;
 
-					while(hiPos < n-1 && floor1.mSortOrder[hiPos] >= j)
-						++hiPos;
+				while(loPos > 0 && floor1.mSortOrder[loPos] >= j)
+					--loPos;
 
-					floor1.mNeighbors[j][0] = floor1.mSortOrder[loPos];
-					floor1.mNeighbors[j][1] = floor1.mSortOrder[hiPos];
-				}
+				while(hiPos < n-1 && floor1.mSortOrder[hiPos] >= j)
+					++hiPos;
+
+				floor1.mNeighbors[j][0] = floor1.mSortOrder[loPos];
+				floor1.mNeighbors[j][1] = floor1.mSortOrder[hiPos];
 			}
 		}
 	}
@@ -701,12 +782,12 @@ void ATVorbisDecoder::ReadSetupHeader() {
 		if (classbook.mDimension == 0)
 			throw ATVorbisException("Invalid dimension on residue classbook");
 
-		const size_t numClassbookEntries = classbook.mValues.size();
+		const size_t numClassbookEntries = classbook.mEntries;
 		uint32_t numNeededEntries = 1;
 		if (residueClassifications > 1) {
 			// Note that Vorbis allows a very high encoded dimension (64K-1), so a simple loop
 			// is inadvisable -- we do squaring here. The classification count limit is 64 and
-			// the classbook entry limit is 2^24-1, so we can just say in 32-bit here.
+			// the classbook entry limit is 2^24-1, so we can just stay in 32-bit here.
 		
 			uint32_t power = classbook.mDimension;
 			uint32_t multiplier = residueClassifications;
@@ -889,8 +970,13 @@ void ATVorbisDecoder::ReadSetupHeader() {
 			throw ATVorbisException("Invalid mapping selected in mode");
 	}
 
+	// check framing flag
 	if (!reader(1))
 		throw ATVorbisException("Framing error on setup packet");
+
+	// the spec doesn't have a requirement for any potential unused data after the framing flag,
+	// so discard it
+	DiscardRemainingPacket();
 }
 
 bool ATVorbisDecoder::ReadAudioPacket() {
@@ -1726,6 +1812,9 @@ VDNOINLINE void ATVorbisDecoder::DecodeResidueVectors(ATVorbisBitReader& reader,
 					for(uint32_t vecIdx = 0; vecIdx < numVecs; ++vecIdx) {
 						uint32_t classv = classbook.DecodeIndex(reader);
 
+						if (reader.CheckEop())
+							goto end_of_packet;
+
 						for(uint32_t dim = classbook.mDimension; dim; --dim) {
 							mResiduePartitionClasses[vecIdx][partitionClassIdx + (dim - 1)] = classv % residue.mNumClassifications;
 							classv /= residue.mNumClassifications;
@@ -1790,6 +1879,7 @@ VDNOINLINE void ATVorbisDecoder::DecodeResidueVectors(ATVorbisBitReader& reader,
 			}
 		}
 
+end_of_packet:
 		// deinterleave residue 2
 		if (residue.mResidueType == 2)
 			ATVorbisDeinterleaveResidue(subChVec, mResidueDecodingBuffer, halfBlockSize, numVecs);
@@ -1814,6 +1904,9 @@ void ATVorbisDecoder::DecodeResidue0(ATVorbisBitReader& reader, const ATVorbisCo
 	for (uint32_t i = 0; i < codeCount; ++i) {
 		const float *v = codeBook.DecodeVQ(reader);
 
+		if (reader.CheckEop())
+			break;
+
 		for (uint32_t j = 0; j < codeBook.mDimension; ++j)
 			dst[i + j * codeCount] += *v++;
 	}
@@ -1825,6 +1918,8 @@ void ATVorbisDecoder::DecodeResidue0Dim(ATVorbisBitReader& reader, const ATVorbi
 
 	for (uint32_t i = 0; i < codeCount; ++i) {
 		const float *v = codeBook.DecodeVQ(reader);
+		if (reader.CheckEop())
+			break;
 
 		dst[i] += v[0];
 
@@ -1893,7 +1988,7 @@ inline void ATVorbisDecoder::DecodeResidue1Dim(ATVorbisBitReader& reader0, const
 			break;
 
 		if constexpr (T_Dim == 2) {
-#if defined(VD_CPU_x86) || defined(VD_CPU_X64)
+#if defined(VD_CPU_X86) || defined(VD_CPU_X64)
 			__m128 vec = _mm_castpd_ps(_mm_load_sd((const double *)v));
 			__m128 dvec = _mm_add_ps(_mm_castpd_ps(_mm_load_sd((double *)dst)), vec);
 			_mm_store_sd((double *)dst, _mm_castps_pd(dvec));

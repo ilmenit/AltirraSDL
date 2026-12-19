@@ -39,8 +39,8 @@ android {
         applicationId "org.altirra.app"
         minSdk 24           // Android 7.0 — covers 99%+ of active devices
         targetSdk 36
-        versionCode 45030
-        versionName "4.50.30"
+        versionCode 45032
+        versionName "4.50.32"
         manifestPlaceholders.altirraBuildCommit =
             providers.environmentVariable("GITHUB_SHA").orElse("unknown").get()
 

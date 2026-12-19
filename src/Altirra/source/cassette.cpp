@@ -280,6 +280,7 @@ void ATCassetteEmulator::Load(IATCassetteImage *image, const wchar_t *path, bool
 		mpImage->AddRef();
 		mImagePath = path ? path : L"";
 		mbImagePersistent = persistent;
+		mbImagePersistentReadOnly = persistent && mpImage->IsLoadedFromPairedImages();
 
 		mLength = mpImage->GetDataLength();
 		mAudioLength = mpImage->GetAudioLength();
@@ -315,6 +316,7 @@ void ATCassetteEmulator::UnloadInternal() {
 
 	mImagePath.clear();
 	mbImagePersistent = false;
+	mbImagePersistentReadOnly = false;
 
 	SetImageClean();
 
@@ -334,6 +336,7 @@ void ATCassetteEmulator::UnloadInternal() {
 void ATCassetteEmulator::SetImagePersistent(const wchar_t *fn) {
 	if (mpImage) {
 		mbImagePersistent = true;
+		mbImagePersistentReadOnly = false;
 		mImagePath = fn;
 	}
 }

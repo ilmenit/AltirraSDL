@@ -273,6 +273,7 @@ public:
 	uint32 GetAudioLength() const override { return (mbAudioCreated ? mAudioTrack : mDataTrack).mLength; }
 
 	bool IsAudioPresent() const override { return mbAudioPresent; }
+	bool IsLoadedFromPairedImages() const override { return mbLoadedFromPairedImages; }
 
 	bool GetBit(uint32 pos, uint32 averagingPeriod, uint32 threshold, bool prevBit, bool bypassFSK) const override;
 	bool GetBit(uint32 pos, bool bypassFSK) const override;
@@ -354,6 +355,7 @@ protected:
 	uint32 mImageFileCRC {};
 	ATChecksumSHA256 mImageFileSHA256 {};
 	bool mbImageChecksumsValid = false;
+	bool mbLoadedFromPairedImages = false;
 
 	static constexpr int kDataSamplesPerPeakSample = 1024;
 	static constexpr float kPeakSamplesPerSecond = kATCassetteDataSampleRate / (float)kDataSamplesPerPeakSample;
@@ -555,16 +557,16 @@ ATCassetteImage::TransitionInfo ATCassetteImage::GetTransitionInfo(uint32 pos, u
 void ATCassetteImage::ReadPeakMap(float t0, float dt, uint32 n, float *data, float *audio) {
 	UpdatePeakMaps();
 
-	if (mPeakMaps[0].empty()) {
-		memset(data, 0, sizeof(float)*n*2);
-		memset(audio, 0, sizeof(float)*n*2);
-		return;
-	}
-
 	const auto& dataPeakMap = mPeakMaps[0];
 	const auto& audioPeakMap = mbAudioCreated ? mPeakMaps[1] : mPeakMaps[0];
 
 	const size_t limit = std::min(dataPeakMap.size(), audioPeakMap.size()) >> 1;
+
+	if (!limit) {
+		memset(data, 0, sizeof(float)*n*2);
+		memset(audio, 0, sizeof(float)*n*2);
+		return;
+	}
 
 	float x0 = t0 * kPeakSamplesPerSecond;
 	float dx = dt * kPeakSamplesPerSecond;
@@ -900,7 +902,7 @@ void ATCassetteImage::Load(IVDRandomAccessStream& file, const wchar_t *origNameO
 
 		case ATCassetteTrackLoadMode::RequireVorbisOnly:
 			if (detectedFormat != RawImageFormat::Vorbis)
-				throw VDException(L"%ls could not be loaded as a paired tape audio track as it is not in CAS format.", origNameOpt ? origNameOpt : file.GetNameForError());
+				throw VDException(L"%ls could not be loaded as a paired tape audio track as it is not in Ogg Vorbis format.", origNameOpt ? origNameOpt : file.GetNameForError());
 			break;
 
 		default:
@@ -1368,11 +1370,19 @@ void ATCassetteImage::CombineAudioFrom(ATCassetteImage& audioTrack) {
 	audioTrack.mbAudioCreated = false;
 	audioTrack.mbAudioPresent = false;
 	
-	mPeakMaps[0] = std::move(audioTrack.mPeakMaps[0]);
+	// Audio is in left and data in right, but the peak maps are reversed so that [0] is data
+	// (right/mono) and [1] is audio (left). The audio peaks might be in either depending on
+	// whether the audio track is mono or stereo.
+	if (audioTrack.mPeakMaps[1].empty())
+		mPeakMaps[1] = std::move(audioTrack.mPeakMaps[0]);
+	else
+		mPeakMaps[1] = std::move(audioTrack.mPeakMaps[1]);
 
 	audioTrack.mPeakMaps[0].clear();
+	audioTrack.mPeakMaps[1].clear();
 
 	mbImageChecksumsValid = false;
+	mbLoadedFromPairedImages = true;
 }
 
 namespace {
@@ -1718,6 +1728,7 @@ namespace {
 		void Read(void *buffer, uint32 bytes);
 		sint32 ReadData(void *buffer, uint32 bytes);
 
+		std::pair<const void *, uint32> TryLockRead(uint32 bytes);
 		std::pair<const void *, uint32> LockRead(uint32 bytes);
 
 		sint64 Length() { return mParent.Length(); }
@@ -1744,7 +1755,7 @@ namespace {
 		uint32 remaining = bytes;
 
 		while(remaining) {
-			auto [ p, len ] = LockRead(remaining);
+			auto [ p, len ] = TryLockRead(remaining);
 
 			if (!len)
 				break;
@@ -1761,6 +1772,15 @@ namespace {
 	}
 
 	std::pair<const void *, uint32> ChecksumStream::LockRead(uint32 bytes) {
+		auto result = TryLockRead(bytes);
+
+		if (!result.second)
+			throw VDException("Unexpected end of file.");
+
+		return result;
+	}
+
+	std::pair<const void *, uint32> ChecksumStream::TryLockRead(uint32 bytes) {
 		if (mBufferPos == mBufferLevel)
 			Refill();
 
@@ -2270,37 +2290,46 @@ vdrefptr<IATCassetteImage> ATLoadCassetteImage(const wchar_t *path, IVDRandomAcc
 }
 
 void ATLoadCassetteImage(ATVFSFileView& view, IVDRandomAccessStream *audioStreamOpt, const wchar_t *origNameOverride, IVDRandomAccessStream *analysisOutput, const ATCassetteLoadContext& ctx, IATCassetteImage **ppImage) {
-	// check if this is the data stream of a paired data+audio stream
-	if (ATDetectPairedImageType(view.GetFileName()) == ATPairedImageType::TapeDataTrack) {
+	// check if this is the data or audio stream of a paired data+audio stream
+	const auto pairedImageType = ATDetectPairedImageType(view.GetFileName());
+	if (pairedImageType == ATPairedImageType::TapeDataTrack || pairedImageType == ATPairedImageType::TapeAudioTrack) {
+		const bool primaryIsData = (pairedImageType == ATPairedImageType::TapeDataTrack);
+
 		ATCassetteLoadContext dataCtx(ctx);
 		ATCassetteLoadContext audioCtx(ctx);
 		dataCtx.mTrackLoadMode = ATCassetteTrackLoadMode::RequireCASOnly;
 		audioCtx.mTrackLoadMode = ATCassetteTrackLoadMode::RequireVorbisOnly;
 
 		vdrefptr<ATCassetteImage> dataImage(new ATCassetteImage);
-		
-		{
-			VDBufferedRandomAccessStream dataBs(&view.GetStream(), 65536);
-			dataImage->Load(dataBs, origNameOverride, analysisOutput, dataCtx);
-		}
-
-		// we know that the view filename ends in .data.cas, so replace it with .audio.ogg
-		VDStringSpanW dataTrackName(view.GetFileName());
-		dataTrackName = VDFileSplitExtLeftSpan(dataTrackName);
-		dataTrackName = VDFileSplitExtLeftSpan(dataTrackName);
-
-		VDStringW audioTrackName(dataTrackName);
-		audioTrackName += L".audio.ogg";
-
-		vdrefptr<ATVFSFileView> audioView = view.TryOpenSibling(audioTrackName.c_str());
-		if (!audioView)
-			throw VDException(L"Unable to load paired audio track: %ls.", audioTrackName.c_str());
-
 		vdrefptr<ATCassetteImage> audioImage(new ATCassetteImage);
 
+		vdrefptr<ATCassetteImage> primaryImage { primaryIsData ? dataImage : audioImage };
+		vdrefptr<ATCassetteImage> secondaryImage { primaryIsData ? audioImage : dataImage };
+		
 		{
-			VDBufferedRandomAccessStream audioBs(&audioView->GetStream(), 65536);
-			audioImage->Load(audioBs, origNameOverride, analysisOutput, audioCtx);
+			VDBufferedRandomAccessStream primaryBs(&view.GetStream(), 65536);
+			primaryImage->Load(primaryBs, origNameOverride, analysisOutput, primaryIsData ? dataCtx : audioCtx);
+		}
+
+		// we know that the view filename ends in  .data.cas or .audio.ogg, so swap to the other
+		VDStringSpanW primaryTrackName(view.GetFileName());
+		primaryTrackName = VDFileSplitExtLeftSpan(primaryTrackName);
+		primaryTrackName = VDFileSplitExtLeftSpan(primaryTrackName);
+
+		VDStringW secondaryTrackName(primaryTrackName);
+
+		if (primaryIsData)
+			secondaryTrackName += L".audio.ogg";
+		else
+			secondaryTrackName += L".data.cas";
+
+		vdrefptr<ATVFSFileView> secondaryView = view.TryOpenSibling(secondaryTrackName.c_str());
+		if (!secondaryView)
+			throw VDException(L"Unable to load paired tape track: %ls.", secondaryTrackName.c_str());
+
+		{
+			VDBufferedRandomAccessStream secondaryBs(&secondaryView->GetStream(), 65536);
+			secondaryImage->Load(secondaryBs, origNameOverride, analysisOutput, primaryIsData ? audioCtx : dataCtx);
 		}
 
 		dataImage->CombineAudioFrom(*audioImage);

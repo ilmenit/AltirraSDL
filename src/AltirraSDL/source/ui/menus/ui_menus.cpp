@@ -463,7 +463,7 @@ static void RenderFileMenu(ATSimulator &sim, ATUIState &state, SDL_Window *windo
 
 		if (ImGui::MenuItem("Load...")) {
 			static const SDL_DialogFileFilter casFilters[] = {
-				{ "Cassette Images", "cas;wav" }, { "All Files", "*" },
+				{ "Cassette Images", "cas;wav;flac;ogg" }, { "All Files", "*" },
 			};
 			ATUIShowOpenFileDialog('cass', [](void *, const char * const *fl, int) {
 				if (fl && fl[0])

@@ -299,7 +299,7 @@ void VDResamplerSeparableTableRowStage8SSE2::Process(void *dst, const void *src,
 	const __m128i zero = _mm_setzero_si128();
 	const __m128i n255 = _mm_set1_epi32(255);
 
-	uint32 fastGroups = mNumFastGroups;
+	const uint32 fastGroups = mNumFastGroups;
 	if (fastGroups) {
 		if (mbUseFastLerp) {
 #ifdef VD_COMPILER_CLANG_OR_GCC
@@ -307,45 +307,59 @@ void VDResamplerSeparableTableRowStage8SSE2::Process(void *dst, const void *src,
 #endif
 			const __m128i round8 = _mm_set1_epi16(0x40);
 			const uint16 *VDRESTRICT offsets = mFastLerpOffsets.data();
+			uint8 *VDRESTRICT dst82 = dst8;
+			const sint16 *VDRESTRICT rowFilter2 = rowFilter;
+			const uint8 *VDRESTRICT src2 = (const uint8 *)src;
+			uint32 fastGroupsLeft = fastGroups;
 
 			do {
-				__m128i srcVector = _mm_loadu_si128((const __m128i *)((const uint8 *)src + (*offsets++)));
-				__m128i gatherVector = _mm_shuffle_epi8(srcVector, *(const __m128i *)rowFilter);
-				__m128i accum = _mm_maddubs_epi16(gatherVector, *(const __m128i *)(rowFilter + 8));
+				__m128i srcVector = _mm_loadu_si128((const __m128i *)(src2 + (*offsets++)));
+				__m128i gatherVector = _mm_shuffle_epi8(srcVector, *(const __m128i *)rowFilter2);
+				__m128i accum = _mm_maddubs_epi16(gatherVector, *(const __m128i *)(rowFilter2 + 8));
 
 				accum = _mm_srai_epi16(_mm_sub_epi16(round8, accum), 7);
-				_mm_storeu_si64(dst8, _mm_packus_epi16(accum, accum));
+				_mm_storeu_si64(dst82, _mm_packus_epi16(accum, accum));
 
-				rowFilter += 16;
-				dst8 += 8;
-			} while(--fastGroups);
+				rowFilter2 += 16;
+				dst82 += 8;
+			} while(--fastGroupsLeft);
+
+			dst8 = dst82;
+			rowFilter = rowFilter2;
 #ifdef VD_COMPILER_CLANG_OR_GCC
 			}();
 #endif
 
 			w &= 7;
 		} else {
+			const sint16 *VDRESTRICT rowFilter2 = rowFilter;
+			uint8 *VDRESTRICT dst82 = dst8;
+			const uint8 *VDRESTRICT src2 = (const uint8 *)src;
+			uint32 fastGroupsLeft = fastGroups;
+
 			const __m128i round4 = _mm_set_epi32(0x2000, 0x2000, 0x2000, 0x2000);
 
 			do {
 				__m128i srcVector = _mm_undefined_si128();
 
-				srcVector = _mm_insert_epi16(srcVector, *(const uint16 *)((const uint8 *)src + *(const uint32 *)(rowFilter + 0)), 0);
-				srcVector = _mm_insert_epi16(srcVector, *(const uint16 *)((const uint8 *)src + *(const uint32 *)(rowFilter + 2)), 1);
-				srcVector = _mm_insert_epi16(srcVector, *(const uint16 *)((const uint8 *)src + *(const uint32 *)(rowFilter + 4)), 2);
-				srcVector = _mm_insert_epi16(srcVector, *(const uint16 *)((const uint8 *)src + *(const uint32 *)(rowFilter + 6)), 3);
+				srcVector = _mm_insert_epi16(srcVector, *(const uint16 *)(src2 + *(const uint32 *)(rowFilter2 + 0)), 0);
+				srcVector = _mm_insert_epi16(srcVector, *(const uint16 *)(src2 + *(const uint32 *)(rowFilter2 + 2)), 1);
+				srcVector = _mm_insert_epi16(srcVector, *(const uint16 *)(src2 + *(const uint32 *)(rowFilter2 + 4)), 2);
+				srcVector = _mm_insert_epi16(srcVector, *(const uint16 *)(src2 + *(const uint32 *)(rowFilter2 + 6)), 3);
 
-				__m128i accum = _mm_madd_epi16(_mm_unpacklo_epi8(srcVector, zero), *(const __m128i *)(rowFilter + 8));
+				__m128i accum = _mm_madd_epi16(_mm_unpacklo_epi8(srcVector, zero), *(const __m128i *)(rowFilter2 + 8));
 
 				accum = _mm_srai_epi32(_mm_add_epi32(accum, round4), 14);
 
 				accum = _mm_packs_epi32(accum, accum);
-				_mm_storeu_si32(dst8, _mm_packus_epi16(accum, accum));
+				_mm_storeu_si32(dst82, _mm_packus_epi16(accum, accum));
 
-				rowFilter += 16;
-				dst8 += 4;
-			} while(--fastGroups);
+				rowFilter2 += 16;
+				dst82 += 4;
+			} while(--fastGroupsLeft);
 
+			dst8 = dst82;
+			rowFilter = rowFilter2;
 			w &= 3;
 		}
 	}

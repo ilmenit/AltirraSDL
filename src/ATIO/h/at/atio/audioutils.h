@@ -21,6 +21,10 @@
 #include <vd2/system/constexpr.h>
 #include <bit>
 
+#ifdef _MSC_VER
+#pragma runtime_checks("", off)
+#endif
+
 ////////////////////////////////////////////////////////////////////////////////
 // Modified A-law
 //
@@ -88,6 +92,10 @@ constexpr float ATDecodeModifiedALaw(uint8 x) {
 }
 
 extern const VDCxArray<float, 256> kATDecodeModifiedALawTable;
+
+#ifdef _MSC_VER
+#pragma runtime_checks("", restore)
+#endif
 
 #endif
 

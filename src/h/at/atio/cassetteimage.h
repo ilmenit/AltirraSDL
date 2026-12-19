@@ -175,6 +175,9 @@ public:
 	// if it is a clone of the data track.
 	virtual bool IsAudioPresent() const = 0;
 
+	// Returns true if the image was loaded from a pair of data/audio image files.
+	virtual bool IsLoadedFromPairedImages() const = 0;
+
 	// Decodes a bit from the tape.
 	//
 	// pos: Center data sample position for decoding.

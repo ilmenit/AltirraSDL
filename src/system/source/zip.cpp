@@ -2041,7 +2041,7 @@ sint32 VDInflateStream<T_Enhanced>::ReadData(void *dst0, sint32 bytes) {
 
 			if (mbCRCEnabled && mBufferLevel != origBufferLevel) {
 				if (mWritePt <= origWritePt) {
-					mCRCChecker.Process(mBuffer+origWritePt, 65536 - origWritePt);
+					mCRCChecker.Process(mBuffer+origWritePt, kBufferSize - origWritePt);
 					mCRCChecker.Process(mBuffer, mWritePt);
 				} else {
 					mCRCChecker.Process(mBuffer+origWritePt, mWritePt - origWritePt);
@@ -2332,7 +2332,7 @@ namespace {
 		return (x & 0x5555) + ((x >> 2) & 0x2aaa);
 	}
 
-	static bool InflateExpandTable256(unsigned char *dst, unsigned char *lens, unsigned codes) {
+	static void InflateExpandTable256(unsigned char *dst, unsigned char *lens, unsigned codes) {
 		unsigned	k;
 		unsigned	ki;
 		unsigned	base=0;
@@ -2349,8 +2349,6 @@ namespace {
 				}
 			}
 		}
-
-		return !base;
 	}
 
 //#define VD_INFLATE_PROFILE_TREE_32K
@@ -2487,7 +2485,7 @@ namespace {
 
 template<bool T_Enhanced>
 void VDInflateStream<T_Enhanced>::ParseBlockHeader() {
-	unsigned char ltbl_lengths[20];
+	unsigned char ltbl_lengths[19];
 	unsigned char ltbl_decode[256];
 
 	if (mBits.getbit())
@@ -2538,16 +2536,30 @@ void VDInflateStream<T_Enhanced>::ParseBlockHeader() {
 
 			// decompress length table tree
 			memset(ltbl_lengths, 0, sizeof ltbl_lengths);
+			memset(ltbl_decode, 0, sizeof ltbl_decode);
+
+			uint32 length_code_space = 0;
 
 			for(unsigned i=0; i<ltbl_count; ++i) {
-				ltbl_lengths[nsVDDeflate::hclen_tbl[i]] = mBits.getbits(3);
+				const auto length_code_bits = mBits.getbits(3);
+
+				if (length_code_bits)
+					length_code_space += 0x100 >> length_code_bits;
+
+				ltbl_lengths[nsVDDeflate::hclen_tbl[i]] = length_code_bits;
 			}
 
-			if (!InflateExpandTable256(ltbl_decode, ltbl_lengths, 20))
+			// The length table tree cannot be completely empty or overfull.
+			// Currently we allow for a partial tree, though, as RFC 1951 doesn't
+			// appear to disallow it, and it's potentially possible when encoding
+			// a very minimal (and potentially degenerate) block. For a partial
+			// tree, any unspecified codes are decoded as code 0.
+			if (!length_code_space || length_code_space > 0x100)
 				throw VDDeflateDecompressionException();
 
-			// decompress length table
+			InflateExpandTable256(ltbl_decode, ltbl_lengths, 19);
 
+			// decompress length table
 			unsigned j=0;
 			unsigned last = 0;
 			while(j < total_count) {
