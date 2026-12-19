@@ -109,6 +109,7 @@ void SaveFileBrowserSortPrefs();
 extern VDStringA s_infoModalTitle;
 extern VDStringA s_infoModalBody;
 extern bool      s_infoModalOpen;
+extern int       s_infoModalOpenedFrame;
 
 extern VDStringA s_confirmTitle;
 extern VDStringA s_confirmBody;
@@ -117,7 +118,9 @@ extern std::function<void()> s_confirmAlternateAction;
 extern const char *s_confirmActionLabel;
 extern const char *s_confirmAlternateLabel;
 extern bool      s_confirmActive;
+extern int       s_confirmOpenedFrame;
 
+bool MobileDialogOwnsInput();
 void ShowInfoModal(const char *title, const char *body);
 void ShowConfirmDialog(const char *title, const char *body,
 	std::function<void()> onConfirm);
@@ -263,6 +266,7 @@ void GameBrowser_ShowVariantPickerForSwap(int entryIdx,
 // Details sheet, which closes itself first and hands control back to
 // the browser so the picker renders over its usual backdrop.
 void GameBrowser_ShowVariantPickerForBoot(int entryIdx);
+bool GameBrowser_IsVariantPickerOpen();
 void GameBrowser_ContinueVariant(const VDStringW &path);
 // Boot a specific entry/variant through the browser's own launch path
 // (play-count recording, picker-mode hand-off, resume sequencing).

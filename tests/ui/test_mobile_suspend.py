@@ -244,6 +244,13 @@ def test_discard_preserves_manual_save_and_checkpoint(suspend_environment):
         emu.wait_frames(3)
         emu.click("##MobileMenu", "Quick Save State")
         emu.wait_frames(3)
+        emu.click("##MobileConfirm", "Cancel")
+        emu.wait_frames(3)
+        assert emu.query_state()["state"]["mobile"]["currentScreen"] == 1
+        assert not manual.exists()
+
+        emu.click("##MobileMenu", "Quick Save State")
+        emu.wait_frames(3)
         emu.click("##MobileConfirm", "Confirm")
         emu.wait_frames(3)
         with zipfile.ZipFile(manual) as archive:
@@ -320,7 +327,7 @@ def test_library_variant_offers_continue_and_start_fresh(suspend_environment):
         boot_game(emu, image)
         assert emu.send("suspend_state save")["ok"]
         checkpoint = Path(emu.send("suspend_state path")["path"])
-        for action in ("Start fresh", "Continue"):
+        for action in ("Back", "Start fresh", "Continue"):
             emu.send("mobile_screen browser")
             emu.wait_frames(5)
             item = next(i for i in emu.list_items() if i.get("label") == "##tile_0")
@@ -330,12 +337,53 @@ def test_library_variant_offers_continue_and_start_fresh(suspend_environment):
             buttons = {i["label"]: i["window"] for i in items
                        if i["label"] in ("Continue", "Start fresh")}
             assert buttons.keys() == {"Continue", "Start fresh"}
-            emu.click(buttons[action], action)
-            emu.wait_frames(5)
-            assert emu.query_state()["state"]["mobile"]["currentScreen"] == 0
+            if action == "Back":
+                emu.send("physical_key down AC Back")
+                emu.send("physical_key up AC Back")
+                emu.wait_frames(5)
+                assert not emu.find_item("##MobileVariantPicker", "Continue")
+                assert emu.query_state()["state"]["mobile"]["currentScreen"] == 7
+            else:
+                emu.click(buttons[action], action)
+                emu.wait_frames(5)
+                assert emu.query_state()["state"]["mobile"]["currentScreen"] == 0
             assert checkpoint.exists()
     finally:
         emu.stop()
+
+def test_back_in_disk_side_picker_keeps_disk_drives_open(suspend_environment):
+    executable, image = suspend_environment
+    games = image.parent / "games"
+    games.mkdir()
+    sides = [games / f"Test Game - Disk {side}.xfd" for side in (1, 2)]
+    for disk in sides:
+        disk.write_bytes(bytes(720 * 128))
+    ini = Path(os.environ["XDG_CONFIG_HOME"]) / "altirra" / "settings.ini"
+    ini.write_text(ini.read_text() + '[User\\AltirraSDL\\GameLibrary]\n'
+                   f'"SourceCount" = 1\n"Source0.Path" = "{games.as_posix()}"\n')
+
+    emu = launch(executable)
+    try:
+        emu.send("mobile_screen browser")
+        emu.send(f"boot_image {sides[0]}")
+        emu.wait_frames(10)
+        emu.send("mobile_hamburger")
+        emu.wait_frames(3)
+        emu.click("##MobileMenu", "Disk Drives")
+        emu.wait_frames(3)
+        emu.click("##MobileDiskMgr", "Side")
+        emu.wait_frames(3)
+        assert emu.find_item("##MobileVariantPicker", "Cancel")
+
+        emu.send("physical_key down AC Back")
+        emu.send("physical_key up AC Back")
+        emu.wait_frames(4)
+        assert not emu.find_item("##MobileVariantPicker", "Cancel")
+        assert emu.find_item("##MobileDiskMgr", "Side")
+        assert emu.query_state()["state"]["disks"][0]["path"] == str(sides[0])
+    finally:
+        emu.stop()
+
 
 def test_resume_on_startup_restores_checkpoint_without_manual_action(suspend_environment):
     executable, image = suspend_environment

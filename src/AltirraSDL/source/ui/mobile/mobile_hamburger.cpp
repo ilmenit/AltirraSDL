@@ -85,7 +85,7 @@ void RenderHamburgerMenu(ATSimulator &sim, ATUIState &uiState,
 	// Skip when a modal dialog is showing on top — ESC should dismiss
 	// the modal first (handled by mobile_dialogs.cpp), not the menu.
 	bool closeFromBack = false;
-	if (!s_confirmActive && !s_infoModalOpen) {
+	if (!MobileDialogOwnsInput()) {
 		bool back = ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false);
 		if (!ImGui::IsAnyItemActive()) {
 			back = back
@@ -435,7 +435,7 @@ void RenderHamburgerMenu(ATSimulator &sim, ATUIState &uiState,
 	}
 
 	// Tap outside menu panel to close
-	if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+	if (!MobileDialogOwnsInput() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
 		ImVec2 mousePos = ImGui::GetMousePos();
 		if (mousePos.x < io.DisplaySize.x - insetR - menuW)
 			ATMobileUI_CloseMenu(sim, mobileState);

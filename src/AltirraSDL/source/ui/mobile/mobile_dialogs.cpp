@@ -12,6 +12,16 @@
 #include "touch_widgets.h"
 #include "altirra_icons.h"
 
+namespace {
+
+void CloseMobileConfirmation() {
+	s_confirmActive = false;
+	s_confirmAction = nullptr;
+	s_confirmAlternateAction = nullptr;
+}
+
+} // namespace
+
 // Render the global mobile dialog sheet — serves both info popups
 // (ShowInfoModal, single OK button) and confirmation popups
 // (ShowConfirmDialog, Cancel + Confirm buttons).  Card-style sheet
@@ -22,6 +32,21 @@ void RenderMobileModalSheet(const ATMobileUIState &mobileState) {
 	const bool haveConfirm = s_confirmActive;
 	if (!(haveInfo || haveConfirm))
 		return;
+
+	// Back may have opened this sheet earlier in the current frame.
+	// Only a subsequent press should dismiss it.
+	const int openedFrame = haveConfirm ? s_confirmOpenedFrame : s_infoModalOpenedFrame;
+	if (openedFrame != ImGui::GetFrameCount()
+		&& (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)
+			|| (!ImGui::IsAnyItemActive()
+				&& (ImGui::IsKeyPressed(ImGuiKey_Escape, false)
+					|| ImGui::IsKeyPressed(ImGuiKey_Backspace, false))))) {
+		if (haveConfirm)
+			CloseMobileConfirmation();
+		else
+			s_infoModalOpen = false;
+		return;
+	}
 
 	const ATMobilePalette &pal = ATMobileGetPalette();
 
@@ -126,24 +151,6 @@ void RenderMobileModalSheet(const ATMobileUIState &mobileState) {
 	ImGui::Separator();
 	ImGui::Dummy(ImVec2(0, dp(8.0f)));
 
-	// ESC / B-button dismisses the modal (Cancel for confirm, OK for info).
-	{
-		bool dismiss = ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false);
-		if (!ImGui::IsAnyItemActive()) {
-			dismiss = dismiss
-				|| ImGui::IsKeyPressed(ImGuiKey_Escape, false)
-				|| ImGui::IsKeyPressed(ImGuiKey_Backspace, false);
-		}
-		if (dismiss) {
-			if (haveConfirm) {
-				s_confirmActive = false;
-				s_confirmAction = nullptr;
-			} else {
-				s_infoModalOpen = false;
-			}
-		}
-	}
-
 	float btnH = dp(56.0f);
 	float rowW = ImGui::GetContentRegionAvail().x;
 	if (haveConfirm && s_confirmAlternateLabel) {
@@ -155,11 +162,8 @@ void RenderMobileModalSheet(const ATMobileUIState &mobileState) {
 			action = s_confirmAlternateAction;
 		if (ATTouchButton("Cancel", ImVec2(-1, btnH),
 			ATTouchButtonStyle::Subtle) || action) {
-			const bool invoke = s_confirmActive && action;
-			s_confirmActive = false;
-			s_confirmAction = nullptr;
-			s_confirmAlternateAction = nullptr;
-			if (invoke)
+			CloseMobileConfirmation();
+			if (action)
 				action();
 		}
 	} else if (haveConfirm) {
@@ -170,8 +174,7 @@ void RenderMobileModalSheet(const ATMobileUIState &mobileState) {
 		// rest of Gaming Mode's lifted-card button silhouette.
 		if (ATTouchButton("Cancel", ImVec2(halfW, btnH),
 			ATTouchButtonStyle::Neutral, ICON_MD_CLOSE)) {
-			s_confirmActive = false;
-			s_confirmAction = nullptr;
+			CloseMobileConfirmation();
 		}
 
 		ImGui::SameLine(0.0f, gap);
@@ -179,10 +182,10 @@ void RenderMobileModalSheet(const ATMobileUIState &mobileState) {
 		if (ATTouchButton("Confirm", ImVec2(halfW, btnH),
 			ATTouchButtonStyle::Accent, ICON_MD_CHECK))
 		{
-			auto act = s_confirmAction;
-			s_confirmActive = false;
-			s_confirmAction = nullptr;
-			if (act) act();
+			auto action = std::move(s_confirmAction);
+			CloseMobileConfirmation();
+			if (action)
+				action();
 		}
 	} else {
 		if (ATTouchButton("OK", ImVec2(-1, btnH),

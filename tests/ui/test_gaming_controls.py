@@ -73,6 +73,69 @@ def pane(emu, name):
                  if name in window["name"]), None)
 
 
+@pytest.mark.parametrize("key", ["AC Back", "Escape", "Backspace", "controller"])
+def test_library_back_keeps_exit_confirmation_open(emu, key):
+    emu.send("mobile_exit_confirm on_back")
+    controller = None
+    if key == "controller":
+        controller = emu.send("virtual_controller attach gamepad")["index"]
+        emu.wait_frames(4)
+
+    def back(pressed):
+        if controller is not None:
+            emu.send(f"virtual_controller button {controller} 1 {int(pressed)}")
+        else:
+            emu.send(f"physical_key {'down' if pressed else 'up'} {key}")
+        emu.wait_frames(4)
+
+    try:
+        back(True)
+        assert emu.find_item("##MobileConfirm", "Cancel")
+        back(False)
+        assert emu.find_item("##MobileConfirm", "Confirm")
+        back(True)
+        back(False)
+        assert not emu.find_item("##MobileConfirm", "Cancel")
+        assert pane(emu, "##GameBrowser")
+
+        back(True)
+        back(False)
+        emu.click("##MobileConfirm", "Cancel")
+        emu.wait_frames(4)
+        assert not emu.find_item("##MobileConfirm", "Cancel")
+        assert pane(emu, "##GameBrowser")
+
+        if key == "AC Back":
+            back(True)
+            back(False)
+            emu.click("##MobileConfirm", "Confirm")
+            assert emu._proc.wait(timeout=5) == 0
+    finally:
+        if controller is not None:
+            emu.send(f"virtual_controller detach {controller}")
+
+
+@pytest.mark.parametrize("paused", [True, False])
+def test_library_back_restores_game_pause_state(emu, paused):
+    wait_for(emu, lambda: emu.find_item("##gamePreview_", "Play##preview"))
+    emu.click("##gamePreview_", "Play##preview")
+    wait_for(emu, lambda: mobile(emu)["gameLoaded"])
+    if paused:
+        emu.pause()
+
+    emu.send("physical_key down Escape")
+    emu.send("physical_key up Escape")
+    wait_for(emu, lambda: emu.find_item("##MobileMenu", "Game Library"))
+    emu.click("##MobileMenu", "Game Library")
+    wait_for(emu, lambda: pane(emu, "##GameBrowser"))
+    assert emu.get_sim_state()["paused"]
+
+    emu.send("physical_key down AC Back")
+    emu.send("physical_key up AC Back")
+    wait_for(emu, lambda: mobile(emu)["currentScreen"] == 0)
+    assert emu.get_sim_state()["paused"] is paused
+
+
 @pytest.mark.parametrize("cache_name", ["gamelibrary.json", "gamelibrary.json.bak"])
 def test_library_cache_loads_tagged_filename(request, monkeypatch, tmp_path, cache_name):
     profile = tmp_path / "altirra"
@@ -303,6 +366,17 @@ def test_right_stick_scrolls_full_details_with_play_focused(emu):
     assert remove["y"] + remove["h"] <= body["y"] + body["h"]
     assert mobile(emu)["navFocusId"] == play["id"]
     emu.send(f"virtual_controller detach {controller}")
+
+    # Back cancels the confirmation before it can leave Game Details.
+    emu.click(remove["window"], "Remove from library")
+    wait_for(emu, lambda: emu.find_item("##MobileConfirm", "Cancel"))
+    emu.send("physical_key down AC Back")
+    emu.send("physical_key up AC Back")
+    wait_for(emu, lambda: not emu.find_item("##MobileConfirm", "Cancel"))
+    assert pane(emu, "##GameDetails")
+    emu.send("physical_key down AC Back")
+    emu.send("physical_key up AC Back")
+    wait_for(emu, lambda: pane(emu, "##GameBrowser"))
 
 
 def test_controller_sticks_match_navigation_and_scrolling(emu):
