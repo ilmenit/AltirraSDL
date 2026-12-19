@@ -134,7 +134,7 @@ public:
 	uint32 GetSectorSize(uint16 sector) const;
 	uint32 GetSectorPhantomCount(uint16 sector) const;
 
-	bool GetSectorInfo(uint16 sector, int phantomIdx, ATDiskPhysicalSectorInfo& info) const;
+	bool GetSectorInfo(uint16 sector, int phantomIdx, ATDiskPhysicalSectorInfo& info, uint32 *psecOut = nullptr) const;
 
 	void AddStateChangeHandler(const vdfunction<void()> *fn);
 	void RemoveStateChangeHandler(const vdfunction<void()> *fn);

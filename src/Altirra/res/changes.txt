@@ -26,6 +26,7 @@ This prerelease version:
    * Debugger: Improved command alias support for escaping and parameter substitution.
    * Debugger: Added bindable UI commands to run to next frame or vertical blank.
    * Debugger: Added bindable UI commands for .customcmd1-5.
+   * Debugger: .basic_dumpline -v option forces synthesized variable names.
    * Devices: Added Karin Maxi Drive.
    * Devices: Add Device UI now has a checkbox to show all devices for browsing.
    * Devices: Improved compatibility of built-in 850 handler relocator by matching zero page usage.
@@ -33,6 +34,7 @@ This prerelease version:
    * Disk: Added support for MyDOS virtual disks with larger than single density capacity.
    * Disk: Added support for SpartaDOS virtual disks with 256 byte sectors.
    * Disk: Added emulation of elongated start bit for improved turbo transfer reliability with full drive emulation.
+   * Disk: .pro images can now be used in accurate sector timing mode with defined sector ordering.
    * Display: Added support for rendering to Wide Color Gamut (WCG) displays without HDR support.
    * Display: Reduced aliasing artifacts with dot mask.
    * GTIA: Added emulation of known defective GTIA types.
@@ -81,6 +83,9 @@ This prerelease version:
    * Disk: Standard disk emulator now turns on motor on disk change for 1050 and Indus GT profiles to emulate density detection.
    * Disk: Fixed Percom AT-88/AT-88SPD not saving 1795 FDC setting.
    * Disk: Files with invalid filenames no longer count against the 64 file limit for virtual DOS 2 disks.
+   * Disk: Fixed incomplete sector data read from ATX images with full 512 or 1024 byte sectors.
+   * Disk: Improved phantom sector decoding for P2 .pro files.
+   * Disk: Added support for enhanced density P3 .pro files.
    * Disk Explorer: Fixed MAC/65 decoder mis-decoding some constants.
    * Display: Reverted IN.outputSize value to old behavior in custom effects for compatibility.
    * Display: Improved quality of scanlines and mask effects with distortion enabled.

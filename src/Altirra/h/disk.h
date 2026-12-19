@@ -216,6 +216,7 @@ protected:
 	uint32	mLastReadSector = 0;
 	uint8	mCustomCodeState = 0;
 	uint32	mPhantomSectorCounter = 0;
+	uint32	mGlobalPhantomSectorPhase = 0;
 	uint32	mRotationalCounter = 0;
 	uint32	mRotations = 0;
 	uint32	mCurrentTrack = 0;
@@ -238,7 +239,7 @@ protected:
 	bool	mbEnabled = false;
 	bool	mbDriveSoundsEnabled = false;
 	bool	mbAccurateSectorTiming = false;
-	bool	mbAccurateSectorPrediction = false;
+	bool	mbDefinedSectorOrdering = false;
 	bool	mbLastOpError = false;
 
 	int		mBootSectorCount = 0;

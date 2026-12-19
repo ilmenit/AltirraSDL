@@ -1369,7 +1369,7 @@
 
     Lists the statements contained within a BASIC line.
     
-      .basic_dumpline [<address> | * | 0] [-o <offset>] [-c] [-t] [-k]
+      .basic_dumpline [<address> | * | 0] [-o <offset>] [-c] [-t] [-k] [-v]
       
     The optional address specifies the beginning of the line, including
     the line number. If no address is specified, the continuation address
@@ -1389,6 +1389,10 @@
     tokens.
 
     -k displays a hex dump beside each token.
+
+    -v disables use of the variable name table (VNTP) and forces synthetic
+    variable names based on the variable token. This is useful when the VNTP
+    is corrupted but appears to have valid variable names.
     
     See also: .basic, .basic_vars
 
@@ -1630,12 +1634,18 @@
 
     Displays all sectors within a track on D1: in rotational order.
     
-      .disktrack [-d <drive>] <track>
+      .disktrack [-d <drive>] [-p <offset>] <track>
       
     The sectors are shown with their virtual sector number and phantom
     index, followed by the position of the sector in fractions of a
     rotation. For a standard drive at 288 RPM, there are about 4.8
     rotations per second.
+
+    The -p option rebases all angular positions and reorders the displayed
+    sectors accordingly. For instance, -p 0.250 rotates the displayed positions
+    so offsets 0.250-1.0 are displayed as 0-0.750 and 0-0.250 are displayed as
+    as 0.750-1.0. This allows removing skew between tracks that are being
+    compared.
     
     See also: .diskorder (set phantom sector ordering), 
 

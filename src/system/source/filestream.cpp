@@ -93,7 +93,7 @@ sint32 VDMemoryStream::ReadData(void *buffer, sint32 bytes) {
 	if (bytes <= 0)
 		return 0;
 
-	if (bytes + mPos > mLength)
+	if ((uint32)bytes > mLength - mPos)
 		bytes = mLength - mPos;
 
 	if (bytes > 0) {
@@ -253,13 +253,17 @@ sint32 VDBufferedStream::ReadData(void *buffer, sint32 bytes) {
 		// If the remaining read is large, issue it directly to the underlying stream.
 		if (buffer && (uint32)bytes >= mBuffer.size() * 2) {
 			sint32 localActual = mpSrc->ReadData(buffer, bytes);
-			mBasePosition += localActual;
-			actual += localActual;
+
+			if (localActual > 0) {
+				mBasePosition += localActual;
+				actual += localActual;
+			}
 			break;
 		}
 
 		// Refill the buffer.
-		mBufferValidSize = mpSrc->ReadData(mBuffer.data(), mBuffer.size());
+		const auto refillActual = mpSrc->ReadData(mBuffer.data(), mBuffer.size());
+		mBufferValidSize = refillActual < 0 ? 0 : refillActual;
 		mBufferOffset = 0;
 		if (!mBufferValidSize)
 			break;
@@ -347,13 +351,17 @@ sint32 VDBufferedRandomAccessStream::ReadData(void *buffer, sint32 bytes) {
 		// If the remaining read is large, issue it directly to the underlying stream.
 		if (buffer && (uint32)bytes >= mBuffer.size() * 2) {
 			sint32 localActual = mpSrc->ReadData(buffer, bytes);
-			mBasePosition += localActual;
-			actual += localActual;
+
+			if (localActual > 0) {
+				mBasePosition += localActual;
+				actual += localActual;
+			}
 			break;
 		}
 
 		// Refill the buffer.
-		mBufferValidSize = mpSrc->ReadData(mBuffer.data(), mBuffer.size());
+		const auto refillActual = mpSrc->ReadData(mBuffer.data(), mBuffer.size());
+		mBufferValidSize = refillActual < 0 ? 0 : refillActual;
 		mBufferOffset = 0;
 		if (!mBufferValidSize)
 			break;
@@ -428,7 +436,7 @@ void VDBufferedWriteStream::Read(void *buffer, sint32 bytes) {
 }
 
 sint32 VDBufferedWriteStream::ReadData(void *buffer, sint32 bytes) {
-	return -1;
+	throw VDException("Buffered write streams are write-only.");
 }
 
 void VDBufferedWriteStream::Write(const void *buffer, sint32 bytes) {
@@ -508,7 +516,9 @@ const char *VDTextStream::GetNextLine() {
 	for(;;) {
 		if (mBufferPos >= mBufferLimit) {
 			mBufferPos = 0;
-			mBufferLimit = mpSrc->ReadData(mFileBuffer.data(), mFileBuffer.size());
+
+			const auto actual = mpSrc->ReadData(mFileBuffer.data(), mFileBuffer.size());
+			mBufferLimit = actual < 0 ? 0 : (uint32)actual;
 
 			if (!mBufferLimit) {
 				mpSrc = NULL;
