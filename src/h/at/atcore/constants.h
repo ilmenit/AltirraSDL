@@ -34,15 +34,20 @@ static constexpr VDFraction kATMasterClockFrac_SECAM	{ 1781500, 1 };
 ///////////////////////////////////////////////////////////////////////////
 // Master clock frequencies (as floats)
 //
-static constexpr float kATMasterClock_NTSC	= (float)kATMasterClockFrac_NTSC.asDouble();
-static constexpr float kATMasterClock_PAL	= (float)kATMasterClockFrac_PAL.asDouble();
-static constexpr float kATMasterClock_SECAM	= (float)kATMasterClockFrac_SECAM.asDouble();
+template<typename T>
+inline constexpr T kATMasterClock_NTSC	= (T)kATMasterClockFrac_NTSC.asDouble();
+
+template<typename T>
+inline constexpr T kATMasterClock_PAL	= (T)kATMasterClockFrac_PAL.asDouble();
+
+template<typename T>
+inline constexpr T kATMasterClock_SECAM	= (T)kATMasterClockFrac_SECAM.asDouble();
 
 ///////////////////////////////////////////////////////////////////////////
 // Video frame rates
 //
-static constexpr float kATFrameRate_NTSC	= kATMasterClock_NTSC	/ (114 * 262);
-static constexpr float kATFrameRate_PAL		= kATMasterClock_PAL	/ (114 * 312);
-static constexpr float kATFrameRate_SECAM	= kATMasterClock_SECAM	/ (114 * 312);
+static constexpr float kATFrameRate_NTSC	= kATMasterClock_NTSC<float>  / (114 * 262);
+static constexpr float kATFrameRate_PAL		= kATMasterClock_PAL<float>   / (114 * 312);
+static constexpr float kATFrameRate_SECAM	= kATMasterClock_SECAM<float> / (114 * 312);
 
 #endif

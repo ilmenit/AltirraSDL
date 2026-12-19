@@ -9,6 +9,7 @@ This prerelease version:
    * Cartridge: The!Cart emulation now supports mode 37 (MegaCart 4M) from newest CPLD firmware.
    * Cartridge: Added 5200 Ultimate SD cart's 512K Hybrid 8K/8K mode.
    * Cassette: Tape Control dialog is now resizable and has options to load/save/unload tapes.
+   * Cassette: Paired data/audio tracks can now be opened from the .audio.ogg file as well as the .data.cas file.
    * Command Line: Added /cmd and /cmd1 switches for invoking UI commands from the command line.
    * Command Line: /adddevice and /setdevice can now take a 'parent' property to add or reconfigure child devices.
    * Custom Devices: Added Condition, SerialPort, and PrinterPort classes.
@@ -65,6 +66,7 @@ This prerelease version:
    * Cartridge: Fixed SDX 64K derived cartridge types to allow bank switching by CCTL reads.
    * Cartridge: Fixed Telelink II cartridge EEPROM to only respond at $9000-9FFF.
    * Cartridge: Cartridge RAM is now cleared on cold start.
+   * Cassette: Fixed a crash in the Tape Control dialog when using paired data+audio track files.
    * Command Line: Fixed 5200 cartridges not loading if passed on the command line without /cart.
    * CPU: 65C816 COP now resets program bank correctly in emulation mode.
    * CPU: Fixed spurious interrupts after SEI in 65C816 native mode.
@@ -116,6 +118,7 @@ This prerelease version:
    * VBXE: Improved blitter timing accuracy.
    * VBXE: Register decoding now ignores A5 and unassigned registers read $FF.
    * VBXE: MEMAC cycle usage is now tracked.
+   * VFS: Fixed an issue with CRC errors on some .zip files compressed with Enhanced Deflate.
 
 Version 4.40 [December 31, 2025]
    [changes]

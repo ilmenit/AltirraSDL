@@ -91,8 +91,106 @@ void ATChecksumUpdateSHA256_Scalar(ATChecksumStateSHA256& VDRESTRICT state, cons
 	}
 }
 
-template<bool T_SSSE3>
 void ATChecksumUpdateSHA256_SSE2(ATChecksumStateSHA256& VDRESTRICT state, const void *src, size_t numBlocks) {
+	using namespace nsATChecksum;
+
+	alignas(16) uint32 W[64];
+
+	const char *VDRESTRICT src2 = (const char *)src;
+
+	while(numBlocks--) {
+		__m128i v0 = _mm_loadu_si128((const __m128i *)(src2 + 0));
+		__m128i v1 = _mm_loadu_si128((const __m128i *)(src2 + 16));
+		__m128i v2 = _mm_loadu_si128((const __m128i *)(src2 + 32));
+		__m128i v3 = _mm_loadu_si128((const __m128i *)(src2 + 48));
+
+		v0 = _mm_shufflehi_epi16(_mm_shufflelo_epi16(_mm_or_si128(_mm_slli_epi16(v0, 8), _mm_srli_epi16(v0, 8)), 0xB1), 0xB1);
+		v1 = _mm_shufflehi_epi16(_mm_shufflelo_epi16(_mm_or_si128(_mm_slli_epi16(v1, 8), _mm_srli_epi16(v1, 8)), 0xB1), 0xB1);
+		v2 = _mm_shufflehi_epi16(_mm_shufflelo_epi16(_mm_or_si128(_mm_slli_epi16(v2, 8), _mm_srli_epi16(v2, 8)), 0xB1), 0xB1);
+		v3 = _mm_shufflehi_epi16(_mm_shufflelo_epi16(_mm_or_si128(_mm_slli_epi16(v3, 8), _mm_srli_epi16(v3, 8)), 0xB1), 0xB1);
+
+		_mm_store_si128((__m128i *)&W[0], _mm_add_epi32(v0, _mm_load_si128((const __m128i *)&K[0])));
+		_mm_store_si128((__m128i *)&W[4], _mm_add_epi32(v1, _mm_load_si128((const __m128i *)&K[4])));
+		_mm_store_si128((__m128i *)&W[8], _mm_add_epi32(v2, _mm_load_si128((const __m128i *)&K[8])));
+		_mm_store_si128((__m128i *)&W[12], _mm_add_epi32(v3, _mm_load_si128((const __m128i *)&K[12])));
+
+		for(uint32 i = 16; i < 64; i += 4) {
+			__m128i back16 = v0;
+			__m128i back15;
+			__m128i back7;
+
+			back15 = _mm_or_si128(_mm_srli_si128(v0, 4), _mm_slli_si128(v1, 12));
+			back7 = _mm_or_si128(_mm_srli_si128(v2, 4), _mm_slli_si128(v3, 12));
+
+			// ((W[i-15] >>> 7) ^ (W[i-15] >>> 18) ^ (W[i-15] >> 3)
+			back15 = _mm_xor_si128(
+				_mm_xor_si128(
+					_mm_or_si128(_mm_srli_epi32(back15, 7), _mm_slli_epi32(back15, 32-7)),
+					_mm_or_si128(_mm_srli_epi32(back15, 18), _mm_slli_epi32(back15, 32-18))
+				),
+				_mm_srli_epi32(back15, 3)
+			);
+
+			__m128i vt = _mm_add_epi32(_mm_add_epi32(back16, back7), back15);
+
+			// 11.30 cpb
+			// compute low two words of ((W[i-2] >>> 17) ^ (W[i-2] >>> 19) ^ (W[i-2] >> 10))
+			__m128i back2lo = _mm_shuffle_epi32(v3, 0xFA);
+			back2lo = _mm_xor_si128(_mm_xor_si128(_mm_srli_epi64(back2lo, 17), _mm_srli_epi64(back2lo, 19)), _mm_srli_epi32(back2lo, 10));
+			back2lo = _mm_add_epi32(_mm_shuffle_epi32(back2lo, 0x88), vt);
+
+			// compute high two words of ((W[i-2] >>> 17) ^ (W[i-2] >>> 19) ^ (W[i-2] >> 10))
+			__m128i back2hi = _mm_shuffle_epi32(back2lo, 0x50);
+			back2hi = _mm_xor_si128(_mm_xor_si128(_mm_srli_epi64(back2hi, 17), _mm_srli_epi64(back2hi, 19)), _mm_srli_epi32(back2hi, 10));
+			back2hi = _mm_add_epi32(_mm_shuffle_epi32(back2hi, 0x88), vt);
+
+			__m128i v4 = _mm_castpd_si128(_mm_move_sd(_mm_castsi128_pd(back2hi), _mm_castsi128_pd(back2lo)));
+
+			_mm_store_si128((__m128i *)&W[i], _mm_add_epi32(v4, _mm_load_si128((const __m128i *)&K[i])));
+
+			v0 = v1;
+			v1 = v2;
+			v2 = v3;
+			v3 = v4;
+		}
+
+		src2 += 64;
+
+		ATChecksumStateSHA256 state2(state);
+
+		for(uint32 i = 0; i < 64; ++i) {
+			uint32 T1
+				= state2.H[7]
+				+ _rotr(_rotr(_rotr(state2.H[4], 27) ^ state2.H[4], 18) ^ state2.H[4], 25)
+				+ (state2.H[6] ^ ((state2.H[5] ^ state2.H[6]) & state2.H[4])) + W[i];
+
+			uint32 T2
+				= _rotr(_rotr(_rotr(state2.H[0], 21) ^ state2.H[0], 23) ^ state2.H[0], 22)
+				+ ((state2.H[0] & state2.H[1]) ^ (state2.H[0] & state2.H[2]) ^ (state2.H[1] & state2.H[2]));
+
+			state2.H[7] = state2.H[6];
+			state2.H[6] = state2.H[5];
+			state2.H[5] = state2.H[4];
+			state2.H[4] = state2.H[3] + T1;
+			state2.H[3] = state2.H[2];
+			state2.H[2] = state2.H[1];
+			state2.H[1] = state2.H[0];
+			state2.H[0] = T1 + T2;
+		}
+
+		state.H[0] += state2.H[0];
+		state.H[1] += state2.H[1];
+		state.H[2] += state2.H[2];
+		state.H[3] += state2.H[3];
+		state.H[4] += state2.H[4];
+		state.H[5] += state2.H[5];
+		state.H[6] += state2.H[6];
+		state.H[7] += state2.H[7];
+	}
+}
+
+VD_CPU_TARGET("ssse3")
+void ATChecksumUpdateSHA256_SSSE3(ATChecksumStateSHA256& VDRESTRICT state, const void *src, size_t numBlocks) {
 	using namespace nsATChecksum;
 
 	alignas(16) uint32 W[64];
@@ -107,28 +205,10 @@ void ATChecksumUpdateSHA256_SSE2(ATChecksumStateSHA256& VDRESTRICT state, const 
 		__m128i v2 = _mm_loadu_si128((const __m128i *)(src2 + 32));
 		__m128i v3 = _mm_loadu_si128((const __m128i *)(src2 + 48));
 
-		if constexpr(T_SSSE3) {
-#ifdef VD_COMPILER_CLANG_OR_GCC
-			const auto pshufb = [](__m128i a, __m128i b) __attribute__((target("ssse3"))) {
-				return _mm_shuffle_epi8(a, b);
-			};
-
-			v0 = pshufb(v0, byteSwapMask);
-			v1 = pshufb(v1, byteSwapMask);
-			v2 = pshufb(v2, byteSwapMask);
-			v3 = pshufb(v3, byteSwapMask);
-#else
-			v0 = _mm_shuffle_epi8(v0, byteSwapMask);
-			v1 = _mm_shuffle_epi8(v1, byteSwapMask);
-			v2 = _mm_shuffle_epi8(v2, byteSwapMask);
-			v3 = _mm_shuffle_epi8(v3, byteSwapMask);
-#endif
-		} else {
-			v0 = _mm_shufflehi_epi16(_mm_shufflelo_epi16(_mm_or_si128(_mm_slli_epi16(v0, 8), _mm_srli_epi16(v0, 8)), 0xB1), 0xB1);
-			v1 = _mm_shufflehi_epi16(_mm_shufflelo_epi16(_mm_or_si128(_mm_slli_epi16(v1, 8), _mm_srli_epi16(v1, 8)), 0xB1), 0xB1);
-			v2 = _mm_shufflehi_epi16(_mm_shufflelo_epi16(_mm_or_si128(_mm_slli_epi16(v2, 8), _mm_srli_epi16(v2, 8)), 0xB1), 0xB1);
-			v3 = _mm_shufflehi_epi16(_mm_shufflelo_epi16(_mm_or_si128(_mm_slli_epi16(v3, 8), _mm_srli_epi16(v3, 8)), 0xB1), 0xB1);
-		}
+		v0 = _mm_shuffle_epi8(v0, byteSwapMask);
+		v1 = _mm_shuffle_epi8(v1, byteSwapMask);
+		v2 = _mm_shuffle_epi8(v2, byteSwapMask);
+		v3 = _mm_shuffle_epi8(v3, byteSwapMask);
 
 		_mm_store_si128((__m128i *)&W[0], _mm_add_epi32(v0, _mm_load_si128((const __m128i *)&K[0])));
 		_mm_store_si128((__m128i *)&W[4], _mm_add_epi32(v1, _mm_load_si128((const __m128i *)&K[4])));
@@ -140,22 +220,8 @@ void ATChecksumUpdateSHA256_SSE2(ATChecksumStateSHA256& VDRESTRICT state, const 
 			__m128i back15;
 			__m128i back7;
 
-			if constexpr(T_SSSE3) {
-#ifdef VD_COMPILER_CLANG_OR_GCC
-				const auto alignr4 = [](__m128i a, __m128i b) __attribute__((target("ssse3"))) {
-					return _mm_alignr_epi8(a, b, 4);
-				};
-
-				back15 = alignr4(v1, v0);
-				back7 = alignr4(v3, v2);
-#else
-				back15 = _mm_alignr_epi8(v1, v0, 4);
-				back7 = _mm_alignr_epi8(v3, v2, 4);
-#endif
-			} else {
-				back15 = _mm_or_si128(_mm_srli_si128(v0, 4), _mm_slli_si128(v1, 12));
-				back7 = _mm_or_si128(_mm_srli_si128(v2, 4), _mm_slli_si128(v3, 12));
-			}
+			back15 = _mm_alignr_epi8(v1, v0, 4);
+			back7 = _mm_alignr_epi8(v3, v2, 4);
 
 			// ((W[i-15] >>> 7) ^ (W[i-15] >>> 18) ^ (W[i-15] >> 3)
 			back15 = _mm_xor_si128(
@@ -332,9 +398,9 @@ void ATChecksumUpdateSHA256_Optimized(ATChecksumStateSHA256& VDRESTRICT state, c
 		if ((ext & (CPUF_SUPPORTS_SSSE3 | CPUF_SUPPORTS_SHA)) == (CPUF_SUPPORTS_SSSE3 | CPUF_SUPPORTS_SHA))
 			ATChecksumUpdateSHA256_SHA(state, src, numBlocks);
 		else if (ext & CPUF_SUPPORTS_SSSE3)
-			ATChecksumUpdateSHA256_SSE2<true>(state, src, numBlocks);
+			ATChecksumUpdateSHA256_SSSE3(state, src, numBlocks);
 		else
-			ATChecksumUpdateSHA256_SSE2<false>(state, src, numBlocks);
+			ATChecksumUpdateSHA256_SSE2(state, src, numBlocks);
 	} else {
 		ATChecksumUpdateSHA256_Scalar(state, src, numBlocks);
 	}

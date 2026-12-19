@@ -91,14 +91,18 @@ public:
 		return v;
 	}
 
-	// Extract + consume a fixed number of bits (1-64) and then refill.
+	// Extract + consume a fixed number of bits (1-63) and then refill.
 	uint64_t ReadVar64(uint32_t bits) {
-		const uint64_t v = mBitAccum & ((UINT64_C(1) << bits) - 1);
+		uint64_t v = (uint32)mBitAccum;
 
 		if (bits >= 32) {
 			bits &= 31;
 
 			Consume(32);
+
+			v += (mBitAccum & ((UINT32_C(1) << bits) - 1)) << 32;
+		} else {
+			v &= ((UINT32_C(1) << bits) - 1);
 		}
 
 		mBitAccum >>= bits;

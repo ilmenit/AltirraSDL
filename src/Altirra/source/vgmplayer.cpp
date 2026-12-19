@@ -22,6 +22,7 @@
 #include <vd2/system/vdalloc.h>
 #include <vd2/system/zip.h>
 #include <at/ataudio/pokey.h>
+#include <at/atcore/constants.h>
 #include "memorymanager.h"
 #include "vgmplayer.h"
 
@@ -40,7 +41,7 @@ ATDeviceVGMPlayer::ATDeviceVGMPlayer() {
 ATDeviceVGMPlayer::~ATDeviceVGMPlayer() {
 }
 
-void ATDeviceVGMPlayer::Load(ATPokeyEmulator& pokey, double cyclesPerSecond, IVDStream& stream) {
+void ATDeviceVGMPlayer::Load(ATPokeyEmulator& pokey, IVDStream& stream) {
 	mpPokey = &pokey;
 
 	VDBufferedStream bs(&stream, 4096);
@@ -126,7 +127,7 @@ void ATDeviceVGMPlayer::Load(ATPokeyEmulator& pokey, double cyclesPerSecond, IVD
 		table.v[0x94] = 1;
 		table.v[0x95] = 4;
 		table.v[0xA0] = 2;
-		// A1..AF not defined in spec
+		for(uint32 i = 0xA1; i <= 0xAF; ++i) table.v[i] = 2;
 		for(uint32 i = 0xB0; i <= 0xBF; ++i) table.v[i] = 2;
 		for(uint32 i = 0xC0; i <= 0xCF; ++i) table.v[i] = 3;
 		for(uint32 i = 0xD0; i <= 0xDF; ++i) table.v[i] = 3;
@@ -137,6 +138,7 @@ void ATDeviceVGMPlayer::Load(ATPokeyEmulator& pokey, double cyclesPerSecond, IVD
 
 	uint8 simpleCmd[16] {};
 	uint32 sampleCounter = 0;
+	double cyclesPerSecond = isPAL ? kATMasterClock_PAL<double> : kATMasterClock_NTSC<double>;
 	double cyclesPerSample = cyclesPerSecond / 44100.0;
 
 	for(;;) {
@@ -189,14 +191,15 @@ void ATDeviceVGMPlayer::Load(ATPokeyEmulator& pokey, double cyclesPerSecond, IVD
 			}
 		} else if (simpleCmd[0] == 0x68) {
 			// PCM RAM write
-			const uint32 dataLen = VDReadUnalignedLEU32(simpleCmd + 8) & 0xFFFFFF;
+			uint32 dataLen = VDReadUnalignedLEU32(simpleCmd + 9) & 0xFFFFFF;
 
-			if (dataLen) {
-				if (eofPos - pos < dataLen)
-					break;
+			if (!dataLen)
+				dataLen = 0x1000000;
 
-				bs.Skip(dataLen);
-			}
+			if (eofPos - pos < dataLen)
+				break;
+
+			bs.Skip(dataLen);
 		} else if (simpleCmd[0] >= 0x70 && simpleCmd[0] <= 0x7F) {
 			// wait 1-16 samples
 			sampleCounter += simpleCmd[0] - 0x6F;
@@ -237,7 +240,7 @@ void ATDeviceVGMPlayer::Load(ATPokeyEmulator& pokey, double cyclesPerSecond, IVD
 
 	// We need to re-sort the events since we may have exchanged some out of order due to
 	// the secondary POKEY offset.
-	std::sort(
+	std::stable_sort(
 		mEvents.begin(),
 		mEvents.end(),
 		[](const Event& x, const Event& y) {
@@ -412,7 +415,7 @@ void ATDeviceVGMPlayer::ReplyWithDurationCyclesAsTimestamp(double cycles) {
 	t /= 60;
 	int mins = t % 60;
 	t /= 60;
-	int hrs = (t / 24) % 100;
+	int hrs = t % 100;
 
 	mReadBuffer[0] = (hrs / 10)*16 + (hrs % 10);
 	mReadBuffer[1] = (mins / 10)*16 + (mins % 10);

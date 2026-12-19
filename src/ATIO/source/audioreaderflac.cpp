@@ -44,9 +44,17 @@
 
 ///////////////////////////////////////////////////////////////////////////////
 
-class ATFLACDecodeException final : public MyError {
+class ATFLACDecodeException : public VDException {
 public:
 	using MyError::MyError;
+};
+
+class ATFLACDecodeExceptionUnexpectedEOF final : public VDException {
+public:
+	ATFLACDecodeExceptionUnexpectedEOF()
+		: VDException("Unexpected end of file.")
+	{
+	}
 };
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -186,7 +194,6 @@ VDFORCEINLINE sint32 ATAudioReaderFLAC::BitReader::GetBitsSignedLong(uint32 n) {
 	return (sint32)(v >> (64 - n));
 }
 
-template<bool T_HaveLzcnt>
 VDFORCEINLINE uint32 ATAudioReaderFLAC::BitReader::GetUnaryValue() {
 	uint32 count = 0;
 
@@ -199,6 +206,11 @@ VDFORCEINLINE uint32 ATAudioReaderFLAC::BitReader::GetUnaryValue() {
 	uint32 bitAccum = (uint32)(VDSwizzleU32(*(const uint32_t *)(mpSrcEnd + (mBitPos >> 3))) << (mBitPos & 7));
 
 	if (!bitAccum) [[unlikely]] {
+		// If bitpos is above zero, it means that we've already read past EOF
+		// from a previous read.
+		if (mBitPos > 0)
+			throw ATFLACDecodeExceptionUnexpectedEOF();
+
 		count = -mBitPos & 7;
 		mBitPos += count;
 
@@ -231,42 +243,97 @@ VDFORCEINLINE uint32 ATAudioReaderFLAC::BitReader::GetUnaryValue() {
 	// at this point we are guaranteed to have a one bit in the accumulator
 	uint32 accumZeroes;
 
-#if VD_CPU_X86 || VD_CPU_X64
-	if constexpr (T_HaveLzcnt) {
-		#ifdef VD_COMPILER_CLANG_OR_GCC
-			accumZeroes = [](uint32 v) __attribute__((target("lzcnt"))) {
-				return _lzcnt_u32(v);
-			}(bitAccum);
-		#else
-			accumZeroes = _lzcnt_u32(bitAccum);
-		#endif
-	} else
-#endif
-	{
-		unsigned long oneBitPos;
+	unsigned long oneBitPos;
 
 #ifdef VD_COMPILER_CLANG_OR_GCC
-		oneBitPos = 31 - __builtin_clz(bitAccum);
+	oneBitPos = 31 - __builtin_clz(bitAccum);
 #else
-		_BitScanReverse(&oneBitPos, bitAccum);
+	_BitScanReverse(&oneBitPos, bitAccum);
 #endif
 
 #if VD_CPU_ARM64
-		// This is more optimal for ARM64, as the compiler doesn't realize
-		// that bitAccum != 0 ==> _BSR() can't return 32, so we need to use
-		// 32-x to get a clean CLZ instruction out.
-		accumZeroes = 31 - oneBitPos;
+	// This is more optimal for ARM64, as the compiler doesn't realize
+	// that bitAccum != 0 ==> _BSR() can't return 32, so we need to use
+	// 32-x to get a clean CLZ instruction out.
+	accumZeroes = 31 - oneBitPos;
 #else
-		// This is more optimal for x86.
-		accumZeroes = oneBitPos ^ 31;
+	// This is more optimal for x86.
+	accumZeroes = oneBitPos ^ 31;
 #endif
-	}
 
 	count += accumZeroes;
 	mBitPos += accumZeroes + 1;
 
 	return count;
 }
+
+#if defined(VD_CPU_X86) || defined(VD_CPU_X64)
+VD_CPU_TARGET("lzcnt")
+VDFORCEINLINE uint32 ATAudioReaderFLAC::BitReader::GetUnaryValue_LZCNT() {
+	uint32 count = 0;
+
+	// If we don't already have one bits in the accumulator, do byte scan. There is apparently
+	// no limit to the length of a unary-coded value, so we must be prepared to scan 0 bits
+	// until the edge of the universe. The refill routine guarantees that there are at least
+	// 64 zero bits beyond the current buffer, which will force us to fall into the slow path
+	// below if we're about to hit the end -- so the '1' bit that terminates the run is
+	// guaranteed to be within the valid buffer.
+	uint32 bitAccum = (uint32)(VDSwizzleU32(*(const uint32_t *)(mpSrcEnd + (mBitPos >> 3))) << (mBitPos & 7));
+
+	if (!bitAccum) [[unlikely]] {
+		// If bitpos is above zero, it means that we've already read past EOF
+		// from a previous read.
+		if (mBitPos > 0)
+			throw ATFLACDecodeExceptionUnexpectedEOF();
+
+		count = -mBitPos & 7;
+		mBitPos += count;
+
+		for(;;) {
+			sint32 negn = mBitPos >> 3;
+			uint32 n = (uint32)-negn;
+
+			const uint8 *p = &mpSrcEnd[negn];
+			for(uint32 i = 0; i < n; ++i) {
+				uint8 c = p[i];
+
+				if (c) {
+					count += i*8;
+					mBitPos += i*8;
+					bitAccum = c << 24;
+					break;
+				}
+			}
+
+			if (bitAccum)
+				break;
+
+			count += n * 8;
+			mBitPos += n * 8;
+
+			Refill();
+		}
+	}
+
+	// at this point we are guaranteed to have a one bit in the accumulator
+
+	// GCC requires lzcnt to be enabled in target options, which is rather annoying as
+	// it can't be composably driven by template parameter and thus requires manual
+	// cloning of functions up through inlining. Clang has relaxed the checks for
+	// TZCNT/LZCNT, but if LZCNT isn't enabled in target options, it'll emit BSR instead.
+	//
+	// Note that unlike TZCNT, which has a compatible encoding to BSF usable for non-zero
+	// values, LZCNT is not compatible with BSR. Although it will decode and execute as
+	// BSR, the return values are reversed (lzcnt = 31/63 - bsr), so this is an unsafe
+	// fallback which we never want to hit.
+	const uint32 accumZeroes = _lzcnt_u32(bitAccum);
+
+	count += accumZeroes;
+	mBitPos += accumZeroes + 1;
+
+	return count;
+}
+#endif
 
 VDFORCEINLINE void ATAudioReaderFLAC::BitReader::Refill() {
 	const auto [pos, end] = mParent->Refill(*this);
@@ -409,6 +476,10 @@ void ATAudioReaderFLAC::ParseHeader() {
 		if (header[0] & 0x80)
 			break;
 	}
+
+	// throw error if no STREAMINFO chunk was found
+	if (!mStreamInfoSampleRate)
+		throw ATFLACDecodeException("No STREAMINFO chunk found in FLAC file.");
 }
 
 bool ATAudioReaderFLAC::ParseFrame() {
@@ -616,6 +687,10 @@ bool ATAudioReaderFLAC::ParseFrame() {
 		else if (channelCode == 10)
 			DecodeMidSide(leftData, rightData);
 	}
+
+	// check if final bit reads overran EOF
+	if (bitReader.mBitPos > 0)
+		throw ATFLACDecodeExceptionUnexpectedEOF();
 
 	// recover remaining bytes from bitstream, realigning to bytes
 	mPos = (uint32)((bitReader.mpSrcEnd - mBuf) + ((bitReader.mBitPos + 7) >> 3));
@@ -983,7 +1058,7 @@ void ATAudioReaderFLAC::ReconstructLPC_Wide(sint32 *__restrict y, uint32 n, cons
 	}
 }
 
-void ATAudioReaderFLAC::ParseResiduals(BitReader& __restrict bitReader0, std::span<sint32> buffer, uint32 order) {
+void ATAudioReaderFLAC::ParseResiduals(BitReader& VDRESTRICT bitReader0, std::span<sint32> buffer, uint32 order) {
 	BitReader bitReader(bitReader0);
 
 	uint32 codingMethod = bitReader.GetBits(2);
@@ -1021,87 +1096,7 @@ void ATAudioReaderFLAC::ParseResiduals(BitReader& __restrict bitReader0, std::sp
 			}
 		} else {
 			// decode Rice-Golomb encoded samples
-			const auto decode = [=, &bitReader](auto riceParam, auto haveLzcnt) {
-				sint32 *__restrict p = partition.data();
-				auto bitReader2 = bitReader;
-				uint32 literalBits = riceParam;
-
-				if (literalBits > 24) {
-					for(uint32 j = 0; j < curPartitionSize; ++j) {
-						sint32 enc = bitReader2.GetUnaryValue<haveLzcnt>() << (literalBits - 1);
-
-						// we have to be careful here as the raw magnitude may be 32 bit
-						uint32 lit = bitReader2.GetBitsLong(literalBits);
-						sint32 v = enc + (sint32)(lit >> 1);
-
-						if (lit & 1)
-							v = -v - 1;
-		
-						*p++ = v;
-					}
-				} else {
-					for(uint32 j = 0; j < curPartitionSize; ++j) {
-						sint32 enc = bitReader2.GetUnaryValue<haveLzcnt>() << literalBits;
-
-						if (literalBits)
-							enc += bitReader2.GetBits(literalBits);
-
-						sint32 v = enc >> 1;
-						if (enc & 1)
-							v = -v - 1;
-
-						*p++ = v;
-					}
-				}
-
-				bitReader = bitReader2;
-			};
-
-			const auto decodeUnrollParam = [&](auto riceParam, auto haveLzcnt) {
-				switch(riceParam) {
-					case  0: decode(std::integral_constant<uint32,  0>(), haveLzcnt); break;
-					case  1: decode(std::integral_constant<uint32,  1>(), haveLzcnt); break;
-					case  2: decode(std::integral_constant<uint32,  2>(), haveLzcnt); break;
-					case  3: decode(std::integral_constant<uint32,  3>(), haveLzcnt); break;
-					case  4: decode(std::integral_constant<uint32,  4>(), haveLzcnt); break;
-					case  5: decode(std::integral_constant<uint32,  5>(), haveLzcnt); break;
-					case  6: decode(std::integral_constant<uint32,  6>(), haveLzcnt); break;
-					case  7: decode(std::integral_constant<uint32,  7>(), haveLzcnt); break;
-					case  8: decode(std::integral_constant<uint32,  8>(), haveLzcnt); break;
-					case  9: decode(std::integral_constant<uint32,  9>(), haveLzcnt); break;
-					case 10: decode(std::integral_constant<uint32, 10>(), haveLzcnt); break;
-					case 11: decode(std::integral_constant<uint32, 11>(), haveLzcnt); break;
-					case 12: decode(std::integral_constant<uint32, 12>(), haveLzcnt); break;
-					case 13: decode(std::integral_constant<uint32, 13>(), haveLzcnt); break;
-					case 14: decode(std::integral_constant<uint32, 14>(), haveLzcnt); break;
-					case 15: decode(std::integral_constant<uint32, 15>(), haveLzcnt); break;
-					case 16: decode(std::integral_constant<uint32, 16>(), haveLzcnt); break;
-					case 17: decode(std::integral_constant<uint32, 17>(), haveLzcnt); break;
-					case 18: decode(std::integral_constant<uint32, 18>(), haveLzcnt); break;
-					case 19: decode(std::integral_constant<uint32, 19>(), haveLzcnt); break;
-					case 20: decode(std::integral_constant<uint32, 20>(), haveLzcnt); break;
-					case 21: decode(std::integral_constant<uint32, 21>(), haveLzcnt); break;
-					case 22: decode(std::integral_constant<uint32, 22>(), haveLzcnt); break;
-					case 23: decode(std::integral_constant<uint32, 23>(), haveLzcnt); break;
-					case 24: decode(std::integral_constant<uint32, 24>(), haveLzcnt); break;
-					case 25: decode(std::integral_constant<uint32, 25>(), haveLzcnt); break;
-					case 26: decode(std::integral_constant<uint32, 26>(), haveLzcnt); break;
-					case 27: decode(std::integral_constant<uint32, 27>(), haveLzcnt); break;
-					case 28: decode(std::integral_constant<uint32, 28>(), haveLzcnt); break;
-					case 29: decode(std::integral_constant<uint32, 29>(), haveLzcnt); break;
-					case 30: decode(std::integral_constant<uint32, 30>(), haveLzcnt); break;
-					default:
-						decode(riceParam, haveLzcnt);
-						break;
-				}
-			};
-
-#if VD_CPU_X86 || VD_CPU_X64
-			if (CPUGetEnabledExtensions() & CPUF_SUPPORTS_LZCNT)
-				decodeUnrollParam(riceParam, std::true_type());
-			else
-#endif
-				decodeUnrollParam(riceParam, std::false_type());
+			ParseResidualsRiceGolomb(bitReader, riceParam, partition);
 		}
 
 		partitionOffset += curPartitionSize;
@@ -1109,6 +1104,138 @@ void ATAudioReaderFLAC::ParseResiduals(BitReader& __restrict bitReader0, std::sp
 
 	bitReader0 = bitReader;
 }
+
+void ATAudioReaderFLAC::ParseResidualsRiceGolomb(BitReader& VDRESTRICT bitReader, uint32 riceParam, std::span<sint32> partition) {
+	switch(riceParam) {
+		case  0: ParseResidualsRiceGolomb2< 0>(bitReader, partition); break;
+		case  1: ParseResidualsRiceGolomb2< 1>(bitReader, partition); break;
+		case  2: ParseResidualsRiceGolomb2< 2>(bitReader, partition); break;
+		case  3: ParseResidualsRiceGolomb2< 3>(bitReader, partition); break;
+		case  4: ParseResidualsRiceGolomb2< 4>(bitReader, partition); break;
+		case  5: ParseResidualsRiceGolomb2< 5>(bitReader, partition); break;
+		case  6: ParseResidualsRiceGolomb2< 6>(bitReader, partition); break;
+		case  7: ParseResidualsRiceGolomb2< 7>(bitReader, partition); break;
+		case  8: ParseResidualsRiceGolomb2< 8>(bitReader, partition); break;
+		case  9: ParseResidualsRiceGolomb2< 9>(bitReader, partition); break;
+		case 10: ParseResidualsRiceGolomb2<10>(bitReader, partition); break;
+		case 11: ParseResidualsRiceGolomb2<11>(bitReader, partition); break;
+		case 12: ParseResidualsRiceGolomb2<12>(bitReader, partition); break;
+		case 13: ParseResidualsRiceGolomb2<13>(bitReader, partition); break;
+		case 14: ParseResidualsRiceGolomb2<14>(bitReader, partition); break;
+		case 15: ParseResidualsRiceGolomb2<15>(bitReader, partition); break;
+		case 16: ParseResidualsRiceGolomb2<16>(bitReader, partition); break;
+		case 17: ParseResidualsRiceGolomb2<17>(bitReader, partition); break;
+		case 18: ParseResidualsRiceGolomb2<18>(bitReader, partition); break;
+		case 19: ParseResidualsRiceGolomb2<19>(bitReader, partition); break;
+		case 20: ParseResidualsRiceGolomb2<20>(bitReader, partition); break;
+		case 21: ParseResidualsRiceGolomb2<21>(bitReader, partition); break;
+		case 22: ParseResidualsRiceGolomb2<22>(bitReader, partition); break;
+		case 23: ParseResidualsRiceGolomb2<23>(bitReader, partition); break;
+		case 24: ParseResidualsRiceGolomb2<24>(bitReader, partition); break;
+		case 25: ParseResidualsRiceGolomb2<25>(bitReader, partition); break;
+		case 26: ParseResidualsRiceGolomb2<26>(bitReader, partition); break;
+		case 27: ParseResidualsRiceGolomb2<27>(bitReader, partition); break;
+		case 28: ParseResidualsRiceGolomb2<28>(bitReader, partition); break;
+		case 29: ParseResidualsRiceGolomb2<29>(bitReader, partition); break;
+		case 30: ParseResidualsRiceGolomb2<30>(bitReader, partition); break;
+		default:
+			VDFAIL("not possible");
+			break;
+	}
+}
+
+template<auto T_RiceParam>
+void ATAudioReaderFLAC::ParseResidualsRiceGolomb2(BitReader& VDRESTRICT bitReader, std::span<sint32> partition) {
+#if defined(VD_CPU_X86) || defined(VD_CPU_X64)
+	if (CPUGetEnabledExtensions() & CPUF_SUPPORTS_LZCNT)
+		return ParseResidualsRiceGolomb3_LZCNT<T_RiceParam>(bitReader, partition);
+#endif
+
+	return ParseResidualsRiceGolomb3<T_RiceParam>(bitReader, partition);
+}
+
+template<auto T_RiceParam>
+void ATAudioReaderFLAC::ParseResidualsRiceGolomb3(BitReader& VDRESTRICT bitReader, std::span<sint32> partition) {
+	constexpr uint32 riceParam = T_RiceParam;
+
+	sint32 *VDRESTRICT p = partition.data();
+	const size_t curPartitionSize = partition.size();
+	auto bitReader2 = bitReader;
+	uint32 literalBits = riceParam;
+
+	if (literalBits > 24) {
+		for(size_t j = 0; j < curPartitionSize; ++j) {
+			sint32 enc = bitReader2.GetUnaryValue() << (literalBits - 1);
+
+			// we have to be careful here as the raw magnitude may be 32 bit
+			uint32 lit = bitReader2.GetBitsLong(literalBits);
+			sint32 v = enc + (sint32)(lit >> 1);
+
+			if (lit & 1)
+				v = -v - 1;
+		
+			*p++ = v;
+		}
+	} else {
+		for(size_t j = 0; j < curPartitionSize; ++j) {
+			sint32 enc = bitReader2.GetUnaryValue() << literalBits;
+
+			if (literalBits)
+				enc += bitReader2.GetBits(literalBits);
+
+			sint32 v = enc >> 1;
+			if (enc & 1)
+				v = -v - 1;
+
+			*p++ = v;
+		}
+	}
+
+	bitReader = bitReader2;
+}
+
+#if defined(VD_CPU_X86) || defined(VD_CPU_X64)
+template<auto T_RiceParam>
+VD_CPU_TARGET("lzcnt")
+void ATAudioReaderFLAC::ParseResidualsRiceGolomb3_LZCNT(BitReader& VDRESTRICT bitReader, std::span<sint32> partition) {
+	constexpr uint32 riceParam = T_RiceParam;
+
+	sint32 *VDRESTRICT p = partition.data();
+	const size_t curPartitionSize = partition.size();
+	auto bitReader2 = bitReader;
+	uint32 literalBits = riceParam;
+
+	if (literalBits > 24) {
+		for(size_t j = 0; j < curPartitionSize; ++j) {
+			sint32 enc = bitReader2.GetUnaryValue_LZCNT() << (literalBits - 1);
+
+			// we have to be careful here as the raw magnitude may be 32 bit
+			uint32 lit = bitReader2.GetBitsLong(literalBits);
+			sint32 v = enc + (sint32)(lit >> 1);
+
+			if (lit & 1)
+				v = -v - 1;
+
+			*p++ = v;
+		}
+	} else {
+		for(size_t j = 0; j < curPartitionSize; ++j) {
+			sint32 enc = bitReader2.GetUnaryValue_LZCNT() << literalBits;
+
+			if (literalBits)
+				enc += bitReader2.GetBits(literalBits);
+
+			sint32 v = enc >> 1;
+			if (enc & 1)
+				v = -v - 1;
+
+			*p++ = v;
+		}
+	}
+
+	bitReader = bitReader2;
+}
+#endif
 
 bool ATAudioReaderFLAC::TryRead(void *buf, uint32 bytes) {
 	while(bytes) {
@@ -1130,13 +1257,14 @@ bool ATAudioReaderFLAC::TryRead(void *buf, uint32 bytes) {
 		}
 
 		// If CRC16 is currently enabled, update the CRC16 with the data we're about to flush.
-		if (mbCRC16Enabled)
+		if (mbCRC16Enabled) {
 			UpdateCRC16(mBuf + mCRC16BasePos, mPos - mCRC16BasePos);
+			mCRC16BasePos = 0;
+		}
 
 		// Refill whole buffer.
 		mBasePos += mPos;
 		mPos = 0;
-		mCRC16BasePos = 0;
 		mLimit = ReadRaw(mBuf, kBlockSize);
 		if (!mLimit)
 			return false;
@@ -1165,9 +1293,17 @@ ATAudioReaderFLAC::BitPos ATAudioReaderFLAC::Refill(BitPos bitPos) {
 		uint32 tailLen = std::min<uint32>(mPos, 16);
 		uint32 tailPos = mPos - tailLen;
 
-		if (mbCRC16Enabled && mCRC16BasePos < tailPos) {
-			UpdateCRC16(mBuf + mCRC16BasePos, tailPos - mCRC16BasePos);
-			mCRC16BasePos = 16 - tailLen;
+		if (mbCRC16Enabled) {
+			if (mCRC16BasePos < tailPos) {
+				// CRC-16 hasn't progressed to beginning of new red zone; catch it
+				// up to that point
+				UpdateCRC16(mBuf + mCRC16BasePos, tailPos - mCRC16BasePos);
+				mCRC16BasePos = tailPos;
+			}
+
+			// relocate CRC-16 base position to new red zone
+			mCRC16BasePos -= tailPos;
+			mCRC16BasePos += 16 - tailLen;
 		}
 
 		memmove(mBuf + 16 - tailLen, mBuf + tailPos, tailLen);
@@ -1177,7 +1313,7 @@ ATAudioReaderFLAC::BitPos ATAudioReaderFLAC::Refill(BitPos bitPos) {
 
 		uint32 actual = ReadRaw(mBuf + mPos, kBlockSize);
 		if (!actual)
-			throw ATFLACDecodeException("Unexpected end of file.");
+			throw ATFLACDecodeExceptionUnexpectedEOF();
 
 		mLimit = mPos + actual;
 		memset(mBuf + mLimit, 0, 8);

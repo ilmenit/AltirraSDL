@@ -565,7 +565,7 @@ void ATAudioOutputSDL3::Init(ATScheduler& scheduler) {
 	// default (48 kHz). InitNativeAudio will recompute after picking the
 	// real device rate.
 	RecomputeBuffering();
-	SetCyclesPerSecond(kATMasterClock_PAL, 1.0);
+	SetCyclesPerSecond(kATMasterClock_PAL<double>, 1.0);
 }
 
 // -------------------------------------------------------------------------

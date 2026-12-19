@@ -25,9 +25,9 @@ extern SDL_Window *g_pWindow;
 // Frame period tables — mirrors Windows ATUIUpdateSpeedTiming() kPeriods[3][3].
 // Rows: Hardware / Broadcast / Integral.  Cols: NTSC / PAL / SECAM.
 static constexpr double kMasterClocks[3] = {
-	kATMasterClock_NTSC,
-	kATMasterClock_PAL,
-	kATMasterClock_SECAM,
+	kATMasterClock_NTSC<double>,
+	kATMasterClock_PAL<double>,
+	kATMasterClock_SECAM<double>,
 };
 
 static constexpr double kFramePeriods[3][3] = {

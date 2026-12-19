@@ -2337,11 +2337,12 @@ namespace {
 			const uint8 *VDRESTRICT vsrcb2 = vsrc8;
 			vsrc8 += vpitch;
 
-			*uvdst2++ = (uint8)(((usrca2[0] + usrcb2[0])*3 + usrca2[1] + usrcb2[1] + 4) >> 3);
+			// sample off-left border as neutral (0x80)
+			*uvdst2++ = (uint8)(((usrca2[0] + usrcb2[0])*2 + usrca2[1] + usrcb2[1] + 0x80*2 + 4) >> 3);
 			usrca2 += 1;
 			usrcb2 += 1;
 
-			*uvdst2++ = (uint8)(((vsrca2[0] + vsrcb2[0])*3 + vsrca2[1] + vsrcb2[1] + 4) >> 3);
+			*uvdst2++ = (uint8)(((vsrca2[0] + vsrcb2[0])*2 + vsrca2[1] + vsrcb2[1] + 0x80*2 + 4) >> 3);
 			vsrca2 += 1;
 			vsrcb2 += 1;
 
@@ -2363,11 +2364,10 @@ namespace {
 		const uint8 *usrc8 = (uint8 *)usrc;
 		const uint8 *vsrc8 = (uint8 *)vsrc;
 
-		uint32 w8 = w >> 3;
+		const uint32 w8 = w >> 3;
+		const uint32 wtail = w & 7;
 
 		__m128i umask = _mm_set1_epi16(0x00FF);
-		__m128i rightAndMask = ATIntrinGetEndMask_SSE2(2 * (w & 7));
-		__m128i rightOrMask = _mm_andnot_si128(rightAndMask, _mm_set1_epi8(-0x80));
 
 		while(h--) {
 			uint8 *VDRESTRICT uvdst2 = uvdst8;
@@ -2403,7 +2403,7 @@ namespace {
 
 			__m128i uv = _mm_or_si128(_mm_and_si128(umask, u), _mm_andnot_si128(umask, v));
 
-			_mm_store_si128((__m128i *)uvdst2, uv);
+			_mm_storeu_si128((__m128i *)uvdst2, uv);
 			uvdst2 += 16;
 
 			for(uint32 i = 1; i < w8; ++i) {
@@ -2423,34 +2423,39 @@ namespace {
 
 				__m128i uv = _mm_or_si128(_mm_and_si128(umask, u), _mm_andnot_si128(umask, v));
 
-				_mm_store_si128((__m128i *)uvdst2, uv);
+				_mm_storeu_si128((__m128i *)uvdst2, uv);
 				uvdst2 += 16;
 			}
 
-			// do leftover bytes
-			if (w & 7) {
+			// If we have an unaligned tail, do the last 8 samples, possibly recomputing and overlapping
+			// some samples. This routine is only invoked for w >= 32, making this safe.
+			//
+			// Unfortunately, because of the limited way that Media Foundation handles planar YUV formats,
+			// we have to assume that the UV planes may be fully unaligned, and therefore need to avoid
+			// overwriting the scanline.
+			if (wtail) {
+				usrca2 += wtail * 2;
+				usrcb2 += wtail * 2;
+				vsrca2 += wtail * 2;
+				vsrcb2 += wtail * 2;
+				usrca2 -= 16;
+				usrcb2 -= 16;
+				vsrca2 -= 16;
+				vsrcb2 -= 16;
+
 				__m128i prevU = _mm_avg_epu8(_mm_loadu_si128((const __m128i *)(usrca2 - 1)), _mm_loadu_si128((const __m128i *)(usrcb2 - 1)));
 				__m128i prevV = _mm_avg_epu8(_mm_loadu_si128((const __m128i *)(vsrca2 - 2)), _mm_loadu_si128((const __m128i *)(vsrcb2 - 2)));
-				__m128i curU  = _mm_avg_epu8(_mm_load_si128 ((const __m128i *)(usrca2 + 0)), _mm_load_si128 ((const __m128i *)(usrcb2 + 0)));
+				__m128i curU  = _mm_avg_epu8(_mm_loadu_si128((const __m128i *)(usrca2 + 0)), _mm_loadu_si128((const __m128i *)(usrcb2 + 0)));
 				__m128i curV  = _mm_avg_epu8(_mm_loadu_si128((const __m128i *)(vsrca2 - 1)), _mm_loadu_si128((const __m128i *)(vsrcb2 - 1)));
 				__m128i nextU = _mm_avg_epu8(_mm_loadu_si128((const __m128i *)(usrca2 + 1)), _mm_loadu_si128((const __m128i *)(usrcb2 + 1)));
-				__m128i nextV = _mm_avg_epu8(_mm_load_si128 ((const __m128i *)(vsrca2 + 0)), _mm_load_si128 ((const __m128i *)(vsrcb2 + 0)));
-
-				nextU = _mm_or_si128(_mm_and_si128(nextU, rightAndMask), rightOrMask);
-				nextV = _mm_or_si128(_mm_and_si128(nextV, rightAndMask), rightOrMask);
-
-				usrca2 += 16;
-				usrcb2 += 16;
-				vsrca2 += 16;
-				vsrcb2 += 16;
+				__m128i nextV = _mm_avg_epu8(_mm_loadu_si128((const __m128i *)(vsrca2 + 0)), _mm_loadu_si128((const __m128i *)(vsrcb2 + 0)));
 
 				__m128i u = _mm_avg_epu8(_mm_avg_epu8(prevU, nextU), curU);
 				__m128i v = _mm_avg_epu8(_mm_avg_epu8(prevV, nextV), curV);
 
 				__m128i uv = _mm_or_si128(_mm_and_si128(umask, u), _mm_andnot_si128(umask, v));
 
-				_mm_store_si128((__m128i *)uvdst2, uv);
-				uvdst2 += 16;
+				_mm_storeu_si128((__m128i *)(uvdst2 + 2 * wtail - 16), uv);
 			}
 		}
 	}
@@ -2462,11 +2467,10 @@ namespace {
 		const uint8 *usrc8 = (uint8 *)usrc;
 		const uint8 *vsrc8 = (uint8 *)vsrc;
 
-		uint32 w8 = w >> 3;
+		const uint32 w8 = w >> 3;
+		const uint32 wtail = w & 7;
 
 		uint8x16_t umask = vreinterpretq_u8_u16(vmovq_n_u16(0x00FF));
-		uint8x16_t rightAndMask = ATIntrinGetEndMask_NEON(2 * (w & 7));
-		uint8x16_t rightOrMask = vbicq_u8(vmovq_n_u8(0x80), rightAndMask);
 
 		while(h--) {
 			uint8 *VDRESTRICT uvdst2 = uvdst8;
@@ -2526,8 +2530,22 @@ namespace {
 				uvdst2 += 16;
 			}
 
-			// do leftover bytes
-			if (w & 7) {
+			// If we have an unaligned tail, do the last 8 samples, possibly recomputing and overlapping
+			// some samples. This routine is only invoked for w >= 32, making this safe.
+			//
+			// Unfortunately, because of the limited way that Media Foundation handles planar YUV formats,
+			// we have to assume that the UV planes may be fully unaligned, and therefore need to avoid
+			// overwriting the scanline.
+			if (wtail) {
+				usrca2 += wtail * 2;
+				usrcb2 += wtail * 2;
+				vsrca2 += wtail * 2;
+				vsrcb2 += wtail * 2;
+				usrca2 -= 16;
+				usrcb2 -= 16;
+				vsrca2 -= 16;
+				vsrcb2 -= 16;
+
 				uint8x16_t prevU = vrhaddq_u8(vld1q_u8(usrca2 - 1), vld1q_u8(usrcb2 - 1));
 				uint8x16_t prevV = vrhaddq_u8(vld1q_u8(vsrca2 - 2), vld1q_u8(vsrcb2 - 2));
 				uint8x16_t curU  = vrhaddq_u8(vld1q_u8(usrca2 + 0), vld1q_u8(usrcb2 + 0));
@@ -2535,21 +2553,12 @@ namespace {
 				uint8x16_t nextU = vrhaddq_u8(vld1q_u8(usrca2 + 1), vld1q_u8(usrcb2 + 1));
 				uint8x16_t nextV = vrhaddq_u8(vld1q_u8(vsrca2 + 0), vld1q_u8(vsrcb2 + 0));
 
-				nextU = vorrq_u8(vandq_u8(nextU, rightAndMask), rightOrMask);
-				nextV = vorrq_u8(vandq_u8(nextV, rightAndMask), rightOrMask);
-
-				usrca2 += 16;
-				usrcb2 += 16;
-				vsrca2 += 16;
-				vsrcb2 += 16;
-
 				uint8x16_t u = vrhaddq_u8(vrhaddq_u8(prevU, nextU), curU);
 				uint8x16_t v = vrhaddq_u8(vrhaddq_u8(prevV, nextV), curV);
 
 				uint8x16_t uv = vbslq_u8(umask, u, v);
 
-				vst1q_u8(uvdst2, uv);
-				uvdst2 += 16;
+				vst1q_u8(uvdst2 + wtail*2 - 16, uv);
 			}
 		}
 	}
@@ -2582,7 +2591,8 @@ namespace {
 		const uint8 *usrc8 = (uint8 *)usrc;
 		const uint8 *vsrc8 = (uint8 *)vsrc;
 
-		uint32 w16 = (w + 15) >> 4;
+		const uint32 w16 = w >> 4;
+		const uint32 wtail = w & 15;
 
 		while(h--) {
 			__m128i *VDRESTRICT uvdst2 = (__m128i *)uvdst8;
@@ -2597,10 +2607,19 @@ namespace {
 				__m128i u = *usrc2++;
 				__m128i v = *vsrc2++;
 
-				// This may overwrite up to 30 bytes, but we've guaranteed that we have this
-				// padding at the end of the buffer.
 				_mm_storeu_si128(uvdst2++, _mm_unpacklo_epi8(u, v));
 				_mm_storeu_si128(uvdst2++, _mm_unpackhi_epi8(u, v));
+			}
+
+			// If we have an unaligned tail, do the last 16 samples, possibly recomputing and overlapping
+			// some samples. This routine is only invoked for w >= 32, making this safe.
+			if (wtail) {
+				__m128i u = _mm_loadu_si128((const __m128i *)((const char *)usrc2 + wtail - 16));
+				__m128i v = _mm_loadu_si128((const __m128i *)((const char *)vsrc2 + wtail - 16));
+
+				char *uvdstf = (char *)uvdst2 + 2*wtail;
+				_mm_storeu_si128((__m128i *)(uvdstf-32), _mm_unpacklo_epi8(u, v));
+				_mm_storeu_si128((__m128i *)(uvdstf-16), _mm_unpackhi_epi8(u, v));
 			}
 		}
 	}
@@ -2612,7 +2631,8 @@ namespace {
 		const uint8 *usrc8 = (uint8 *)usrc;
 		const uint8 *vsrc8 = (uint8 *)vsrc;
 
-		uint32 w16 = (w + 15) >> 4;
+		const uint32 w16 = w >> 4;
+		const uint32 wtail = w & 15;
 
 		while(h--) {
 			uint8 *VDRESTRICT uvdst2 = uvdst8;
@@ -2630,12 +2650,22 @@ namespace {
 				usrc2 += 16;
 				vsrc2 += 16;
 
-				// This may overwrite up to 30 bytes, but we've guaranteed that we have this
-				// padding at the end of the buffer.
 				vst1q_u8(uvdst2, vzip1q_u8(u, v));
 				uvdst2 += 16;
 				vst1q_u8(uvdst2, vzip2q_u8(u, v));
 				uvdst2 += 16;
+			}
+
+			// If we have an unaligned tail, do the last 16 samples, possibly recomputing and overlapping
+			// some samples. This routine is only invoked for w >= 32, making this safe.
+			if (wtail) {
+				uint8x16_t u = vld1q_u8(usrc2 + wtail - 16);
+				uint8x16_t v = vld1q_u8(vsrc2 + wtail - 16);
+
+				uvdst2 += 2 * wtail;
+
+				vst1q_u8(uvdst2 - 32, vzip1q_u8(u, v));
+				vst1q_u8(uvdst2 - 16, vzip2q_u8(u, v));
 			}
 		}
 	}
@@ -2661,7 +2691,7 @@ namespace {
 
 	void BlitChroma420ToNV12(void *uvdst, ptrdiff_t uvpitch, const void *usrc, ptrdiff_t upitch, const void *vsrc, ptrdiff_t vpitch, uint32 w, uint32 h) {
 #if VD_CPU_X86 || VD_CPU_X64
-		if (SSE2_enabled) {
+		if (w >= 32 && SSE2_enabled) {
 			BlitChroma420ToNV12_SSE2(uvdst, uvpitch, usrc, upitch, vsrc, vpitch, w, h);
 			return;
 		}

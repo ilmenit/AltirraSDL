@@ -27,7 +27,7 @@ static const SDL_DialogFileFilter kTapeCtrlSaveFilters[] = {
 };
 
 static const SDL_DialogFileFilter kTapeCtrlLoadFilters[] = {
-	{ "Cassette Images", "cas;wav" },
+	{ "Cassette Images", "cas;wav;flac;ogg" },
 	{ "All Files", "*" },
 };
 
