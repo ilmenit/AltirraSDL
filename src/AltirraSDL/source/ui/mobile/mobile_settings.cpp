@@ -895,29 +895,24 @@ void RenderSettings(ATSimulator &sim, ATUIState &uiState,
 			SaveMobileConfig(mobileState);
 		}
 		ATTouchMutedText(
-			"Snapshots the emulator whenever the app is sent to "
-			"the background, so a swipe-away, incoming call, or "
-			"low-memory kill never loses progress.");
+			"Save a checkpoint for the current game when the app goes to the background.");
 
-		if (ATTouchToggle("Save state on exit",
+		if (ATTouchToggle("Save on quick exit",
 			&mobileState.saveStateOnExit))
 		{
 			SaveMobileConfig(mobileState);
 		}
 		ATTouchMutedText(
-			"When you choose Exit Emulator, save your current "
-			"progress so the next launch resumes from there.  Off "
-			"by default — Exit normally starts the next session "
-			"fresh.");
+			"Save when exiting with the exit confirmation disabled.");
 
-		if (ATTouchToggle("Restore on startup",
+		if (ATTouchToggle("Resume last game on startup",
 			&mobileState.autoRestoreOnStart))
 		{
 			SaveMobileConfig(mobileState);
 		}
 		ATTouchMutedText(
-			"On launch, resume from the most recent snapshot "
-			"(requires one of the save toggles above).");
+			"Open the last game directly when its checkpoint is available. "
+			"Otherwise open the Game Library.");
 
 		ImGui::Spacing();
 
@@ -929,7 +924,7 @@ void RenderSettings(ATSimulator &sim, ATUIState &uiState,
 		{
 			try {
 				VDStringW path = QuickSaveStatePath();
-				sim.SaveState(path.c_str());
+				SaveMobileStateAtomically(sim, path, path + L".tmp");
 				ATTouchPushFeedback("Saved", "Emulator state saved.",
 					ATTouchToastSeverity::Success);
 			} catch (const MyError &e) {

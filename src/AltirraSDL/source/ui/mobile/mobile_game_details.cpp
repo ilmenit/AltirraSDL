@@ -399,7 +399,14 @@ void RenderGameDetails(ATSimulator &sim, ATUIState &uiState,
 			ImGui::SetKeyboardFocusHere(0);
 			s_focusPlay = false;
 		}
-		if (ATTouchButton("Play", ImVec2(halfW, btnH),
+		const bool canContinue = entry.mVariants.size() == 1
+			&& ATMobileUI_HasCheckpoint(entry.mVariants.front().mPath);
+		if (canContinue) {
+			if (ATTouchButton("Continue", ImVec2(-1, btnH),
+				ATTouchButtonStyle::Accent, ICON_MD_PLAY_ARROW))
+				GameBrowser_ContinueVariant(entry.mVariants.front().mPath);
+		}
+		if (ATTouchButton(canContinue ? "Start fresh" : "Play", ImVec2(halfW, btnH),
 			ATTouchButtonStyle::Accent, ICON_MD_PLAY_ARROW))
 		{
 			const int entryIdx = s_detailsEntry;

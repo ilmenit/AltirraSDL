@@ -195,7 +195,14 @@ void DrawActions(ATSimulator &sim, ATMobileUIState &mobileState,
 	const float gap = dp(8.0f);
 	const float halfW = (availW - gap) * 0.5f;
 
-	if (ATTouchButton("Play##preview", ImVec2(halfW, btnH),
+	const bool canContinue = entry.mVariants.size() == 1
+		&& ATMobileUI_HasCheckpoint(entry.mVariants.front().mPath);
+	if (canContinue) {
+		if (ATTouchButton("Continue", ImVec2(-1, btnH),
+			ATTouchButtonStyle::Accent, ICON_MD_PLAY_ARROW))
+			GameBrowser_ContinueVariant(entry.mVariants.front().mPath);
+	}
+	if (ATTouchButton(canContinue ? "Start fresh##preview" : "Play##preview", ImVec2(halfW, btnH),
 		ATTouchButtonStyle::Accent, ICON_MD_PLAY_ARROW))
 	{
 		if (entry.mVariants.size() > 1)

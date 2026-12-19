@@ -1,4 +1,5 @@
 """Suspend checkpoints survive process loss and failed replacement."""
+import os
 import struct
 import sys
 import time
@@ -41,14 +42,14 @@ def launch(executable):
     return emu
 
 
-def boot_game(emu, image):
+def boot_game(emu, image, marker=0x5A):
     emu.send("mobile_hamburger")  # marks a loaded Gaming Mode session
     emu.send("mobile_screen none")
     emu.send("boot_image " + str(image))
     emu.resume()
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
-        if emu.send("mem_read 4000")["bytes"] == [0x5A]:
+        if emu.send("mem_read 4000")["bytes"] == [marker]:
             return
         emu.wait_frames(5)
     pytest.fail("XEX did not reach its checkpoint marker")
@@ -134,15 +135,15 @@ def test_failed_suspend_save_keeps_previous_checkpoint(suspend_environment):
         emu.send("suspend_state save")
         slot = Path(emu.send("suspend_state path")["path"])
         previous = slot.read_bytes()
-        temporary = Path(str(slot) + ".tmp")
+        temporary = Path(str(slot).split(".resume-", 1)[0] + ".resume.tmp")
         temporary.mkdir()  # serialization cannot open this as a file
-        emu.send("suspend_state save")
+        assert not emu.send_raw("suspend_state save")["ok"]
         assert slot.read_bytes() == previous
         temporary.rmdir()
         # Replacement of an existing checkpoint also succeeds.
         emu.send("suspend_state save")
         assert not temporary.exists()
-        with zipfile.ZipFile(slot) as archive:
+        with zipfile.ZipFile(emu.send("suspend_state path")["path"]) as archive:
             assert archive.testzip() is None
         assert emu.send("suspend_state restore")["restored"]
         assert emu.get_sim_state()["paused"]
@@ -202,3 +203,158 @@ def test_suspend_drops_temporary_menu_pause(suspend_environment, paused):
         assert emu.get_sim_state()["paused"] is paused
     finally:
         emu.stop()
+
+def test_start_fresh_retires_old_startup_game_but_preserves_continue(suspend_environment):
+    executable, game_a = suspend_environment
+    game_b = game_a.with_name("another-game.xex")
+    game_b.write_bytes(game_a.read_bytes().replace(b"\xa9\x5a", b"\xa9\x6b"))
+    first = launch(executable)
+    try:
+        boot_game(first, game_a)
+        assert first.send("suspend_state save")["ok"]
+        checkpoint_a = Path(first.send("suspend_state path")["path"])
+        boot_game(first, game_b, marker=0x6B)
+        assert checkpoint_a.exists()
+        first._proc.kill()
+        first._proc.wait(timeout=5)
+    finally:
+        first.stop()
+
+    second = launch(executable)
+    try:
+        second.send("mobile_screen browser")
+        assert not second.send("suspend_state restore")["restored"]
+        second.send(f"suspend_state continue {game_a}")
+        second.wait_frames(5)
+        assert second.send("mem_read 4000")["bytes"] == [0x5A]
+    finally:
+        second.stop()
+
+
+def test_discard_preserves_manual_save_and_checkpoint(suspend_environment):
+    executable, image = suspend_environment
+    emu = launch(executable)
+    try:
+        boot_game(emu, image)
+        assert emu.send("suspend_state save")["ok"]
+        automatic = Path(emu.send("suspend_state path")["path"])
+        manual = Path(emu.send("suspend_state manual_path")["path"])
+        assert manual != automatic
+        emu.send("mobile_hamburger")
+        emu.wait_frames(3)
+        emu.click("##MobileMenu", "Quick Save State")
+        emu.wait_frames(3)
+        emu.click("##MobileConfirm", "Confirm")
+        emu.wait_frames(3)
+        with zipfile.ZipFile(manual) as archive:
+            assert archive.testzip() is None
+        original_manual = manual.read_bytes()
+        assert emu.send("suspend_state save")["ok"]
+        assert emu.send("suspend_state clear")["ok"]
+        assert manual.read_bytes() == original_manual
+        assert automatic.exists()
+        assert not emu.send("suspend_state restore")["restored"]
+        emu.send(f"suspend_state continue {image}")
+        emu.wait_frames(5)
+        assert emu.send("mem_read 4000")["bytes"] == [0x5A]
+    finally:
+        emu.stop()
+
+
+def test_continue_remounts_its_disk_before_applying_state(suspend_environment):
+    executable, image = suspend_environment
+    disk_a = image.with_name("disk-a.xfd")
+    disk_b = image.with_name("disk-b.xfd")
+    disk_a.write_bytes(bytes(720 * 128))
+    disk_b.write_bytes(b"\x01" + bytes(720 * 128 - 1))
+    emu = launch(executable)
+    try:
+        emu.send("mobile_hamburger")
+        emu.send("mobile_screen none")
+        emu.send(f"boot_image {disk_a}")
+        emu.wait_frames(10)
+        state = emu.query_state()["state"]
+        assert state["disks"][0]["path"] == str(disk_a)
+        assert emu.send("suspend_state save")["ok"]
+        emu.send(f"boot_image {disk_b}")
+        emu.wait_frames(10)
+        assert emu.query_state()["state"]["disks"][0]["path"] == str(disk_b)
+        emu.send(f"suspend_state continue {disk_a}")
+        emu.wait_frames(10)
+        assert emu.query_state()["state"]["disks"][0]["path"] == str(disk_a)
+    finally:
+        emu.stop()
+
+def test_library_startup_even_when_profile_restores_disk(suspend_environment):
+    executable, image = suspend_environment
+    disk = image.with_suffix(".xfd")
+    disk.write_bytes(bytes(720 * 128))
+    ini = Path(os.environ["XDG_CONFIG_HOME"]) / "altirra" / "settings.ini"
+    settings = ini.read_text()
+    ini.write_text(settings + '"AutoRestoreOnStart" = 0\n'
+                   '[User\\AltirraSDL\\UI]\n"Mode" = 1\n')
+
+    first = launch(executable)
+    try:
+        first.send(f"boot_image {disk}")
+        first.wait_frames(10)
+        assert first.query_state()["state"]["disks"][0]["path"] == str(disk)
+        assert first.send("quit")["ok"]
+        first._proc.wait(timeout=5)
+    finally:
+        first.stop()
+
+    second = launch(executable)
+    try:
+        state = second.query_state()["state"]
+        assert state["disks"][0]["path"] == str(disk)
+        assert not state["mobile"]["gameLoaded"]
+        assert not state["sim"]["running"]
+    finally:
+        second.stop()
+
+def test_library_variant_offers_continue_and_start_fresh(suspend_environment):
+    executable, image = suspend_environment
+    emu = launch(executable)
+    try:
+        boot_game(emu, image)
+        assert emu.send("suspend_state save")["ok"]
+        checkpoint = Path(emu.send("suspend_state path")["path"])
+        for action in ("Start fresh", "Continue"):
+            emu.send("mobile_screen browser")
+            emu.wait_frames(5)
+            item = next(i for i in emu.list_items() if i.get("label") == "##tile_0")
+            emu.click(item["window"], item["label"])
+            emu.wait_frames(3)
+            items = emu.list_items()
+            buttons = {i["label"]: i["window"] for i in items
+                       if i["label"] in ("Continue", "Start fresh")}
+            assert buttons.keys() == {"Continue", "Start fresh"}
+            emu.click(buttons[action], action)
+            emu.wait_frames(5)
+            assert emu.query_state()["state"]["mobile"]["currentScreen"] == 0
+            assert checkpoint.exists()
+    finally:
+        emu.stop()
+
+def test_resume_on_startup_restores_checkpoint_without_manual_action(suspend_environment):
+    executable, image = suspend_environment
+    ini = Path(os.environ["XDG_CONFIG_HOME"]) / "altirra" / "settings.ini"
+    ini.write_text(ini.read_text() + '"AutoRestoreOnStart" = 1\n'
+                   '[User\\AltirraSDL\\UI]\n"Mode" = 1\n')
+
+    first = launch(executable)
+    try:
+        boot_game(first, image)
+        assert first.send("suspend_state save")["ok"]
+        first._proc.kill()
+        first._proc.wait(timeout=5)
+    finally:
+        first.stop()
+
+    second = launch(executable)
+    try:
+        assert second.query_state()["state"]["mobile"]["gameLoaded"]
+        assert second.send("mem_read 4000")["bytes"] == [0x5A]
+    finally:
+        second.stop()

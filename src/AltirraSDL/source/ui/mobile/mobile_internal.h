@@ -113,6 +113,9 @@ extern bool      s_infoModalOpen;
 extern VDStringA s_confirmTitle;
 extern VDStringA s_confirmBody;
 extern std::function<void()> s_confirmAction;
+extern std::function<void()> s_confirmAlternateAction;
+extern const char *s_confirmActionLabel;
+extern const char *s_confirmAlternateLabel;
 extern bool      s_confirmActive;
 
 void ShowInfoModal(const char *title, const char *body);
@@ -172,6 +175,9 @@ bool IsPermissionAsked();
 void SetPermissionAsked();
 void SaveMobileConfig(const ATMobileUIState &mobileState);
 VDStringW QuickSaveStatePath();
+VDStringW MobileGameSavePath(const VDStringW &identity);
+void SaveMobileStateAtomically(ATSimulator &sim, const VDStringW &path,
+	const VDStringW &temporaryPath);
 void ATMobileUI_SetConsoleKeysEnabled(ATMobileUIState &mobileState,
 	bool enabled);
 
@@ -230,6 +236,7 @@ void GameBrowser_ClearArtCache();
 // if the user has enabled "Add booted games to library", also appends
 // the file (or its archive) as a library source and creates an entry
 // so it shows up in Last Played on the next open.
+void GameBrowser_SetCurrentGame(const VDStringW &variantPath);
 void GameBrowser_OnBootedGame(const VDStringW &variantPath);
 class ATGameLibrary;
 ATGameLibrary *GetGameLibrary();
@@ -256,6 +263,7 @@ void GameBrowser_ShowVariantPickerForSwap(int entryIdx,
 // Details sheet, which closes itself first and hands control back to
 // the browser so the picker renders over its usual backdrop.
 void GameBrowser_ShowVariantPickerForBoot(int entryIdx);
+void GameBrowser_ContinueVariant(const VDStringW &path);
 // Boot a specific entry/variant through the browser's own launch path
 // (play-count recording, picker-mode hand-off, resume sequencing).
 void GameBrowser_LaunchEntry(ATSimulator &sim, ATMobileUIState &mobileState,

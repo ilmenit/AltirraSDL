@@ -1,163 +1,379 @@
-//	AltirraSDL - Mobile UI: suspend/restore save state
-//	Per-game checkpoints and process-restart recovery.
-//
-//	Android can terminate a backgrounded app at any time.  To make the
-//	emulator feel like a native console handheld (flip open, keep
-//	playing), we snapshot the simulator to disk whenever the app goes
-//	to background or is about to terminate, and restore it on next
-//	launch.  Both halves of the feature are user-toggleable under the
-//	mobile Settings panel.
+//	AltirraSDL - Mobile game checkpoints and process recovery.
 
 #include <stdafx.h>
 #include <SDL3/SDL.h>
+#include <vd2/system/hash.h>
 #include <vd2/system/file.h>
 #include <vd2/system/filesys.h>
 #include <vd2/system/error.h>
 #include <vd2/system/text.h>
 #include <vd2/system/registry.h>
 #include <at/atcore/media.h>
-#include "ui/gamelibrary/game_library.h"
+#include <at/atio/cartridgeimage.h>
+#include <at/atio/cartridgetypes.h>
 #include <at/atio/image.h>
 
-#include "ui_mobile.h"
+#include "cartridge.h"
+#include "cassette.h"
+#include "disk.h"
+#include "diskinterface.h"
+#include "settings.h"
 #include "simulator.h"
 #include "ui_main.h"
-
+#include "ui/core/ui_media_session.h"
+#include "ui/dialogs/ui_profile_services.h"
+#include "ui/gamelibrary/game_library.h"
 #include "mobile_internal.h"
 
-extern void ATRegistryFlushToDisk();
+extern ATUIState g_uiState;
 extern bool ATRegistryFlushToDiskChecked();
 
 namespace {
 
-constexpr const char *kSuspendKey = "Mobile";
-constexpr const char *kSuspendPath = "Suspend state path";
-constexpr const char *kSuspendMedia = "Suspend media path";
-constexpr const char *kSuspendPaused = "Suspend paused";
+constexpr char kResumeKey[] = "Mobile\\Game Checkpoints";
+constexpr char kStartupGame[] = "Startup game";
+constexpr char kUpdateGame[] = "Update game";
 
-void ClearSuspendRecord() {
-	VDRegistryAppKey key(kSuspendKey, true);
-	if (!key.removeValue(kSuspendPath))
-		return;
-	key.removeValue(kSuspendMedia);
-	key.removeValue(kSuspendPaused);
-	ATRegistryFlushToDisk();
+VDStringA CheckpointKeyName(const VDStringW &game) {
+	VDStringA name;
+	name.sprintf("%08x", VDHashString32(game.c_str()));
+	return name;
+}
+
+VDStringW CheckpointPath(const VDStringW &game, int slot) {
+	VDStringW path = MobileGameSavePath(game);
+	if (path.empty())
+		return {};
+	path.append_sprintf(L".resume-%08x-%d.atstate2", VDHashString32(game.c_str()), slot);
+	return path;
+}
+
+int ActiveSlot(const VDRegistryKey &gameKey, const VDStringW &game) {
+	VDStringW identity;
+	if (!gameKey.getString("Game", identity) || identity != game)
+		return -1;
+	return gameKey.getEnumInt("Active slot", 2, -1);
+}
+
+VDStringA SlotKeyName(int slot) {
+	VDStringA name;
+	name.sprintf("Slot %d", slot);
+	return name;
+}
+
+void SaveMounts(VDRegistryKey &key, ATSimulator &sim) {
+	for (int i = 0; i < 15; ++i) {
+		auto &disk = sim.GetDiskInterface(i);
+		VDStringA name;
+		name.sprintf("Disk %d", i);
+		VDRegistryKey drive(key, name.c_str(), true);
+		drive.setBool("Enabled", sim.GetDiskDrive(i).IsEnabled());
+		drive.setInt("Write mode", disk.GetWriteMode());
+		if (disk.IsDirty() && (disk.GetWriteMode() & kATMediaWriteMode_AutoFlush))
+			disk.Flush();
+		if (disk.IsDiskLoaded() && (!*disk.GetPath() || disk.IsDirty()))
+			throw MyError("Save the changes to disk D%d before saving a checkpoint.", i + 1);
+		drive.setString("Path", disk.IsDiskLoaded() ? disk.GetPath() : L"");
+	}
+
+	for (int i = 0; i < 2; ++i) {
+		auto *cart = sim.GetCartridge(i);
+		VDStringA name;
+		name.sprintf("Cartridge %d", i);
+		VDRegistryKey slot(key, name.c_str(), true);
+		slot.setString("Path", cart ? cart->GetPath() : L"");
+		slot.setInt("Mapper", cart ? cart->GetMode() : 0);
+	}
+
+	auto &tape = sim.GetCassette();
+	if (tape.IsLoaded() && (!*tape.GetPath() || tape.IsImageDirty()))
+		throw MyError("Save the tape before saving a checkpoint.");
+	key.setString("Tape", tape.IsLoaded() ? tape.GetPath() : L"");
+	key.setInt("Tape position", tape.GetSamplePos());
+	key.setBool("Tape play", tape.IsPlayEnabled());
+	key.setBool("Tape record", tape.IsRecordEnabled());
+	key.setBool("Tape paused", tape.IsPaused());
+}
+
+void RestoreMounts(VDRegistryKey &key, ATSimulator &sim) {
+	for (int i = 0; i < 15; ++i) {
+		VDStringA name;
+		name.sprintf("Disk %d", i);
+		VDRegistryKey drive(key, name.c_str(), false);
+		VDStringW path;
+		drive.getString("Path", path);
+		auto &disk = sim.GetDiskInterface(i);
+		disk.UnloadDisk();
+		auto writeMode = static_cast<ATMediaWriteMode>(
+			drive.getInt("Write mode") & kATMediaWriteMode_All);
+		if (!path.empty()) {
+			ATImageLoadContext ctx{};
+			ctx.mLoadType = kATImageType_Disk;
+			ctx.mLoadIndex = i;
+			if (!sim.Load(path.c_str(), writeMode, &ctx))
+				throw MyError("Could not restore disk D%d.", i + 1);
+		}
+		disk.SetWriteMode(writeMode);
+		sim.GetDiskDrive(i).SetEnabled(drive.getBool("Enabled"));
+	}
+
+	for (int i = 0; i < 2; ++i) {
+		VDStringA name;
+		name.sprintf("Cartridge %d", i);
+		VDRegistryKey slot(key, name.c_str(), false);
+		VDStringW path;
+		slot.getString("Path", path);
+		ATCartLoadContext ctx{};
+		ctx.mCartMapper = slot.getInt("Mapper");
+		if (!path.empty()) {
+			if (!sim.LoadCartridge(i, path.c_str(), &ctx))
+				throw MyError("Could not restore cartridge %d.", i + 1);
+		} else if (i == 0 && ctx.mCartMapper == kATCartridgeMode_SuperCharger3D)
+			sim.LoadNewCartridge(kATCartridgeMode_SuperCharger3D);
+		else if (i == 0 && sim.GetHardwareMode() == kATHardwareMode_5200)
+			sim.LoadCartridge5200Default();
+		else
+			sim.UnloadCartridge(i);
+	}
+
+	auto &tape = sim.GetCassette();
+	tape.Unload();
+	VDStringW tapePath;
+	key.getString("Tape", tapePath);
+	if (!tapePath.empty()) {
+		ATImageLoadContext ctx{};
+		ctx.mLoadType = kATImageType_Tape;
+		if (!sim.Load(tapePath.c_str(), kATMediaWriteMode_VRW, &ctx))
+			throw MyError("Could not restore the cassette tape.");
+		tape.Stop();
+		tape.SeekToBitPos(static_cast<uint32>(key.getInt("Tape position")));
+		if (key.getBool("Tape record"))
+			tape.Record();
+		else if (key.getBool("Tape play"))
+			tape.Play();
+		tape.SetPaused(key.getBool("Tape paused"));
+	}
 }
 
 } // namespace
 
+void SaveMobileStateAtomically(ATSimulator &sim, const VDStringW &path,
+	const VDStringW &temporaryPath)
+{
+	sim.SaveState(temporaryPath.c_str());
+	if (!SDL_RenamePath(VDTextWToU8(temporaryPath).c_str(),
+		VDTextWToU8(path).c_str())) {
+		MyError error("Could not replace the save state: %s", SDL_GetError());
+		VDRemoveFile(temporaryPath.c_str());
+		throw error;
+	}
+}
+
+VDStringW ATMobileUI_GetStartupGame() {
+	VDRegistryAppKey root(kResumeKey, false);
+	VDStringW game;
+	root.getString(kStartupGame, game);
+	return game;
+}
+
+bool ATMobileUI_HasCheckpoint(const VDStringW &game, uint64 *savedAt) {
+	if (game.empty())
+		return false;
+	VDRegistryAppKey root(kResumeKey, false);
+	VDRegistryKey gameKey(root, CheckpointKeyName(game).c_str(), false);
+	const int slot = ActiveSlot(gameKey, game);
+	if (slot < 0)
+		return false;
+	SDL_PathInfo info{};
+	if (!SDL_GetPathInfo(VDTextWToU8(CheckpointPath(game, slot)).c_str(), &info))
+		return false;
+	if (savedAt)
+		*savedAt = static_cast<uint64>(SDL_NS_TO_SECONDS(info.modify_time));
+	return info.type == SDL_PATHTYPE_FILE;
+}
+
 VDStringW ATMobileUI_GetSuspendStatePath() {
-	return QuickSaveStatePath();
+	const auto &game = ATGetLastBootMediaPathSDL3();
+	if (game.empty())
+		return {};
+	VDRegistryAppKey root(kResumeKey, false);
+	VDRegistryKey gameKey(root, CheckpointKeyName(game).c_str(), false);
+	const int slot = ActiveSlot(gameKey, game);
+	return slot < 0 ? VDStringW() : CheckpointPath(game, slot);
+}
+
+bool ATMobileUI_ClearSuspendState() {
+	VDRegistryAppKey root(kResumeKey, true);
+	VDStringW previous;
+	if (!root.getString(kStartupGame, previous) || previous.empty())
+		return true;
+	root.removeValue(kStartupGame);
+	if (ATRegistryFlushToDiskChecked())
+		return true;
+	root.setString(kStartupGame, previous.c_str());
+	return false;
 }
 
 bool ATMobileUI_SaveSuspendState(ATSimulator &sim,
+	const ATMobileUIState &mobileState, std::string *error)
+{
+	const VDStringW game = ATGetLastBootMediaPathSDL3();
+	if (!mobileState.gameLoaded || game.empty())
+		return true;
+
+	VDStringW temporaryPath;
+	try {
+		VDRegistryAppKey root(kResumeKey, true);
+		VDRegistryKey gameKey(root, CheckpointKeyName(game).c_str(), true);
+		VDStringW previousGame;
+		gameKey.getString("Game", previousGame);
+		if (!previousGame.empty() && previousGame != game)
+			throw MyError("This game's checkpoint slot is already in use.");
+		VDStringW previousStartup;
+		root.getString(kStartupGame, previousStartup);
+		const int previous = ActiveSlot(gameKey, game);
+		const int slot = previous == 0 ? 1 : 0;
+		const VDStringW path = CheckpointPath(game, slot);
+		if (path.empty())
+			throw MyError("Could not create the save directory.");
+
+		// The inactive slot can be replaced without damaging the checkpoint
+		// referenced by the last successful registry flush.
+		VDRegistryKey slotKey(gameKey, SlotKeyName(slot).c_str(), true);
+		SaveMounts(slotKey, sim);
+		slotKey.setInt("Profile", ATSettingsGetCurrentProfileId());
+		slotKey.setInt("Hardware", sim.GetHardwareMode());
+		slotKey.setInt("Game profile", ATUIGetGameProfileMarker());
+		slotKey.setBool("Temporary profile", ATSettingsGetTemporaryProfileMode());
+		slotKey.setBool("Bootstrap profile", ATSettingsGetBootstrapProfileMode());
+		slotKey.setBool("Paused", MobileSessionWasPaused(sim, mobileState));
+		temporaryPath = MobileGameSavePath(game);
+		temporaryPath += L".resume.tmp";
+		SaveMobileStateAtomically(sim, path, temporaryPath);
+
+		gameKey.setString("Game", game.c_str());
+		gameKey.setInt("Active slot", slot);
+		root.setString(kStartupGame, game.c_str());
+		if (!ATRegistryFlushToDiskChecked()) {
+			gameKey.setInt("Active slot", previous);
+			root.setString(kStartupGame, previousStartup.c_str());
+			throw MyError("Could not publish the game checkpoint.");
+		}
+		return true;
+	} catch (const MyError &e) {
+		if (error)
+			*error = e.c_str();
+		SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Altirra checkpoint: %s", e.c_str());
+	} catch (...) {
+		if (error)
+			*error = "Could not save the game checkpoint.";
+	}
+	return false;
+}
+
+bool ATMobileUI_ContinueGame(ATSimulator &sim, ATMobileUIState &mobileState,
+	const VDStringW &game, bool startup, std::string &error)
+{
+	VDRegistryAppKey root(kResumeKey, false);
+	VDRegistryKey gameKey(root, CheckpointKeyName(game).c_str(), false);
+	const int slot = ActiveSlot(gameKey, game);
+	if (slot < 0 || !VDDoesPathExist(CheckpointPath(game, slot).c_str())) {
+		error = "There is no checkpoint for this game.";
+		return false;
+	}
+	if (!ATGameMediaSourceAvailable(game.c_str())) {
+		error = "The game file is unavailable. Reconnect it to continue.";
+		return false;
+	}
+
+	VDRegistryKey slotKey(gameKey, SlotKeyName(slot).c_str(), false);
+	ATUIMediaSessionBackup backup;
+	if (!backup.Capture(sim, g_uiState, error))
+		return false;
+	const uint32 gameProfile = slotKey.getInt("Game profile", kATProfileId_Invalid);
+	try {
+		const uint32 profile = slotKey.getInt("Profile", kATProfileId_Invalid);
+		if (!ATSettingsIsValidProfile(profile))
+			throw MyError("The game's settings profile is unavailable.");
+		sim.Pause();
+		ATSettingsLoadProfile(profile, static_cast<ATSettingsCategory>(
+			kATSettingsCategory_All & ~kATSettingsCategory_MountedImages));
+		sim.SetHardwareMode(static_cast<ATHardwareMode>(slotKey.getInt("Hardware")));
+		RestoreMounts(slotKey, sim);
+		ATStateLoadContext stateContext{};
+		ATImageLoadContext ctx{};
+		ctx.mpStateLoadContext = &stateContext;
+		if (!sim.Load(CheckpointPath(game, slot).c_str(), kATMediaWriteMode_RO, &ctx)) {
+			if (stateContext.mbKernelMismatchDetected)
+				throw MyError("The firmware required by this checkpoint is unavailable.");
+			throw MyError("Could not load the game checkpoint.");
+		}
+	} catch (const MyError &e) {
+		error = e.c_str();
+	} catch (...) {
+		error = "Could not load the game checkpoint.";
+	}
+	if (!error.empty()) {
+		std::string rollbackError;
+		if (!backup.Restore(rollbackError))
+			error += " " + rollbackError;
+		return false;
+	}
+
+	backup.Discard();
+	ATSettingsSetTemporaryProfileMode(slotKey.getBool("Temporary profile"));
+	ATSettingsSetBootstrapProfileMode(slotKey.getBool("Bootstrap profile"));
+	ATUIRestoreGameProfileMarker(gameProfile);
+	if (slotKey.getBool("Paused"))
+		sim.Pause();
+	else
+		sim.Resume();
+	ATSetLastBootMediaPathSDL3(game);
+	mobileState.gameLoaded = true;
+	mobileState.currentScreen = ATMobileUIScreen::None;
+	if (startup)
+		GameBrowser_SetCurrentGame(game);
+	else {
+		GameBrowser_OnBootedGame(game);
+		VDRegistryAppKey active(kResumeKey, true);
+		active.setString(kStartupGame, game.c_str());
+		ATRegistryFlushToDiskChecked();
+	}
+	return true;
+}
+
+bool ATMobileUI_PrepareUpdateRecovery(ATSimulator &sim,
 	const ATMobileUIState &mobileState)
 {
-	// No "autoSaveOnSuspend" self-gate here — the caller decides
-	// whether to invoke this based on the relevant policy flag (the
-	// background path checks autoSaveOnSuspend; the Exit Emulator
-	// path checks saveStateOnExit).  We only short-circuit when there
-	// is genuinely nothing to snapshot (no game loaded).  Do not
-	// clear here: quicksaves are per-game, and the last boot path may
-	// still identify an earlier game whose save must remain intact.
-	if (!mobileState.gameLoaded)
-		return true;
-	VDStringW path = QuickSaveStatePath();
-	VDStringW temporaryPath = path;
-	temporaryPath += L".tmp";
-	try {
-		// SaveState truncates its destination. Replace the previous complete
-		// checkpoint only after serialization has closed the sibling file.
-		sim.SaveState(temporaryPath.c_str());
-		const VDStringA temporaryU8 = VDTextWToU8(temporaryPath);
-		const VDStringA pathU8 = VDTextWToU8(path);
-		if (!SDL_RenamePath(temporaryU8.c_str(), pathU8.c_str()))
-			throw MyError("Cannot replace suspend state: %s", SDL_GetError());
-
-		// This is a machine-global recovery pointer, not a profile setting.
-		// XEX files have no mounted media after restart from which to derive
-		// their per-game slot. Publish its identity only after saving succeeds.
-		{
-			VDRegistryAppKey key(kSuspendKey, true);
-			key.setString(kSuspendPath, path.c_str());
-			key.setString(kSuspendMedia,
-				ATGetLastBootMediaPathSDL3().c_str());
-			key.setBool(kSuspendPaused,
-				MobileSessionWasPaused(sim, mobileState));
-		}
-		return ATRegistryFlushToDiskChecked();
-	} catch (const MyError &e) {
-		VDStringA u8 = VDTextWToU8(path);
-		fprintf(stderr, "[mobile] SaveState(%s) failed: %s\n",
-			u8.c_str(), e.c_str());
-	} catch (...) {
-		fprintf(stderr, "[mobile] SaveState threw unknown exception\n");
+	VDRegistryAppKey root(kResumeKey, true);
+	root.removeValue(kUpdateGame);
+	const VDStringW game = ATGetLastBootMediaPathSDL3();
+	if (mobileState.gameLoaded && !game.empty()) {
+		if (!ATMobileUI_SaveSuspendState(sim, mobileState))
+			return false;
+		root.setString(kUpdateGame, game.c_str());
 	}
-	// Failed serialization/replacement can leave a partial sibling behind.
-	// It is never used for recovery, and must not replace the old checkpoint.
-	VDRemoveFile(temporaryPath.c_str());
-	return false;
+	return ATRegistryFlushToDiskChecked();
 }
 
 bool ATMobileUI_RestoreSuspendState(ATSimulator &sim,
-	ATMobileUIState &mobileState)
+	ATMobileUIState &mobileState, bool force)
 {
-	if (!mobileState.autoRestoreOnStart)
-		return false;
-	VDStringW path = QuickSaveStatePath();
-	VDStringW bootPath;
-	bool paused = false;
-	bool haveRecordedPath = false;
-	{
-		VDRegistryAppKey key(kSuspendKey, false);
-		VDStringW recordedPath;
-		if (key.getString(kSuspendPath, recordedPath)
-			&& !recordedPath.empty())
-		{
-			path = recordedPath;
-			haveRecordedPath = true;
-			key.getString(kSuspendMedia, bootPath);
-			paused = key.getBool(kSuspendPaused, false);
-		}
-	}
-	if (!VDDoesPathExist(path.c_str()))
-		return false;
-	if (!ATGameMediaSourceAvailable(bootPath.c_str())) {
-		SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-			"Altirra: skipping session restore because the source is unavailable");
+	const VDStringW game = ATMobileUI_GetStartupGame();
+	if (force) {
+		VDRegistryAppKey root(kResumeKey, true);
+		VDStringW updateGame;
+		root.getString(kUpdateGame, updateGame);
+		if (root.removeValue(kUpdateGame))
+			ATRegistryFlushToDiskChecked();
+		if (updateGame.empty() || updateGame != game)
+			return false;
+	} else if (!mobileState.autoRestoreOnStart || game.empty()) {
 		return false;
 	}
-
-	try {
-		ATImageLoadContext ctx{};
-		if (sim.Load(path.c_str(), kATMediaWriteMode_RO, &ctx)) {
-			if (paused)
-				sim.Pause();
-			else
-				sim.Resume();
-			if (haveRecordedPath)
-				ATSetLastBootMediaPathSDL3(bootPath);
-			mobileState.gameLoaded = true;
-			mobileState.currentScreen = ATMobileUIScreen::None;
-			return true;
-		}
-	} catch (const MyError &e) {
-		// Loading can fail when a mounted document loses access. Keep the
-		// checkpoint so the user can regrant access and retry.
-		VDStringA u8 = VDTextWToU8(path);
-		fprintf(stderr, "[mobile] LoadState(%s) failed: %s\n",
-			u8.c_str(), e.c_str());
-	} catch (...) {
-		fprintf(stderr, "[mobile] LoadState threw unknown exception\n");
-	}
+	std::string error;
+	if (ATMobileUI_ContinueGame(sim, mobileState, game, true, error))
+		return true;
+	ATMobileUI_ShowInfoModal("Could not continue", error.c_str());
 	return false;
-}
-
-void ATMobileUI_ClearSuspendState() {
-	VDStringW path = QuickSaveStatePath();
-	if (VDDoesPathExist(path.c_str()))
-		VDRemoveFile(path.c_str());
-	// "Exit without saving" must not revive another game's older recovery
-	// pointer. Its per-game quicksave remains available for manual loading.
-	ClearSuspendRecord();
 }

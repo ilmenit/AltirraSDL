@@ -2922,47 +2922,18 @@ int main(int argc, char *argv[]) {
 		// ATWasmSetGamingMode shortly after this; in both cases the
 		// flag must be true.
 		GameBrowser_Init();
+		ATMobileUI_ClearSuspendState();
 		g_mobileState.currentScreen = ATMobileUIScreen::None;
 		g_mobileState.gameLoaded    = true;
 	}
 	if (!cmdLineHadBootImage) {
-		// Detect whether ATSettingsLoadLastProfile restored any mounted
-		// media (cart, disk, cassette).  If so the user's last session
-		// had something running — honour that by jumping straight to the
-		// emulator view instead of parking the user at the game browser
-		// with an invisible-but-loaded cart.  Matches the user's mental
-		// model of "what I closed is what I open."
-		bool restoredMedia = false;
-		if (g_sim.GetCartridge(0) || g_sim.GetCartridge(1))
-			restoredMedia = true;
-		if (!restoredMedia && g_sim.GetCassette().IsLoaded())
-			restoredMedia = true;
-		if (!restoredMedia) {
-			for (int i = 0; i < 15; ++i) {
-				if (g_sim.GetDiskInterface(i).IsDiskLoaded()) {
-					restoredMedia = true;
-					break;
-				}
-			}
-		}
-
-		// In gaming mode with nothing restored, Game Library is the home
-		// screen.  The emulator stays paused until the user picks a game.
-		if (ATUIIsGamingMode() && !restoredMedia) {
+		if (ATUIIsGamingMode()) {
 			GameBrowser_Init();
 			g_mobileState.currentScreen = ATMobileUIScreen::GameBrowser;
+			g_mobileState.gameLoaded = false;
+			g_sim.Pause();
 			g_sim.ColdReset();
 		} else {
-			// Either desktop mode, or gaming mode with restored media —
-			// in both cases show the emulator view and start running.
-			if (ATUIIsGamingMode()) {
-				GameBrowser_Init();
-				g_mobileState.currentScreen = ATMobileUIScreen::None;
-				// ui_mobile.cpp redirects None → GameBrowser unless
-				// gameLoaded is true; flag it since LoadMountedImages
-				// already restored the cart/disk/tape.
-				g_mobileState.gameLoaded = true;
-			}
 			g_sim.ColdReset();
 			g_sim.Resume();
 		}
@@ -3042,14 +3013,8 @@ int main(int argc, char *argv[]) {
 		ATMobileUI_ApplyPerformancePreset(g_mobileState);
 	}
 
-	bool restoreSession = nightlyRestart && ATUIIsGamingMode();
-#ifdef __ANDROID__
-	restoreSession = true;
-#elif defined(__EMSCRIPTEN__)
-	restoreSession = ATUIIsGamingMode();
-#endif
-	if (restoreSession && !cmdLineHadBootImage && !androidLaunchMedia
-		&& ATMobileUI_RestoreSuspendState(g_sim, g_mobileState)) {
+	if (ATUIIsGamingMode() && !cmdLineHadBootImage && !androidLaunchMedia
+		&& ATMobileUI_RestoreSuspendState(g_sim, g_mobileState, nightlyRestart)) {
 		SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
 			"Altirra: restored previous session from quicksave");
 	}

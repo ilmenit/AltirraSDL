@@ -31,6 +31,7 @@
 #include "ui_frame_capture.h"
 #include "oshelper.h"
 #include <vd2/system/error.h>
+#include <vd2/system/filesys.h>
 #include <vd2/Kasumi/pixmap.h>
 #include <vd2/Kasumi/pixmapops.h>
 #include <vd2/Kasumi/pixmaputils.h>
@@ -356,14 +357,16 @@ VDStringA GameBrowser_SetCurrentFrameAsArt() {
 #endif
 }
 
+void GameBrowser_SetCurrentGame(const VDStringW &variantPath) {
+	s_currentGameVariantPath = variantPath;
+	s_needsRefresh = true;
+}
+
 void GameBrowser_OnBootedGame(const VDStringW &variantPath) {
-	// Make sure the library exists so we can add to it and so the
-	// "currently playing" marker persists across the next browser open.
 	if (!s_gameLibrary)
 		GameBrowser_Init();
 
-	s_currentGameVariantPath = variantPath;
-	s_needsRefresh = true;
+	GameBrowser_SetCurrentGame(variantPath);
 
 	if (!s_gameLibrary || variantPath.empty())
 		return;
@@ -811,6 +814,15 @@ static void ShowVariantPicker(size_t entryIndex) {
 	s_variantPickerSwapCb = nullptr;  // boot mode
 }
 
+static void ChooseGame(size_t entryIndex, const GameEntry &entry) {
+	if (entry.mVariants.size() > 1 || (!s_pickerMode
+		&& entry.mVariants.size() == 1
+		&& ATMobileUI_HasCheckpoint(entry.mVariants.front().mPath)))
+		ShowVariantPicker(entryIndex);
+	else if (!entry.mVariants.empty())
+		LaunchGame(entryIndex, 0);
+}
+
 // Public wrappers used by the Game Details sheet
 // (mobile_game_details.cpp).  It deliberately does not duplicate the
 // launch and picker logic — picker-mode hand-off, play-count
@@ -820,6 +832,10 @@ void GameBrowser_LaunchEntry(ATSimulator &, ATMobileUIState &,
 	size_t entryIndex, int variantIndex)
 {
 	LaunchGame(entryIndex, variantIndex);
+}
+
+void GameBrowser_ContinueVariant(const VDStringW &path) {
+	ATUIPushDeferred(kATDeferred_ContinueGame, VDTextWToU8(path).c_str());
 }
 
 void GameBrowser_ShowVariantPickerForBoot(int entryIdx) {
@@ -1145,7 +1161,27 @@ static void RenderVariantPicker(ATSimulator &sim, ATMobileUIState &mobileState) 
 					color);
 				ImGui::SetCursorPosX(ImGui::GetCursorPosX() + dp(12.0f));
 
-				if (ATTouchButton(btnLabel, ImVec2(-1, btnH))) {
+				const bool canContinue = !s_variantPickerSwapCb && !s_pickerMode
+					&& ATMobileUI_HasCheckpoint(var.mPath);
+				if (canContinue) {
+					ImGui::TextUnformatted(labelU8.c_str());
+					ImGui::PushID(i);
+					const float width = (ImGui::GetContentRegionAvail().x
+						- ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+					if (ATTouchButton("Continue", ImVec2(width, btnH),
+						ATTouchButtonStyle::Accent)) {
+						GameBrowser_ContinueVariant(var.mPath);
+						closePopup();
+					}
+					if (i == 0)
+						ImGui::SetItemDefaultFocus();
+					ImGui::SameLine();
+					if (ATTouchButton("Start fresh", ImVec2(-1, btnH))) {
+						LaunchGame(s_variantPickerEntry, i);
+						closePopup();
+					}
+					ImGui::PopID();
+				} else if (ATTouchButton(btnLabel, ImVec2(-1, btnH))) {
 					if (s_variantPickerSwapCb) {
 						// Swap mode — hand the variant path to the caller
 						// (Disk Drives "Select" button) and close.  We copy
@@ -1161,7 +1197,7 @@ static void RenderVariantPicker(ATSimulator &sim, ATMobileUIState &mobileState) 
 						closePopup();
 					}
 				}
-				if (i == 0)
+				if (i == 0 && !canContinue)
 					ImGui::SetItemDefaultFocus();
 				if (popupClosed)
 					break;
@@ -1273,12 +1309,8 @@ static void RenderGameTile(ATSimulator &sim, ATMobileUIState &mobileState,
 	if (ImGui::Selectable(btnId, false, ImGuiSelectableFlags_None,
 		ImVec2(tileW, totalH)))
 	{
-		if (!ATTouchIsDraggingBeyondSlop()) {
-			if (entry.mVariants.size() == 1)
-				LaunchGame(entryIndex, 0);
-			else if (entry.mVariants.size() > 1)
-				ShowVariantPicker(entryIndex);
-		}
+		if (!ATTouchIsDraggingBeyondSlop())
+			ChooseGame(entryIndex, entry);
 	}
 	const DetailsGesture gesture = ConsumeDetailsGesture();
 	UpdatePreviewFromItem(entryIndex);
@@ -1442,12 +1474,8 @@ static void RenderGameRow(ATSimulator &sim, ATMobileUIState &mobileState,
 	if (ImGui::Selectable(btnId, false, ImGuiSelectableFlags_None,
 		ImVec2(availW, rowH)))
 	{
-		if (!ATTouchIsDraggingBeyondSlop()) {
-			if (entry.mVariants.size() == 1)
-				LaunchGame(entryIndex, 0);
-			else if (entry.mVariants.size() > 1)
-				ShowVariantPicker(entryIndex);
-		}
+		if (!ATTouchIsDraggingBeyondSlop())
+			ChooseGame(entryIndex, entry);
 	}
 	const DetailsGesture gesture = ConsumeDetailsGesture();
 	UpdatePreviewFromItem(entryIndex);
@@ -1742,10 +1770,20 @@ void RenderGameBrowser(ATSimulator &sim, ATUIState &uiState,
 			s_fileBrowserNeedsRefresh = true;
 		};
 		auto bootEmpty = [&] {
-			mobileState.gameLoaded = true;
-			mobileState.currentScreen = ATMobileUIScreen::None;
-			sim.ColdReset();
-			sim.Resume();
+			ATUIConfirmDiscardStorage(kATStorageTypeMask_All, [&sim, &mobileState] {
+				if (!ATMobileUI_ClearSuspendState()) {
+					ShowInfoModal("Could not update recovery",
+						"The startup checkpoint could not be retired.");
+					return;
+				}
+				sim.UnloadAll(kATStorageTypeMask_All);
+				ATSetLastBootMediaPathSDL3(VDStringW());
+				GameBrowser_SetCurrentGame(VDStringW());
+				mobileState.gameLoaded = true;
+				mobileState.currentScreen = ATMobileUIScreen::None;
+				sim.ColdReset();
+				sim.Resume();
+			});
 		};
 		auto setViewMode = [&](int mode) {
 			GameLibrarySettings settings = libSettings;
@@ -2433,6 +2471,24 @@ void RenderGameBrowser(ATSimulator &sim, ATUIState &uiState,
 			s_previewItem = 0;
 			previousList = listWindow->ID;
 			previousGridMode = gridMode;
+		}
+
+		if (!mobileState.gameLoaded && !s_pickerMode) {
+			const VDStringW game = ATMobileUI_GetStartupGame();
+			uint64 savedAt = 0;
+			if (ATMobileUI_HasCheckpoint(game, &savedAt)) {
+				const int entryIndex = GameBrowser_FindEntryForPath(game.c_str());
+				const VDStringW title = entryIndex >= 0
+					? s_gameLibrary->GetEntries()[entryIndex].mDisplayName
+					: VDFileSplitExtLeft(VDFileSplitPathRight(game));
+				ImGui::TextWrapped("%s", VDTextWToU8(title).c_str());
+				if (savedAt)
+					ATTouchMutedText(RelativeTimeStr(savedAt));
+				if (ATTouchButton("Continue last game", ImVec2(-1, dp(44.0f)),
+					ATTouchButtonStyle::Accent))
+					GameBrowser_ContinueVariant(game);
+				ImGui::Spacing();
+			}
 		}
 
 		if (gridMode) {

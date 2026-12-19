@@ -244,10 +244,10 @@ void RenderHamburgerMenu(ATSimulator &sim, ATUIState &uiState,
 			ShowConfirmDialog("Quick Save State",
 				"Overwrite the current quick save with the "
 				"emulator's state right now?",
-				[&mobileState]() {
+				[]() {
 					try {
 						VDStringW path = QuickSaveStatePath();
-						g_sim.SaveState(path.c_str());
+						SaveMobileStateAtomically(g_sim, path, path + L".tmp");
 						ATTouchPushFeedback("Saved",
 							"Emulator state saved.",
 							ATTouchToastSeverity::Success);
