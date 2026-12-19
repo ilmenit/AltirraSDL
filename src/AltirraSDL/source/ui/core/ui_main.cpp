@@ -575,7 +575,8 @@ void ATUIPollDeferredActions() {
 #ifdef ALTIRRA_NETPLAY_ENABLED
 		const bool changesMedia = a.type == kATDeferred_BootImage
 			|| a.type == kATDeferred_BootProgramData || a.type == kATDeferred_OpenImage
-			|| a.type == kATDeferred_LoadState || a.type == kATDeferred_AttachCartridge
+			|| a.type == kATDeferred_LoadState || a.type == kATDeferred_ContinueGame
+			|| a.type == kATDeferred_AttachCartridge
 			|| a.type == kATDeferred_AttachSecondaryCartridge || a.type == kATDeferred_DetachCartridge
 			|| a.type == kATDeferred_NewCartridge || a.type == kATDeferred_BasicCartridge
 			|| a.type == kATDeferred_AttachDisk || a.type == kATDeferred_MountFolder
@@ -599,7 +600,9 @@ void ATUIPollDeferredActions() {
 
 			uint32 discardMask = 0;
 			int discardUnit = -1;
-			if (a.type == kATDeferred_BootImage || a.type == kATDeferred_BootProgramData)
+			if (a.type == kATDeferred_ContinueGame)
+				discardMask = kATStorageTypeMask_All;
+			else if (a.type == kATDeferred_BootImage || a.type == kATDeferred_BootProgramData)
 				discardMask = ATUIGetBootUnloadStorageMask();
 			else if (a.type == kATDeferred_AttachCartridge
 				|| a.type == kATDeferred_AttachSecondaryCartridge
@@ -624,6 +627,14 @@ void ATUIPollDeferredActions() {
 				}
 			}
 			switch (a.type) {
+			case kATDeferred_ContinueGame: {
+				extern ATMobileUIState g_mobileState;
+				std::string error;
+				if (!ATMobileUI_ContinueGame(g_sim, g_mobileState, a.path, false, error))
+					ATMobileUI_ShowInfoModal("Could not continue", error.c_str());
+				break;
+			}
+
 			case kATDeferred_BootImage:
 			case kATDeferred_BootProgramData:
 			case kATDeferred_OpenImage:
@@ -945,6 +956,11 @@ void ATUIPollDeferredActions() {
 					// browser may still be open. Return to the emulated display
 					// only after the image has actually loaded successfully.
 					if (ATUIIsGamingMode()) {
+						if (boot && ctx.mLoadType != kATImageType_SaveState
+							&& ctx.mLoadType != kATImageType_SaveState2
+							&& !ATMobileUI_ClearSuspendState())
+							ATMobileUI_ShowInfoModal("Could not update recovery",
+								"The previous startup checkpoint could not be retired.");
 						extern ATMobileUIState g_mobileState;
 						g_mobileState.gameLoaded = true;
 						g_mobileState.currentScreen = ATMobileUIScreen::None;

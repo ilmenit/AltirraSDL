@@ -95,7 +95,8 @@ static void LoadMobileConfig(ATMobileUIState &mobileState) {
 	mobileState.layoutConfig.hapticEnabled = key.getBool("HapticEnabled", true);
 	mobileState.autoSaveOnSuspend   = key.getBool("AutoSaveOnSuspend", true);
 	mobileState.saveStateOnExit     = key.getBool("SaveStateOnExit", false);
-	mobileState.autoRestoreOnStart  = key.getBool("AutoRestoreOnStart", true);
+	mobileState.autoRestoreOnStart  = key.getBool("AutoRestoreOnStart",
+		key.getBool("FirstRunComplete", false));
 	mobileState.fxScanlines         = key.getBool("FxScanlines", false);
 	mobileState.fxBloom             = key.getBool("FxBloom", false);
 	mobileState.fxDistortion        = key.getBool("FxDistortion", false);
@@ -159,6 +160,9 @@ static VDStringW LegacyQuickSaveStatePath() {
 }
 
 static VDStringW CurrentMediaIdentityPath() {
+	const auto &bootPath = ATGetLastBootMediaPathSDL3();
+	if (!bootPath.empty())
+		return bootPath;
 	for (int i = 0; i < 2; ++i) {
 		ATCartridgeEmulator *cart = g_sim.GetCartridge((uint32)i);
 		if (cart) {
@@ -183,9 +187,6 @@ static VDStringW CurrentMediaIdentityPath() {
 			return VDStringW(path);
 	}
 
-	const VDStringW& bootPath = ATGetLastBootMediaPathSDL3();
-	if (!bootPath.empty())
-		return bootPath;
 
 	return VDStringW();
 }
@@ -214,10 +215,9 @@ static VDStringW SanitizeSaveStem(VDStringW stem) {
 // Path to the quick save-state file under the config dir.  When a game
 // identity is available, use a per-game slot; otherwise keep the legacy
 // global fallback for no-media emulator sessions.
-VDStringW QuickSaveStatePath() {
-	VDStringW identity = CurrentMediaIdentityPath();
+VDStringW MobileGameSavePath(const VDStringW &identity) {
 	if (identity.empty())
-		return LegacyQuickSaveStatePath();
+		return {};
 
 	const uint32 hash = VDHashString32I(identity.c_str());
 	VDStringW name(VDFileSplitPathRight(identity));
@@ -231,11 +231,16 @@ VDStringW QuickSaveStatePath() {
 		try {
 			VDCreateDirectory(dir.c_str());
 		} catch (...) {
-			return LegacyQuickSaveStatePath();
+			return {};
 		}
 	}
 
 	return VDMakePath(dir.c_str(), name.c_str());
+}
+
+VDStringW QuickSaveStatePath() {
+	VDStringW path = MobileGameSavePath(CurrentMediaIdentityPath());
+	return path.empty() ? LegacyQuickSaveStatePath() : path;
 }
 
 void SaveFileBrowserDir(const VDStringW &dir) {
@@ -398,6 +403,9 @@ void ShowInfoModal(const char *title, const char *body) {
 VDStringA s_confirmTitle;
 VDStringA s_confirmBody;
 std::function<void()> s_confirmAction;
+std::function<void()> s_confirmAlternateAction;
+const char *s_confirmActionLabel = "Confirm";
+const char *s_confirmAlternateLabel = nullptr;
 bool      s_confirmActive = false;
 
 void ShowConfirmDialog(const char *title, const char *body,
@@ -406,6 +414,9 @@ void ShowConfirmDialog(const char *title, const char *body,
 	s_confirmTitle  = title ? title : "";
 	s_confirmBody   = body  ? body  : "";
 	s_confirmAction = std::move(onConfirm);
+	s_confirmActionLabel = "Confirm";
+	s_confirmAlternateAction = nullptr;
+	s_confirmAlternateLabel = nullptr;
 	s_confirmActive = true;
 }
 
@@ -424,28 +435,49 @@ void ATMobileUI_ShowConfirmDialog(const char *title, const char *body,
 void ATMobileUI_ShowExitEmulatorConfirm(ATSimulator &sim,
 	ATUIState &uiState, ATMobileUIState &mobileState)
 {
-	const char *body = mobileState.saveStateOnExit
-		? "Quit Altirra?  Your current progress will be saved "
-		  "and restored next time you open the app."
-		: "Quit Altirra?  Any unsaved progress will be lost.";
-
-	auto quit = [&sim, &uiState, &mobileState]() {
-		if (mobileState.saveStateOnExit)
-			ATMobileUI_SaveSuspendState(sim, mobileState);
-		else
-			ATMobileUI_ClearSuspendState();
-
-		ATAndroid_RequestQuitAndRemoveTask();
-
+	auto quit = [&uiState]() {
 		uiState.exitConfirmed = true;
-		SDL_Event q{};
-		q.type = SDL_EVENT_QUIT;
-		SDL_PushEvent(&q);
+		ATAndroid_RequestQuitAndRemoveTask();
+		SDL_Event event{};
+		event.type = SDL_EVENT_QUIT;
+		SDL_PushEvent(&event);
 	};
-	if (ATUIGetConfirmOnExit())
-		ShowConfirmDialog("Exit Emulator", body, std::move(quit));
-	else
-		quit();
+
+	const bool hasGame = mobileState.gameLoaded
+		&& !ATGetLastBootMediaPathSDL3().empty();
+	if (!hasGame) {
+		if (ATUIGetConfirmOnExit())
+			ShowConfirmDialog("Exit Emulator", "Quit Altirra?", quit);
+		else
+			quit();
+		return;
+	}
+
+	auto discardAndQuit = [quit]() {
+		if (ATMobileUI_ClearSuspendState())
+			quit();
+		else
+			ShowInfoModal("Could not update recovery",
+				"The startup checkpoint could not be retired. Altirra is still open.");
+	};
+	auto saveAndQuit = [&sim, &mobileState, quit]() {
+		std::string error;
+		if (ATMobileUI_SaveSuspendState(sim, mobileState, &error))
+			quit();
+		else
+			ShowInfoModal("Could not save", error.c_str());
+	};
+	if (!ATUIGetConfirmOnExit()) {
+		if (mobileState.saveStateOnExit)
+			saveAndQuit();
+		else
+			discardAndQuit();
+		return;
+	}
+	ShowConfirmDialog("Exit Emulator", "Save this game before exiting?", saveAndQuit);
+	s_confirmActionLabel = "Save & exit";
+	s_confirmAlternateAction = discardAndQuit;
+	s_confirmAlternateLabel = "Exit without saving";
 }
 
 // Hierarchical settings — definition lives in mobile_internal.h.

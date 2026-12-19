@@ -41,6 +41,7 @@ extern ATUIManager g_ATUIManager;
 #include "ui_frame_capture.h"
 #include "ui_mode.h"
 #include "ui/mobile/ui_mobile.h"
+#include "ui/mobile/mobile_internal.h"
 #include "ui/tools/setup_wizard_shared.h"
 #include "media/metadata_settings.h"
 #include "simulator.h"
@@ -2533,16 +2534,26 @@ static std::string DispatchCommand(std::string cmd, ATSimulator &sim, ATUIState 
 	}
 	if (verb == "suspend_state") {
 		const auto action = NextToken(cmd);
-		if (action == "save") ATMobileUI_SaveSuspendState(sim, g_mobileState);
-		else if (action == "clear") ATMobileUI_ClearSuspendState();
-		else if (action == "restore") {
+		if (action == "save") {
+			std::string error;
+			if (!ATMobileUI_SaveSuspendState(sim, g_mobileState, &error))
+				return JsonError(error.c_str());
+		} else if (action == "clear") {
+			if (!ATMobileUI_ClearSuspendState())
+				return JsonError("Could not clear startup recovery");
+		} else if (action == "restore") {
 			const bool restored = ATMobileUI_RestoreSuspendState(sim, g_mobileState);
 			return std::string("{\"ok\":true,\"restored\":")
 				+ (restored ? "true}" : "false}");
-		} else if (action == "path") {
+		} else if (action == "continue") {
+			const auto path = RestOfLine(cmd);
+			ATUIPushDeferred(kATDeferred_ContinueGame, path.c_str());
+		} else if (action == "path" || action == "manual_path") {
+			const auto path = action == "path" ? ATMobileUI_GetSuspendStatePath()
+				: QuickSaveStatePath();
 			return "{\"ok\":true,\"path\":\"" + JsonEscape(
-				VDTextWToU8(ATMobileUI_GetSuspendStatePath()).c_str()) + "\"}";
-		} else return JsonError("usage: suspend_state <save|restore|clear|path>");
+				VDTextWToU8(path).c_str()) + "\"}";
+		} else return JsonError("usage: suspend_state <save|restore|continue path|clear|path|manual_path>");
 		return JsonOk();
 	}
 	if (verb == "physical_focus") {

@@ -397,7 +397,7 @@ void Install(ATSimulator& sim, ATUIState& state) {
 		return;
 	}
 	if (!ATPersistAllForSuspend()
-		|| (ATUIIsGamingMode() && !ATMobileUI_SaveSuspendState(sim, g_mobileState))) {
+		|| (ATUIIsGamingMode() && !ATMobileUI_PrepareUpdateRecovery(sim, g_mobileState))) {
 		g_error = "Could not save settings or the current game. The update was not applied.";
 		g_show = true;
 		g_requested = true;

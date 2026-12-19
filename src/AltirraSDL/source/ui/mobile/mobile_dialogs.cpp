@@ -146,7 +146,23 @@ void RenderMobileModalSheet(const ATMobileUIState &mobileState) {
 
 	float btnH = dp(56.0f);
 	float rowW = ImGui::GetContentRegionAvail().x;
-	if (haveConfirm) {
+	if (haveConfirm && s_confirmAlternateLabel) {
+		std::function<void()> action;
+		if (ATTouchButton(s_confirmActionLabel, ImVec2(-1, btnH),
+			ATTouchButtonStyle::Accent))
+			action = s_confirmAction;
+		if (ATTouchButton(s_confirmAlternateLabel, ImVec2(-1, btnH)))
+			action = s_confirmAlternateAction;
+		if (ATTouchButton("Cancel", ImVec2(-1, btnH),
+			ATTouchButtonStyle::Subtle) || action) {
+			const bool invoke = s_confirmActive && action;
+			s_confirmActive = false;
+			s_confirmAction = nullptr;
+			s_confirmAlternateAction = nullptr;
+			if (invoke)
+				action();
+		}
+	} else if (haveConfirm) {
 		float gap = dp(12.0f);
 		float halfW = (rowW - gap) * 0.5f;
 

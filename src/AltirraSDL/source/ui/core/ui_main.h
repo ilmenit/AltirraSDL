@@ -208,6 +208,7 @@ enum ATDeferredActionType {
 	kATDeferred_MountFolder,       // path: virtual disk URL, mInt: drive index
 	kATDeferred_SelectVirtualFolder, // folder-picker result, mInt: dialog generation
 	kATDeferred_LoadState,
+	kATDeferred_ContinueGame,
 	kATDeferred_SaveState,
 	kATDeferred_SetCustomEffectPath,
 	kATDeferred_SaveCassette,

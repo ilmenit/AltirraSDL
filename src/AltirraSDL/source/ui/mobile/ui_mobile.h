@@ -6,6 +6,7 @@
 #include <vd2/system/vdtypes.h>
 #include <vd2/system/VDString.h>
 #include <functional>
+#include <string>
 #include "touch_layout.h"
 
 struct ATUIState;
@@ -52,30 +53,10 @@ struct ATMobileUIState {
 	float touchOverlayIdleSeconds = 0.0f;
 	bool autoHideTouchOverlay = true;
 
-	// --- Auto save-state ---
-	// Three independent toggles that together describe how the
-	// "snapshot to disk and restore on next launch" feature behaves.
-	//
-	// autoSaveOnSuspend (default true) — write a snapshot whenever
-	//   the app is backgrounded (SDL_EVENT_WILL_ENTER_BACKGROUND /
-	//   TERMINATING).  This is the OS-induced safety net: low-memory
-	//   kill, incoming call, swipe-away.  On by default because
-	//   Android terminates backgrounded apps unpredictably and most
-	//   users expect their progress to survive that.
-	//
-	// saveStateOnExit (default false) — write a snapshot when the
-	//   user picks "Exit Emulator" from the hamburger menu.  Off by
-	//   default because explicit Exit is a deliberate "I'm done"
-	//   signal; users who want exit-and-resume (RetroArch style) can
-	//   opt in.  Without this, Exit Emulator clears any existing
-	//   snapshot so the next launch starts fresh.
-	//
-	// autoRestoreOnStart (default true) — at startup, if a snapshot
-	//   exists on disk, load it and resume.  Applies regardless of
-	//   which of the two save paths produced the snapshot.
+	// Automatic checkpoints and cold startup are independent preferences.
 	bool autoSaveOnSuspend = true;
 	bool saveStateOnExit = false;
-	bool autoRestoreOnStart = true;
+	bool autoRestoreOnStart = false;
 
 	// --- Visual effects (CRT look) ---
 	// Scanlines work in SDL_GPU, OpenGL, and SDL_Renderer. Bloom and
@@ -183,11 +164,17 @@ void ATMobileUI_InvalidateFileBrowser();
 //   if a state was restored.  The file is kept so a subsequent
 //   crash can still recover.
 bool ATMobileUI_SaveSuspendState(class ATSimulator &sim,
-	const ATMobileUIState &mobileState);
+	const ATMobileUIState &mobileState, std::string *error = nullptr);
 bool ATMobileUI_RestoreSuspendState(class ATSimulator &sim,
-	ATMobileUIState &mobileState);
-void ATMobileUI_ClearSuspendState();
+	ATMobileUIState &mobileState, bool force = false);
+bool ATMobileUI_ClearSuspendState();
+bool ATMobileUI_PrepareUpdateRecovery(class ATSimulator &sim,
+	const ATMobileUIState &mobileState);
 VDStringW ATMobileUI_GetSuspendStatePath();
+VDStringW ATMobileUI_GetStartupGame();
+bool ATMobileUI_HasCheckpoint(const VDStringW &game, uint64 *savedAt = nullptr);
+bool ATMobileUI_ContinueGame(class ATSimulator &sim, ATMobileUIState &mobileState,
+	const VDStringW &game, bool startup, std::string &error);
 
 // Check if this is a first run (no firmware configured or wizard
 // not yet completed).  True until ATMobileUI_FinishFirstRun is called.
