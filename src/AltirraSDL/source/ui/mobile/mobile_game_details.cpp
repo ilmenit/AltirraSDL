@@ -174,7 +174,14 @@ void RenderGameDetails(ATSimulator &sim, ATUIState &uiState,
 			statusColor = kind == 2 ? pal.warning : kind == 3 ? pal.danger : pal.success;
 		}
 
-		float footerH = btnH + spacingY;
+		uint64 savedAt = 0;
+		const bool canContinue = entry.mVariants.size() == 1
+			&& ATMobileUI_HasCheckpoint(entry.mVariants.front().mPath, &savedAt);
+		const VDStringA checkpointCaption = GameBrowser_CheckpointCaption(savedAt);
+		float footerH = (canContinue ? 2 : 1) * (btnH + spacingY);
+		if (!checkpointCaption.empty())
+			footerH += ImGui::CalcTextSize(checkpointCaption.c_str(), nullptr,
+				false, footerW).y + spacingY;
 		if (!status.empty())
 			footerH += ImGui::CalcTextSize(status.c_str(), nullptr, false, footerW).y + spacingY;
 		if (hasReport)
@@ -399,12 +406,12 @@ void RenderGameDetails(ATSimulator &sim, ATUIState &uiState,
 			ImGui::SetKeyboardFocusHere(0);
 			s_focusPlay = false;
 		}
-		const bool canContinue = entry.mVariants.size() == 1
-			&& ATMobileUI_HasCheckpoint(entry.mVariants.front().mPath);
 		if (canContinue) {
 			if (ATTouchButton("Continue", ImVec2(-1, btnH),
 				ATTouchButtonStyle::Accent, ICON_MD_PLAY_ARROW))
 				GameBrowser_ContinueVariant(entry.mVariants.front().mPath);
+			if (!checkpointCaption.empty())
+				ATTouchMutedText(checkpointCaption.c_str());
 		}
 		if (ATTouchButton(canContinue ? "Start fresh" : "Play", ImVec2(halfW, btnH),
 			ATTouchButtonStyle::Accent, ICON_MD_PLAY_ARROW))

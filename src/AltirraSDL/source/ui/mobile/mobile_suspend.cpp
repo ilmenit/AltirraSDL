@@ -214,8 +214,8 @@ bool ATMobileUI_ClearSuspendState() {
 	return false;
 }
 
-bool ATMobileUI_SaveSuspendState(ATSimulator &sim,
-	const ATMobileUIState &mobileState, std::string *error)
+static bool SaveCheckpoint(ATSimulator &sim, const ATMobileUIState &mobileState,
+	bool selectForStartup, std::string *error)
 {
 	const VDStringW game = ATGetLastBootMediaPathSDL3();
 	if (!mobileState.gameLoaded || game.empty())
@@ -230,7 +230,8 @@ bool ATMobileUI_SaveSuspendState(ATSimulator &sim,
 		if (!previousGame.empty() && previousGame != game)
 			throw MyError("This game's checkpoint slot is already in use.");
 		VDStringW previousStartup;
-		root.getString(kStartupGame, previousStartup);
+		if (selectForStartup)
+			root.getString(kStartupGame, previousStartup);
 		const int previous = ActiveSlot(gameKey, game);
 		const int slot = previous == 0 ? 1 : 0;
 		const VDStringW path = CheckpointPath(game, slot);
@@ -253,10 +254,12 @@ bool ATMobileUI_SaveSuspendState(ATSimulator &sim,
 
 		gameKey.setString("Game", game.c_str());
 		gameKey.setInt("Active slot", slot);
-		root.setString(kStartupGame, game.c_str());
+		if (selectForStartup)
+			root.setString(kStartupGame, game.c_str());
 		if (!ATRegistryFlushToDiskChecked()) {
 			gameKey.setInt("Active slot", previous);
-			root.setString(kStartupGame, previousStartup.c_str());
+			if (selectForStartup)
+				root.setString(kStartupGame, previousStartup.c_str());
 			throw MyError("Could not publish the game checkpoint.");
 		}
 		return true;
@@ -269,6 +272,16 @@ bool ATMobileUI_SaveSuspendState(ATSimulator &sim,
 			*error = "Could not save the game checkpoint.";
 	}
 	return false;
+}
+
+bool ATMobileUI_SaveSuspendState(ATSimulator &sim,
+	const ATMobileUIState &mobileState, std::string *error) {
+	return SaveCheckpoint(sim, mobileState, true, error);
+}
+
+bool ATMobileUI_SaveSwitchCheckpoint(ATSimulator &sim,
+	const ATMobileUIState &mobileState, std::string &error) {
+	return SaveCheckpoint(sim, mobileState, false, &error);
 }
 
 bool ATMobileUI_ContinueGame(ATSimulator &sim, ATMobileUIState &mobileState,

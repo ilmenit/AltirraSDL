@@ -31,6 +31,7 @@
 #include <vd2/system/registry.h>
 #include <at/atcore/media.h>
 #include <at/atcore/device.h>
+#include <at/atcore/vfs.h>
 #include <at/atio/image.h>
 #include <at/atio/blobimage.h>
 #include <at/atio/programimage.h>
@@ -210,6 +211,7 @@ struct ATDeferredAction {
 	int mInt = 0;
 	uint32 mProfile = kATProfileId_Invalid;
 	bool discardConfirmed = false;
+	bool switchCheckpointHandled = false;
 	bool profileApplied = false;
 	bool closeGameLibrary = false;
 	std::shared_ptr<ATDeferredLoad> load;
@@ -554,6 +556,54 @@ void ATUIRequestCopyFrame(bool trueAspect) {
 // Deferred action execution (main thread only)
 // =========================================================================
 
+static bool CheckpointBeforeGameSwitch(ATDeferredAction &action) {
+	extern ATMobileUIState g_mobileState;
+	if (action.switchCheckpointHandled || !ATUIIsGamingMode()
+		|| !g_mobileState.autoSaveOnGameSwitch || !g_mobileState.gameLoaded)
+		return true;
+	const bool continuing = action.type == kATDeferred_ContinueGame;
+	if (!continuing && action.type != kATDeferred_BootImage
+		&& action.type != kATDeferred_BootProgramData) {
+		return true;
+	}
+
+	const auto &currentGame = ATGetLastBootMediaPathSDL3();
+	if (currentGame.empty() || currentGame == action.path)
+		return true;
+	if (continuing && (!ATMobileUI_HasCheckpoint(action.path)
+		|| !ATGameMediaSourceAvailable(action.path.c_str())))
+		return true;
+	// A direct boot of a ZIP may resolve to the already active member.
+	// Explicit member paths still distinguish separate games in the archive.
+	VDStringW archivePath;
+	if (action.type == kATDeferred_BootImage
+		&& !wcsncmp(currentGame.c_str(), L"zip://", 6)
+		&& ATVFSExtractFilePath(currentGame.c_str(), &archivePath)
+		&& action.path == archivePath)
+		return true;
+
+	action.switchCheckpointHandled = true;
+	std::string error;
+	if (ATMobileUI_SaveSwitchCheckpoint(g_sim, g_mobileState, error)) {
+		ATTouchPushFeedback("Checkpoint saved",
+			"Continue will pick up from here in the previous game.",
+			ATTouchToastSeverity::Success);
+		return true;
+	}
+
+	error += "\n\nSwitch games without saving the current progress?";
+	ATUIConfirmOptions options;
+	options.title = "Could not save checkpoint";
+	options.message = error.c_str();
+	options.confirmLabel = "Switch without saving";
+	options.destructive = true;
+	options.stackedButtons = true;
+	options.buttonHeight = ATTouchDp(40.0f);
+	options.onConfirm = [action] { QueueDeferred(action); };
+	ShowMediaConfirmation(std::move(options));
+	return false;
+}
+
 void ATUIPollDeferredActions() {
 	ATUIPollFileDialogCompletions();
 	ATUIPollMediaURLDownload();
@@ -596,6 +646,8 @@ void ATUIPollDeferredActions() {
 			}
 			if (a.type == kATDeferred_BootImage && !a.load
 				&& ATUIConfirmUnavailableGame(a.path))
+				continue;
+			if (!CheckpointBeforeGameSwitch(a))
 				continue;
 
 			uint32 discardMask = 0;

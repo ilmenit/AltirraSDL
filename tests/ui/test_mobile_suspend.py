@@ -26,10 +26,14 @@ def suspend_environment(request, monkeypatch, tmp_path):
         '[User\\AltirraSDL\\Mobile]\n"FirstRunComplete" = 1\n'
     )
     monkeypatch.setenv("XDG_CONFIG_HOME", str(config))
-    # Write a recognizable RAM byte, then loop without touching it again.
-    program = b"\xa9\x5a\x8d\x00\x40\x4c\x05\x20"
+    # Write a game marker at $4000, then increment a counter at $4001-$4003
+    # so the tests can distinguish checkpoints from the same play session.
+    program = (b"\xa9\x5a\x8d\x00\x40"  # LDA #$5A / STA $4000
+               b"\xee\x01\x40\xd0\xfb"  # INC $4001 / BNE $2005
+               b"\xee\x02\x40\xd0\xf6"  # INC $4002 / BNE $2005
+               b"\xee\x03\x40\x4c\x05\x20")  # INC $4003 / JMP $2005
     image = tmp_path / "resume-game.xex"
-    image.write_bytes(b"\xff\xff" + struct.pack("<HH", 0x2000, 0x2007)
+    image.write_bytes(b"\xff\xff" + struct.pack("<HH", 0x2000, 0x2000 + len(program) - 1)
                       + program + struct.pack("<HH", 0x02E0, 0x02E1)
                       + b"\x00\x20")
     return request.config.getoption("--emu-path"), image
@@ -47,6 +51,10 @@ def boot_game(emu, image, marker=0x5A):
     emu.send("mobile_screen none")
     emu.send("boot_image " + str(image))
     emu.resume()
+    wait_for_game(emu, marker)
+
+
+def wait_for_game(emu, marker):
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         if emu.send("mem_read 4000")["bytes"] == [marker]:
@@ -231,6 +239,130 @@ def test_start_fresh_retires_old_startup_game_but_preserves_continue(suspend_env
         second.stop()
 
 
+def progress(emu):
+    return emu.send("mem_read 4000 4")["bytes"]
+
+
+@pytest.mark.parametrize("auto_save", [True, False])
+def test_switching_games_controls_what_continue_loads(suspend_environment, auto_save):
+    executable, game_a = suspend_environment
+    game_b = game_a.with_name("another-game.xex")
+    game_b.write_bytes(game_a.read_bytes().replace(b"\xa9\x5a", b"\xa9\x6b"))
+    if not auto_save:
+        ini = Path(os.environ["XDG_CONFIG_HOME"]) / "altirra" / "settings.ini"
+        ini.write_text(ini.read_text() + '"AutoSaveOnGameSwitch" = 0\n')
+
+    emu = launch(executable)
+    try:
+        boot_game(emu, game_a)
+        emu.pause()
+        saved_a = progress(emu)
+        emu.send("suspend_state save")
+        emu.resume()
+        emu.wait_frames(5)
+        emu.pause()
+        later_a = progress(emu)
+        assert later_a != saved_a
+        checkpoint = emu.send("suspend_state path")["path"]
+
+        emu.send("mobile_screen browser")
+        emu.wait_frames(5)
+        assert emu.send("suspend_state path")["path"] == checkpoint
+        resume = next(i for i in emu.list_items()
+                      if i["label"] == "Resume current session")
+        emu.click(resume["window"], resume["label"])
+        emu.wait_frames(5)
+        assert emu.query_state()["state"]["mobile"]["currentScreen"] == 0
+        assert progress(emu) == later_a
+
+        emu.send("mobile_screen browser")
+        emu.send(f"boot_image {game_b}")
+        wait_for_game(emu, 0x6B)
+        emu.pause()
+        latest_b = progress(emu)
+
+        emu.send(f"suspend_state continue {game_a}")
+        emu.wait_frames(5)
+        assert progress(emu) == (later_a if auto_save else saved_a)
+        if auto_save:
+            emu.send(f"suspend_state continue {game_b}")
+            emu.wait_frames(5)
+            assert progress(emu) == latest_b
+    finally:
+        emu.stop()
+
+
+def test_failed_switch_checkpoint_requires_confirmation(suspend_environment):
+    executable, game_a = suspend_environment
+    game_b = game_a.with_name("another-game.xex")
+    game_b.write_bytes(game_a.read_bytes().replace(b"\xa9\x5a", b"\xa9\x6b"))
+    emu = launch(executable)
+    try:
+        boot_game(emu, game_a)
+        emu.pause()
+        saved_a = progress(emu)
+        emu.send("suspend_state save")
+        slot = emu.send("suspend_state path")["path"]
+        Path(slot.split(".resume-", 1)[0] + ".resume.tmp").mkdir()
+        emu.resume()
+        emu.wait_frames(5)
+        emu.pause()
+        live_a = progress(emu)
+        assert live_a != saved_a
+
+        emu.send("mobile_screen browser")
+        for choice in ("Cancel", "Switch without saving"):
+            emu.send(f"boot_image {game_b}")
+            emu.wait_frames(5)
+            button = next(i for i in emu.list_items()
+                          if i["label"] == "Switch without saving")
+            assert progress(emu) == live_a
+            emu.click(button["window"], choice)
+            if choice == "Cancel":
+                emu.wait_frames(5)
+                assert progress(emu) == live_a
+            else:
+                wait_for_game(emu, 0x6B)
+        emu.send(f"suspend_state continue {game_a}")
+        emu.wait_frames(5)
+        assert progress(emu) == saved_a
+    finally:
+        emu.stop()
+
+
+@pytest.mark.parametrize("choice", ["Save & exit", "Exit without saving"])
+def test_exit_choice_controls_what_continue_loads(suspend_environment, choice):
+    executable, image = suspend_environment
+    with_save = choice == "Save & exit"
+    first = launch(executable)
+    try:
+        boot_game(first, image)
+        first.pause()
+        previous = progress(first)
+        first.send("suspend_state save")
+        first.resume()
+        first.wait_frames(5)
+        first.pause()
+        latest = progress(first)
+        assert latest != previous
+        first.send("mobile_exit_confirm")
+        first.wait_frames(5)
+        first.click("##MobileConfirm", choice)
+        assert first._proc.wait(timeout=5) == 0
+    finally:
+        first.stop()
+
+    second = launch(executable)
+    try:
+        second.send("mobile_screen browser")
+        assert second.send("suspend_state restore")["restored"] is with_save
+        second.send(f"suspend_state continue {image}")
+        second.wait_frames(5)
+        assert progress(second) == (latest if with_save else previous)
+    finally:
+        second.stop()
+
+
 def test_discard_preserves_manual_save_and_checkpoint(suspend_environment):
     executable, image = suspend_environment
     emu = launch(executable)
@@ -325,6 +457,8 @@ def test_library_variant_offers_continue_and_start_fresh(suspend_environment):
     emu = launch(executable)
     try:
         boot_game(emu, image)
+        emu.pause()
+        saved = progress(emu)
         assert emu.send("suspend_state save")["ok"]
         checkpoint = Path(emu.send("suspend_state path")["path"])
         for action in ("Back", "Start fresh", "Continue"):
@@ -347,6 +481,12 @@ def test_library_variant_offers_continue_and_start_fresh(suspend_environment):
                 emu.click(buttons[action], action)
                 emu.wait_frames(5)
                 assert emu.query_state()["state"]["mobile"]["currentScreen"] == 0
+                if action == "Start fresh":
+                    emu.wait_frames(5)
+                    assert progress(emu) != saved
+                    assert emu.send("suspend_state path")["path"] == str(checkpoint)
+                else:
+                    assert progress(emu) == saved
             assert checkpoint.exists()
     finally:
         emu.stop()

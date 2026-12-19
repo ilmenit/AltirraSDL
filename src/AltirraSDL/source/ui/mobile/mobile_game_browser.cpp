@@ -526,6 +526,12 @@ static const char *RelativeTimeStr(uint64_t timestamp) {
 	return buf;
 }
 
+VDStringA GameBrowser_CheckpointCaption(uint64 savedAt) {
+	if (!savedAt)
+		return {};
+	return VDStringA().sprintf("Checkpoint saved %s", RelativeTimeStr(savedAt));
+}
+
 // Full-screen letter picker.  The old implementations (a combo on
 // Android, an inline button row on desktop) were either too cramped for
 // finger taps or fell off narrow windows; this modal replaces both with
@@ -1167,8 +1173,9 @@ static void RenderVariantPicker(ATSimulator &sim, ATMobileUIState &mobileState) 
 					color);
 				ImGui::SetCursorPosX(ImGui::GetCursorPosX() + dp(12.0f));
 
+				uint64 savedAt = 0;
 				const bool canContinue = !s_variantPickerSwapCb && !s_pickerMode
-					&& ATMobileUI_HasCheckpoint(var.mPath);
+					&& ATMobileUI_HasCheckpoint(var.mPath, &savedAt);
 				if (canContinue) {
 					ImGui::TextUnformatted(labelU8.c_str());
 					ImGui::PushID(i);
@@ -1187,6 +1194,8 @@ static void RenderVariantPicker(ATSimulator &sim, ATMobileUIState &mobileState) 
 						closePopup();
 					}
 					ImGui::PopID();
+					if (savedAt)
+						ATTouchMutedText(GameBrowser_CheckpointCaption(savedAt).c_str());
 				} else if (ATTouchButton(btnLabel, ImVec2(-1, btnH))) {
 					if (s_variantPickerSwapCb) {
 						// Swap mode — hand the variant path to the caller
@@ -2465,7 +2474,12 @@ void RenderGameBrowser(ATSimulator &sim, ATUIState &uiState,
 			previousGridMode = gridMode;
 		}
 
-		if (!mobileState.gameLoaded && !s_pickerMode) {
+		if (mobileState.gameLoaded && !s_pickerMode) {
+			if (ATTouchButton("Resume current session", ImVec2(-1, dp(44.0f)),
+				ATTouchButtonStyle::Neutral))
+				ATMobileUI_CloseMenu(sim, mobileState);
+			ImGui::Spacing();
+		} else if (!s_pickerMode) {
 			const VDStringW game = ATMobileUI_GetStartupGame();
 			uint64 savedAt = 0;
 			if (ATMobileUI_HasCheckpoint(game, &savedAt)) {
@@ -2475,7 +2489,7 @@ void RenderGameBrowser(ATSimulator &sim, ATUIState &uiState,
 					: VDFileSplitExtLeft(VDFileSplitPathRight(game));
 				ImGui::TextWrapped("%s", VDTextWToU8(title).c_str());
 				if (savedAt)
-					ATTouchMutedText(RelativeTimeStr(savedAt));
+					ATTouchMutedText(GameBrowser_CheckpointCaption(savedAt).c_str());
 				if (ATTouchButton("Continue last game", ImVec2(-1, dp(44.0f)),
 					ATTouchButtonStyle::Accent))
 					GameBrowser_ContinueVariant(game);

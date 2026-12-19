@@ -3016,7 +3016,7 @@ int main(int argc, char *argv[]) {
 	if (ATUIIsGamingMode() && !cmdLineHadBootImage && !androidLaunchMedia
 		&& ATMobileUI_RestoreSuspendState(g_sim, g_mobileState, nightlyRestart)) {
 		SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-			"Altirra: restored previous session from quicksave");
+			"Altirra: restored previous session from checkpoint");
 	}
 
 	ATNightlyStart(g_testModeEnabled);

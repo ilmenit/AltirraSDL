@@ -55,6 +55,7 @@ struct ATMobileUIState {
 
 	// Automatic checkpoints and cold startup are independent preferences.
 	bool autoSaveOnSuspend = true;
+	bool autoSaveOnGameSwitch = true;
 	bool saveStateOnExit = false;
 	bool autoRestoreOnStart = false;
 
@@ -165,6 +166,9 @@ void ATMobileUI_InvalidateFileBrowser();
 //   crash can still recover.
 bool ATMobileUI_SaveSuspendState(class ATSimulator &sim,
 	const ATMobileUIState &mobileState, std::string *error = nullptr);
+// Save the outgoing game without changing which game is selected at startup.
+bool ATMobileUI_SaveSwitchCheckpoint(class ATSimulator &sim,
+	const ATMobileUIState &mobileState, std::string &error);
 bool ATMobileUI_RestoreSuspendState(class ATSimulator &sim,
 	ATMobileUIState &mobileState, bool force = false);
 bool ATMobileUI_ClearSuspendState();
