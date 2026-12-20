@@ -122,12 +122,14 @@ bool g_show = false;
 bool g_interacted = false;
 bool g_dispatched = false;
 bool g_testMode = false;
+bool g_testInstall = false;
 bool g_later = false;
 bool g_startup = false;
 bool g_startupCheckFailed = false;
 uint64_t g_startupCheckDeadline = 0;
 std::string g_testManifest;
 uint64_t g_testCheckReady = 0;
+uint64_t g_testDownloadReady = 0;
 int g_testCheckDelay = 0;
 
 void SetPreference(Preference preference) {
@@ -139,7 +141,7 @@ void SetPreference(Preference preference) {
 
 bool CanInstall() {
 	if (g_testMode)
-		return false;
+		return g_testInstall;
 #if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
 	return g_target.asset != nullptr;
 #else
@@ -366,6 +368,12 @@ void Check(bool show) {
 }
 
 void BeginDownload() {
+	if (g_testInstall) {
+		g_cancel = false;
+		g_state = State::Downloading;
+		g_testDownloadReady = SDL_GetTicks() + 2000;
+		return;
+	}
 #ifdef __EMSCRIPTEN__
 	g_state = State::Ready;
 #else
@@ -418,6 +426,10 @@ bool IsIdle(ATSimulator& sim, const ATUIState& state) {
 void Install(ATSimulator& sim, ATUIState& state) {
 	if (!SafeToRestart(sim, state))
 		return;
+	if (g_testInstall) {
+		g_state = State::Installing;
+		return;
+	}
 	std::error_code ec;
 	fs::create_directories(g_statusFile.parent_path(), ec);
 	if (ec) {
@@ -456,14 +468,14 @@ void Install(ATSimulator& sim, ATUIState& state) {
 #endif
 }
 
-bool Button(const char* label, bool primary = false) {
-	const auto size = ImVec2(-1, ATUIIsGamingMode() ? ATTouchDp(40.0f) : 0.0f);
+bool Button(const char* label, bool primary = false, float width = -1) {
+	const auto size = ImVec2(width, ATUIIsGamingMode() ? ATTouchDp(48.0f) : 0.0f);
 	return ATUIIsGamingMode()
 		? ATTouchButton(label, size, primary ? ATTouchButtonStyle::Accent : ATTouchButtonStyle::Neutral)
 		: ImGui::Button(label, size);
 }
 
-void RenderStartupCheck() {
+bool BeginGamingUpdateScreen(const char *id, float padding = 0.0f) {
 	const auto *viewport = ImGui::GetMainViewport();
 	const auto &insets = g_mobileState.layout.insets;
 	const ImVec2 origin(viewport->Pos.x + insets.left, viewport->Pos.y + insets.top);
@@ -476,11 +488,20 @@ void RenderStartupCheck() {
 	ImGui::SetNextWindowPos(origin);
 	ImGui::SetNextWindowSize(size);
 	ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-	const bool visible = ImGui::Begin("##NightlyStartupCheck", nullptr,
+	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(padding, padding));
+	ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+	ImGui::PushStyleColor(ImGuiCol_WindowBg, ATMobileCol(ATMobileGetPalette().windowBg));
+	const bool visible = ImGui::Begin(id, nullptr,
 		ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove
-		| ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground);
-	ImGui::PopStyleVar(2);
+		| ImGuiWindowFlags_NoSavedSettings);
+	ImGui::PopStyleColor();
+	ImGui::PopStyleVar(3);
+	return visible;
+}
+
+void RenderStartupCheck() {
+	const bool visible = BeginGamingUpdateScreen("##NightlyStartupCheck");
+	const ImVec2 size = ImGui::GetWindowSize();
 	if (visible) {
 		const bool failed = g_startupCheckFailed;
 		const char *message = failed ? "Could not check for updates" : "Checking for updates...";
@@ -544,6 +565,143 @@ void RenderOptions() {
 	}
 }
 
+bool RenderUpdateBody(ATSimulator& sim, ATUIState& state) {
+	switch (g_state) {
+		case State::Checking: ImGui::TextUnformatted("Checking GitHub Nightly..."); break;
+		case State::Current: ImGui::TextUnformatted("You're up to date."); break;
+		case State::Available:
+			ImGui::TextWrapped("Nightly %s (%s) is available.", g_manifest.version.c_str(),
+				g_manifest.commit.substr(0, 8).c_str());
+			if (!CanInstall())
+				ImGui::TextWrapped("Download this update from GitHub for your installation.");
+			// Update is explicit in this dialog, even when the preference changes.
+			if (Button(CanInstall() ? "Download update" : "Open Nightly downloads", true)) {
+				g_show = true;
+				if (CanInstall()) BeginDownload();
+				else SDL_OpenURL(kRelease);
+			}
+			break;
+		case State::Downloading: {
+			ImGui::TextUnformatted("Downloading and verifying the update...");
+			const float progress = g_manifest.size ? (float)g_received.load() / g_manifest.size : 0;
+			ImGui::ProgressBar(std::clamp(progress, 0.0f, 1.0f), ImVec2(-1, 0));
+			if (Button("Cancel download")) g_cancel = true;
+			break;
+		}
+		case State::Ready:
+			ImGui::TextUnformatted("The update is ready.");
+			if (!g_error.empty()) ImGui::TextWrapped("%s", g_error.c_str());
+			ImGui::TextWrapped("Save your work before restarting.");
+			{
+				const bool canRestart = SafeToRestart(sim, state);
+				ImGui::BeginDisabled(!canRestart);
+				if (Button("Install and restart", true))
+					Install(sim, state);
+				ImGui::EndDisabled();
+				if (!canRestart)
+					ImGui::TextWrapped("Finish the active session and save changed media first.");
+			}
+			if (Button("Open Nightly downloads")) SDL_OpenURL(kRelease);
+			break;
+		case State::Installing:
+#ifdef __ANDROID__
+			ImGui::TextWrapped("Confirm the update in Android, then choose Open to restart Altirra.");
+#else
+			ImGui::TextUnformatted("Restarting AltirraSDL...");
+#endif
+			break;
+		case State::Error:
+			ImGui::TextWrapped("%s", g_error.c_str());
+			if (Button("Check again")) Check(true);
+			if (Button("Open Nightly downloads")) SDL_OpenURL(kRelease);
+			break;
+		case State::Idle: break;
+	}
+	if ((g_state == State::Available || g_state == State::Ready)
+		&& Button("Skip this version")) {
+		g_skipped = g_manifest.commit;
+		VDRegistryAppKey key("Nightly Updates", true);
+		key.setString("Skipped commit", g_skipped.c_str());
+		ATRegistryFlushToDisk();
+		ClearDownloaded();
+		g_state = State::Current;
+		return true;
+	}
+	ImGui::Spacing();
+	if (ATUIIsGamingMode() && g_state == State::Installing)
+		return false;
+	if (ATUIIsGamingMode())
+		ATTouchSection("On startup");
+	else
+		ImGui::TextUnformatted("On startup");
+	ImGui::BeginDisabled(g_state == State::Installing);
+	RenderOptions();
+	ImGui::EndDisabled();
+	return false;
+}
+
+void CloseUpdateScreen() {
+	g_open = g_requested = false;
+	g_later = true;
+	if (g_startup && g_state == State::Checking)
+		g_cancel = true;
+}
+
+bool RenderUpdateFooter(bool canClose, bool focusFooter, float width = -1) {
+	if (focusFooter && canClose)
+		ImGui::SetKeyboardFocusHere();
+	ImGui::BeginDisabled(!canClose);
+	const char *closeLabel = g_startup && g_state == State::Checking ? "Continue without checking"
+		: g_state == State::Current ? "Done"
+		: g_state == State::Error ? "Close" : "Later";
+	const bool later = Button(closeLabel, false, width);
+	ImGui::SetItemDefaultFocus();
+	ImGui::EndDisabled();
+	const bool back = ImGui::IsKeyPressed(ImGuiKey_Escape, false)
+		|| (ATUIIsGamingMode() && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false));
+	return canClose && (later || back);
+}
+
+void RenderGamingUpdateScreen(ATSimulator& sim, ATUIState& state, bool canClose) {
+	const bool visible = BeginGamingUpdateScreen("##NightlyUpdateScreen", ATTouchDp(16.0f));
+	static State previousState = State::Idle;
+	if (visible) {
+		const bool focusFooter = ImGui::IsWindowAppearing() || previousState != g_state;
+		if (ImGui::IsWindowAppearing())
+			ImGui::SetWindowFocus();
+		previousState = g_state;
+		const float width = std::min(ImGui::GetContentRegionAvail().x, ATTouchDp(440.0f));
+		const float left = ImGui::GetCursorPosX()
+			+ (ImGui::GetContentRegionAvail().x - width) * 0.5f;
+		ImGui::SetCursorPosX(left);
+		ImGui::PushStyleColor(ImGuiCol_Text, ATMobileCol(ATMobileGetPalette().textTitle));
+		ImGui::TextUnformatted("Nightly Updates");
+		ImGui::PopStyleColor();
+		ImGui::Spacing();
+		bool close = false;
+		const float footerH = ATTouchDp(48.0f) + ImGui::GetStyle().ItemSpacing.y;
+		ImGui::SetCursorPosX(left);
+		if (ImGui::BeginChild("##nightlyBody", ImVec2(width, canClose ? -footerH : 0.0f),
+			ImGuiChildFlags_NavFlattened)) {
+			ATTouchDragScroll();
+			if (GImGui->NavWindow == ImGui::GetCurrentWindow()->ParentWindow) {
+				const float scroll = ImGui::GetKeyData(ImGuiKey_GamepadLStickDown)->AnalogValue
+					- ImGui::GetKeyData(ImGuiKey_GamepadLStickUp)->AnalogValue;
+				if (scroll != 0.0f)
+					ImGui::SetScrollY(ImGui::GetScrollY() + scroll
+						* ImGui::GetFontSize() * 100.0f * ImGui::GetIO().DeltaTime);
+			}
+			close = RenderUpdateBody(sim, state);
+			ATTouchEndDragScroll();
+		}
+		ImGui::EndChild();
+		ImGui::SetCursorPosX(left);
+		if (close || (canClose && RenderUpdateFooter(true, focusFooter, width)))
+			CloseUpdateScreen();
+	}
+	ImGui::End();
+}
+
 } // namespace
 
 namespace {
@@ -596,6 +754,7 @@ void ATNightlyStart(bool testMode, bool gateStartup, bool skipStartupCheck) {
 		if (!fixture || strlen(fixture) > 1024)
 			return;
 		g_testManifest = fixture;
+		g_testInstall = SDL_getenv("ALTIRRA_NIGHTLY_TEST_INSTALL") != nullptr;
 		if (const char *delay = SDL_getenv("ALTIRRA_NIGHTLY_TEST_CHECK_DELAY_MS"))
 			g_testCheckDelay = std::clamp(SDL_atoi(delay), 0, 10000);
 	}
@@ -685,6 +844,13 @@ void ATNightlyRender(ATSimulator& sim, ATUIState& state) {
 		g_testCheckReady = 0;
 		FinishCheck(Result{g_testManifest});
 	}
+	if (g_testDownloadReady && (g_cancel || SDL_GetTicks() >= g_testDownloadReady)) {
+		g_testDownloadReady = 0;
+		if (g_cancel)
+			Fail("Download cancelled.");
+		else
+			g_state = State::Ready;
+	}
 
 #ifndef __EMSCRIPTEN__
 	if (g_job.valid() && g_job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
@@ -762,23 +928,31 @@ void ATNightlyRender(ATSimulator& sim, ATUIState& state) {
 	if (g_requested && !g_open && canPrompt) {
 		g_open = true;
 		g_requested = false;
-		ImGui::OpenPopup(kPopup);
+		if (!gaming)
+			ImGui::OpenPopup(kPopup);
 	}
 	if (!g_open)
 		return;
 
-	const auto viewport = ImGui::GetMainViewport();
 #ifdef __ANDROID__
 	const bool canClose = true;
 #else
 	const bool canClose = g_state != State::Installing;
 #endif
+	if (gaming) {
+		if (startupFinished)
+			g_startup = g_open = g_requested = false;
+		else
+			RenderGamingUpdateScreen(sim, state, canClose);
+		return;
+	}
+	const auto viewport = ImGui::GetMainViewport();
 	ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Always, ImVec2(.5f, .5f));
 	const auto width = std::min(ATTouchDp(450.0f), viewport->WorkSize.x - ATTouchDp(24.0f));
-	const auto height = std::min(ATTouchDp(gaming ? 380.0f : 286.0f),
+	const auto height = std::min(ATTouchDp(286.0f),
 		viewport->WorkSize.y - ATTouchDp(24.0f));
 	ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Always);
-	if (!ImGui::BeginPopupModal(kPopup, !gaming && canClose ? &g_open : nullptr,
+	if (!ImGui::BeginPopupModal(kPopup, canClose ? &g_open : nullptr,
 		ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoResize
 			| ImGuiWindowFlags_NoMove)) {
 		g_later = true;
@@ -794,117 +968,17 @@ void ATNightlyRender(ATSimulator& sim, ATUIState& state) {
 		return;
 	}
 
-	static State previousState = State::Idle;
-	const bool focusFooter = ImGui::IsWindowAppearing()
-		|| (gaming && previousState != g_state);
-	previousState = g_state;
-	const float footer = gaming ? ATTouchDp(46.0f) : ImGui::GetFrameHeightWithSpacing();
+	const bool focusFooter = ImGui::IsWindowAppearing();
+	const float footer = ImGui::GetFrameHeightWithSpacing();
+	bool close = false;
 	if (ImGui::BeginChild("##nightlyBody", ImVec2(0, -footer),
 		ImGuiChildFlags_NavFlattened)) {
-		if (gaming) {
-			ATTouchDragScroll();
-			// With the footer focused, the backend's proportional
-			// scroll inputs otherwise have no scrollable target.
-			if (GImGui->NavWindow == ImGui::GetCurrentWindow()->ParentWindow) {
-				const float scroll =
-					ImGui::GetKeyData(ImGuiKey_GamepadLStickDown)->AnalogValue
-					- ImGui::GetKeyData(ImGuiKey_GamepadLStickUp)->AnalogValue;
-				if (scroll != 0.0f)
-					ImGui::SetScrollY(ImGui::GetScrollY() + scroll
-						* ImGui::GetFontSize() * 100.0f * ImGui::GetIO().DeltaTime);
-			}
-		}
-		switch (g_state) {
-			case State::Checking: ImGui::TextUnformatted("Checking GitHub Nightly..."); break;
-			case State::Current: ImGui::TextUnformatted("You're up to date."); break;
-			case State::Available:
-				ImGui::TextWrapped("Nightly %s (%s) is available.", g_manifest.version.c_str(),
-					g_manifest.commit.substr(0, 8).c_str());
-				if (!CanInstall())
-					ImGui::TextWrapped("Download this update from GitHub for your installation.");
-				// Update is explicit in this dialog, even when the preference changes.
-				if (Button(CanInstall() ? "Download update" : "Open Nightly downloads", true)) {
-					g_show = true;
-					if (CanInstall()) BeginDownload();
-					else SDL_OpenURL(kRelease);
-				}
-				break;
-			case State::Downloading: {
-				ImGui::TextUnformatted("Downloading and verifying the update...");
-				const float progress = g_manifest.size ? (float)g_received.load() / g_manifest.size : 0;
-				ImGui::ProgressBar(std::clamp(progress, 0.0f, 1.0f), ImVec2(-1, 0));
-				if (Button("Cancel download")) g_cancel = true;
-				break;
-			}
-			case State::Ready:
-				ImGui::TextUnformatted("The update is ready.");
-				if (!g_error.empty()) ImGui::TextWrapped("%s", g_error.c_str());
-				ImGui::TextWrapped("Save your work before restarting.");
-			{
-				const bool canRestart = SafeToRestart(sim, state);
-				ImGui::BeginDisabled(!canRestart);
-				if (Button("Install and restart", true))
-					Install(sim, state);
-				ImGui::EndDisabled();
-				if (!canRestart)
-					ImGui::TextWrapped("Finish the active session and save changed media first.");
-			}
-				if (Button("Open Nightly downloads")) SDL_OpenURL(kRelease);
-				break;
-			case State::Installing:
-#ifdef __ANDROID__
-				ImGui::TextWrapped("Confirm the update in Android, then choose Open to restart Altirra.");
-#else
-				ImGui::TextUnformatted("Restarting AltirraSDL...");
-#endif
-				break;
-			case State::Error:
-				ImGui::TextWrapped("%s", g_error.c_str());
-				if (Button("Check again")) Check(true);
-				if (Button("Open Nightly downloads")) SDL_OpenURL(kRelease);
-				break;
-			case State::Idle: break;
-		}
-		if ((g_state == State::Available || g_state == State::Ready)
-			&& Button("Skip this version")) {
-			g_skipped = g_manifest.commit;
-			VDRegistryAppKey key("Nightly Updates", true);
-			key.setString("Skipped commit", g_skipped.c_str());
-			ATRegistryFlushToDisk();
-			ClearDownloaded();
-			g_state = State::Current;
-			ImGui::CloseCurrentPopup();
-			g_open = g_requested = false;
-			g_later = true;
-		}
-		ImGui::Spacing();
-		if (gaming)
-			ATTouchSection("On startup");
-		else
-			ImGui::TextUnformatted("On startup");
-		ImGui::BeginDisabled(g_state == State::Installing);
-		RenderOptions();
-		ImGui::EndDisabled();
-		if (gaming) ATTouchEndDragScroll();
+		close = RenderUpdateBody(sim, state);
 	}
 	ImGui::EndChild();
-	if (focusFooter && canClose)
-		ImGui::SetKeyboardFocusHere();
-	ImGui::BeginDisabled(!canClose);
-	const char *closeLabel = g_startup && g_state == State::Checking ? "Continue without checking"
-		: g_state == State::Current ? "Done"
-		: g_state == State::Error ? "Close" : "Later";
-	const bool later = Button(closeLabel);
-	ImGui::SetItemDefaultFocus();
-	ImGui::EndDisabled();
-	const bool back = ImGui::IsKeyPressed(ImGuiKey_Escape, false)
-		|| (gaming && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false));
-	if (canClose && (later || back)) {
+	if (close || RenderUpdateFooter(canClose, focusFooter)) {
 		ImGui::CloseCurrentPopup();
-		g_open = g_requested = false;
-		g_later = true;
-		if (g_startup && g_state == State::Checking)
-			g_cancel = true;
+		CloseUpdateScreen();
 	}
 	ImGui::EndPopup();
 }

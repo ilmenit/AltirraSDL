@@ -18,13 +18,15 @@ def start(request, tmp_path, monkeypatch):
     (config / "settings.ini").write_text(
         '[User\\AltirraSDL]\n"ShownSetupWizard" = 1\n'
         '[User\\AltirraSDL\\Mobile]\n"FirstRunComplete" = 1\n')
-    def launch(mode, commit, epoch=2_200_000_000, malformed=False, delay=0):
+    def launch(mode, commit, epoch=2_200_000_000, malformed=False, delay=0, install=False):
         manifest = (
             f"AltirraSDL-Nightly-1\n{commit} {epoch} 4.50.30 8192 {'3' * 64}\n"
             if not malformed else "Malformed record"
         )
         monkeypatch.setenv("ALTIRRA_NIGHTLY_TEST_MANIFEST", manifest)
         monkeypatch.setenv("ALTIRRA_NIGHTLY_TEST_CHECK_DELAY_MS", str(delay))
+        if install:
+            monkeypatch.setenv("ALTIRRA_NIGHTLY_TEST_INSTALL", "1")
         return AltirraTestHarness(executable=request.config.getoption("--emu-path"),
                                   extra_args=["--ui-mode", mode])
     return launch, config / "settings.ini"
@@ -41,6 +43,14 @@ def wait_for_item(emu, label, timeout=4, window="Nightly Updates"):
 
 
 STARTUP_CHECK = "##NightlyStartupCheck"
+GAMING_UPDATE = "##NightlyUpdateScreen"
+
+
+def assert_gaming_update_surface(emu, width, height):
+    windows = emu.query_state()["state"]["windows"]
+    surface = next(w for w in windows if w["name"] == GAMING_UPDATE)
+    assert (surface["x"], surface["y"], surface["w"], surface["h"]) == (0, 0, width, height)
+    assert not any(w["name"] == "Nightly Updates" for w in windows)
 
 
 @pytest.mark.parametrize("update_available", [False, True])
@@ -58,9 +68,10 @@ def test_gaming_startup_check_fills_the_screen(start, update_available):
         assert not any(w["name"] == "Nightly Updates" for w in windows)
         assert not emu.find_item("##GameBrowser", "Boot Game")
         if update_available:
-            wait_for_item(emu, "Skip this version")
+            wait_for_item(emu, "Skip this version", window=GAMING_UPDATE)
+            assert_gaming_update_surface(emu, 320, 640)
             assert not emu.find_item(STARTUP_CHECK, "Continue without checking###continue")
-            emu.click("Nightly Updates", "Later")
+            emu.click(GAMING_UPDATE, "Later")
         wait_for_item(emu, "Boot Game", window="##GameBrowser")
 
 
@@ -90,32 +101,35 @@ def test_startup_timeout_offers_retry_and_continue_with_the_gamepad(start):
 @pytest.mark.parametrize("mode", ["gaming", "desktop"])
 def test_skip_only_this_nightly(start, mode):
     launch, config = start
+    window = GAMING_UPDATE if mode == "gaming" else "Nightly Updates"
     with launch(mode, COMMIT) as emu:
-        wait_for_item(emu, "Skip this version")
+        wait_for_item(emu, "Skip this version", window=window)
+        if mode == "desktop":
+            assert not emu.find_item(GAMING_UPDATE, "Skip this version")
         emu.wait_frames(4)
-        emu.click("Nightly Updates", "Skip this version")
+        emu.click(window, "Skip this version")
         emu.wait_frames(8)
-        assert not emu.find_item("Nightly Updates", "Skip this version")
+        assert not emu.find_item(window, "Skip this version")
     assert f'"Skipped commit" = "{COMMIT}"' in config.read_text()
 
     with launch(mode, COMMIT) as emu:
         emu.wait_frames(10)
-        assert not emu.find_item("Nightly Updates", "Skip this version")
+        assert not emu.find_item(window, "Skip this version")
     with launch(mode, NEXT_COMMIT) as emu:
-        wait_for_item(emu, "Skip this version")
+        wait_for_item(emu, "Skip this version", window=window)
 
 
 def test_later_closes_dialog_and_never_persists(start):
     launch, config = start
     with launch("gaming", COMMIT) as emu:
-        wait_for_item(emu, "Later")
+        wait_for_item(emu, "Later", window=GAMING_UPDATE)
         emu.send("set_window_size 480 260")
         emu.wait_frames(5)
-        later = wait_for_item(emu, "Later")
+        later = wait_for_item(emu, "Later", window=GAMING_UPDATE)
         assert later["y"] + later["h"] <= 260
-        emu.click("Nightly Updates", "Later")
+        emu.click(GAMING_UPDATE, "Later")
         emu.wait_frames(12)
-        assert not emu.find_item("Nightly Updates", "Later")
+        assert not emu.find_item(GAMING_UPDATE, "Later")
 
     with launch("desktop", COMMIT) as emu:
         emu.send("set_window_size 900 600")
@@ -146,14 +160,59 @@ def test_stored_update_error_stays_visible_at_startup(start):
     status.parent.mkdir()
     status.write_text("The Nightly installer could not finish.\n")
     with launch("gaming", COMMIT) as emu:
-        wait_for_item(emu, "Close")
+        wait_for_item(emu, "Close", window=GAMING_UPDATE)
         emu.wait_frames(5)
-        assert emu.find_item("Nightly Updates", "Close")
+        assert emu.find_item(GAMING_UPDATE, "Close")
         assert not emu.find_item("##GameBrowser", "Boot Game")
-        emu.click("Nightly Updates", "Close")
+        emu.click(GAMING_UPDATE, "Close")
         emu.wait_frames(5)
-        assert not emu.find_item("Nightly Updates", "Close")
+        assert not emu.find_item(GAMING_UPDATE, "Close")
         assert emu.find_item("##GameBrowser", "Boot Game")
+
+
+def test_gaming_download_and_install_stay_full_screen(start):
+    launch, _ = start
+    with launch("gaming", COMMIT, install=True) as emu:
+        emu.send("set_window_size 480 260")
+        wait_for_item(emu, "Download update", window=GAMING_UPDATE)
+        assert_gaming_update_surface(emu, 480, 260)
+        emu.click(GAMING_UPDATE, "Download update")
+        wait_for_item(emu, "Cancel download", window=GAMING_UPDATE)
+        assert_gaming_update_surface(emu, 480, 260)
+        later = wait_for_item(emu, "Later", window=GAMING_UPDATE)
+        assert later["y"] + later["h"] <= 260
+        assert not emu.find_item("##GameBrowser", "Boot Game")
+        emu.click(GAMING_UPDATE, "Cancel download")
+        wait_for_item(emu, "Check again", window=GAMING_UPDATE)
+        emu.click(GAMING_UPDATE, "Check again")
+        wait_for_item(emu, "Download update", window=GAMING_UPDATE)
+        emu.click(GAMING_UPDATE, "Download update")
+        wait_for_item(emu, "Install and restart", window=GAMING_UPDATE)
+        assert_gaming_update_surface(emu, 480, 260)
+        emu.click(GAMING_UPDATE, "Install and restart")
+        emu.wait_frames(5)
+        assert_gaming_update_surface(emu, 480, 260)
+        assert not emu.find_item(GAMING_UPDATE, "Install and restart")
+        assert not emu.find_item("##GameBrowser", "Boot Game")
+
+
+def test_gaming_manual_check_back_returns_to_settings(start):
+    launch, _ = start
+    with launch("gaming", COMMIT, epoch=1) as emu:
+        emu.send("set_window_size 800 1600")
+        wait_for_item(emu, "Boot Game", window="##GameBrowser")
+        emu.send("mobile_screen settings")
+        settings = "##MobileSettings"
+        wait_for_item(emu, "Nightly Updates", window=settings)
+        emu.click(settings, "Nightly Updates")
+        wait_for_item(emu, "Done", window=GAMING_UPDATE)
+        assert_gaming_update_surface(emu, 800, 1600)
+        assert not emu.find_item(settings, "Nightly Updates")
+        emu.send("physical_key down AC Back")
+        emu.wait_frames(3)
+        emu.send("physical_key up AC Back")
+        wait_for_item(emu, "Nightly Updates", window=settings)
+        assert not emu.find_item(GAMING_UPDATE, "Done")
 
 
 def test_gaming_update_with_controller(start):
@@ -161,7 +220,7 @@ def test_gaming_update_with_controller(start):
     with launch("gaming", COMMIT) as emu:
         emu.send("set_window_size 480 260")
         emu.send("physical_focus gained")
-        later = wait_for_item(emu, "Later")
+        later = wait_for_item(emu, "Later", window=GAMING_UPDATE)
         controller = emu.send("virtual_controller attach gamepad")["index"]
 
         def press(button):
@@ -172,8 +231,8 @@ def test_gaming_update_with_controller(start):
 
         emu.wait_frames(5)
         assert emu.query_state()["state"]["mobile"]["navFocusId"] == later["id"]
-        skip = wait_for_item(emu, "Skip this version")
-        first = wait_for_item(emu, "Open Nightly downloads")
+        skip = wait_for_item(emu, "Skip this version", window=GAMING_UPDATE)
+        first = wait_for_item(emu, "Open Nightly downloads", window=GAMING_UPDATE)
         for _ in range(8):
             focus = emu.query_state()["state"]["mobile"]["navFocusId"]
             if focus == skip["id"]:
@@ -183,17 +242,17 @@ def test_gaming_update_with_controller(start):
             press(12 if focus == first["id"] else 11)
         assert emu.query_state()["state"]["mobile"]["navFocusId"] == skip["id"]
         press(0)  # A confirms the selected action.
-        assert not emu.find_item("Nightly Updates", "Later")
+        assert not emu.find_item(GAMING_UPDATE, "Later")
         emu.send(f"virtual_controller detach {controller}")
 
     assert f'"Skipped commit" = "{COMMIT}"' in config.read_text()
     with launch("gaming", NEXT_COMMIT) as emu:
-        wait_for_item(emu, "Later")
+        wait_for_item(emu, "Later", window=GAMING_UPDATE)
         emu.send("mobile_exit_confirm on_back")
         controller = emu.send("virtual_controller attach gamepad")["index"]
         emu.wait_frames(5)
         press(1)  # B dismisses the modal without skipping the update.
-        assert not emu.find_item("Nightly Updates", "Later")
+        assert not emu.find_item(GAMING_UPDATE, "Later")
         assert not emu.find_item("##MobileConfirm", "Confirm")
         emu.send(f"virtual_controller detach {controller}")
     assert f'"Skipped commit" = "{COMMIT}"' in config.read_text()
