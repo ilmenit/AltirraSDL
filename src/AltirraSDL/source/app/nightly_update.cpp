@@ -15,6 +15,7 @@
 #include <locale>
 #include <sstream>
 #include <string_view>
+#include <utility>
 #ifndef __EMSCRIPTEN__
 #include <future>
 #endif
@@ -57,6 +58,7 @@ namespace {
 constexpr char kRelease[] = "https://github.com/ilmenit/AltirraSDL/releases/tag/nightly";
 constexpr char kDownload[] = "https://github.com/ilmenit/AltirraSDL/releases/download/nightly/";
 constexpr char kPopup[] = "Nightly Updates";
+constexpr uint32_t kStartupCheckTimeoutMs = 5000;
 constexpr uint64_t kMaximumPackage = 256u * 1024 * 1024;
 enum class Preference { Ask, Automatic, Never };
 enum class State { Idle, Checking, Current, Available, Downloading, Ready, Installing, Error };
@@ -110,6 +112,7 @@ std::string g_error;
 std::string g_skipped;
 #ifndef __EMSCRIPTEN__
 std::future<Result> g_job;
+bool g_discardCheckResult = false;
 #endif
 std::atomic<bool> g_cancel;
 std::atomic<uint64_t> g_received;
@@ -121,7 +124,11 @@ bool g_dispatched = false;
 bool g_testMode = false;
 bool g_later = false;
 bool g_startup = false;
+bool g_startupCheckFailed = false;
+uint64_t g_startupCheckDeadline = 0;
 std::string g_testManifest;
+uint64_t g_testCheckReady = 0;
+int g_testCheckDelay = 0;
 
 void SetPreference(Preference preference) {
 	g_preference = preference;
@@ -158,7 +165,7 @@ Result FetchManifest(const char* asset, bool startup) {
 	request.userAgent = "AltirraSDL Nightly";
 	request.cancel = &g_cancel;
 	if (startup)
-		request.timeoutMs = 5000;
+		request.timeoutMs = kStartupCheckTimeoutMs;
 	request.maxBodyBytes = 1024;
 	ATHttp::Response response;
 	ATHttp::Get(request, response);
@@ -168,8 +175,13 @@ Result FetchManifest(const char* asset, bool startup) {
 	else if (response.status == 404)
 		result.error = "No Nightly update record is published for this platform yet.";
 	else
-		result.error = "Could not check for updates. Try again in a moment.";
+		result.error = "Could not reach the Nightly update service.";
 	return result;
+}
+
+void StartManifestRequest() {
+	g_cancel = false;
+	g_job = std::async(std::launch::async, FetchManifest, g_target.asset, g_startup);
 }
 
 Result Download(Manifest manifest, ATNightlyTarget target, fs::path dir) {
@@ -291,14 +303,14 @@ EM_JS(void, BrowserInstall, (const char* commit), {
 #endif
 
 void FinishCheck(Result result) {
+	g_startupCheckDeadline = 0;
 	if (g_startup && !g_show)
 		g_requested = false;
+	if (result.error.empty() && !ParseManifest(result.data, g_manifest))
+		result.error = "Could not read the Nightly update record.";
 	if (!result.error.empty()) {
-		Fail(std::move(result.error), g_show);
-		return;
-	}
-	if (!ParseManifest(result.data, g_manifest)) {
-		Fail("Could not read the Nightly update record.", g_show);
+		g_startupCheckFailed = g_startup && ATUIIsGamingMode() && !g_later;
+		Fail(std::move(result.error), g_show || g_startupCheckFailed);
 		return;
 	}
 	const bool newer = g_manifest.commit != ALTIRRA_BUILD_COMMIT_FULL
@@ -322,8 +334,16 @@ void Check(bool show) {
 	g_show = show;
 	g_later = false;
 	g_requested = show;
+	g_startupCheckFailed = false;
+	if (g_startup && ATUIIsGamingMode())
+		g_startupCheckDeadline = SDL_GetTicks() + kStartupCheckTimeoutMs;
 	if (g_testMode) {
-		FinishCheck(Result{g_testManifest});
+		if (g_testCheckDelay) {
+			g_state = State::Checking;
+			g_testCheckReady = SDL_GetTicks() + g_testCheckDelay;
+		} else {
+			FinishCheck(Result{g_testManifest});
+		}
 		return;
 	}
 	if (!g_target.asset) {
@@ -338,8 +358,10 @@ void Check(bool show) {
 #ifdef __EMSCRIPTEN__
 	BrowserCheck();
 #else
-	g_cancel = false;
-	g_job = std::async(std::launch::async, FetchManifest, g_target.asset, g_startup);
+	// A timed-out request can still be unwinding in the HTTP backend.
+	// Start the retry only after draining it on a later frame.
+	if (!g_job.valid())
+		StartManifestRequest();
 #endif
 }
 
@@ -441,6 +463,73 @@ bool Button(const char* label, bool primary = false) {
 		: ImGui::Button(label, size);
 }
 
+void RenderStartupCheck() {
+	const auto *viewport = ImGui::GetMainViewport();
+	const auto &insets = g_mobileState.layout.insets;
+	const ImVec2 origin(viewport->Pos.x + insets.left, viewport->Pos.y + insets.top);
+	const ImVec2 size(
+		std::max(1.0f, viewport->Size.x - insets.left - insets.right),
+		std::max(1.0f, viewport->Size.y - insets.top - insets.bottom));
+	ImGui::GetBackgroundDrawList()->AddRectFilled(viewport->Pos,
+		ImVec2(viewport->Pos.x + viewport->Size.x, viewport->Pos.y + viewport->Size.y),
+		ATMobileGetPalette().windowBg);
+	ImGui::SetNextWindowPos(origin);
+	ImGui::SetNextWindowSize(size);
+	ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+	const bool visible = ImGui::Begin("##NightlyStartupCheck", nullptr,
+		ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove
+		| ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground);
+	ImGui::PopStyleVar(2);
+	if (visible) {
+		const bool failed = g_startupCheckFailed;
+		const char *message = failed ? "Could not check for updates" : "Checking for updates...";
+		const float buttonH = ATTouchDp(48.0f);
+		const float progressH = ATTouchDp(4.0f);
+		const float gap = ATTouchDp(14.0f);
+		const float textH = ImGui::GetTextLineHeight();
+		const float width = std::clamp(size.x - ATTouchDp(32.0f), 1.0f, ATTouchDp(320.0f));
+		const float left = (size.x - width) * 0.5f;
+		const float detailH = failed
+			? ImGui::CalcTextSize(g_error.c_str(), nullptr, false, width).y : progressH;
+		const float totalH = textH + detailH + buttonH + gap * 2
+			+ (failed ? buttonH + gap : 0.0f);
+		const float top = std::max(0.0f, (size.y - totalH) * 0.5f);
+		const float textW = ImGui::CalcTextSize(message).x;
+		ImGui::SetCursorPos(ImVec2(std::max(0.0f, (size.x - textW) * 0.5f), top));
+		ImGui::TextUnformatted(message);
+		ImGui::SetCursorPos(ImVec2(left, top + textH + gap));
+		float buttonY = top + textH + detailH + gap * 2;
+		bool retry = false;
+		if (failed) {
+			ImGui::PushTextWrapPos(left + width);
+			ImGui::TextUnformatted(g_error.c_str());
+			ImGui::PopTextWrapPos();
+			ImGui::SetCursorPos(ImVec2(left, buttonY));
+			retry = ATTouchButton("Try again", ImVec2(width, buttonH));
+			buttonY += buttonH + gap;
+		} else {
+			ImGui::ProgressBar(-(float)ImGui::GetTime(), ImVec2(width, progressH), "");
+		}
+		ImGui::SetCursorPos(ImVec2(left, buttonY));
+		if (ImGui::IsWindowAppearing()) {
+			ImGui::SetWindowFocus();
+			ImGui::SetKeyboardFocusHere();
+		}
+		// Keep the same ID when the status changes so controller focus stays on Continue.
+		const bool skip = ATTouchButton(failed ? "Continue without updating###continue"
+			: "Continue without checking###continue", ImVec2(width, buttonH));
+		ImGui::SetItemDefaultFocus();
+		if (skip
+			|| ImGui::IsKeyPressed(ImGuiKey_Escape, false)
+			|| ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false))
+			ATNightlyDeferStartup();
+		else if (retry)
+			Check(false);
+	}
+	ImGui::End();
+}
+
 void RenderOptions() {
 	const char* labels[] = {"Ask always", "Always auto-update", "Never auto-update"};
 	for (int i = 0; i < 3; ++i) {
@@ -507,6 +596,8 @@ void ATNightlyStart(bool testMode, bool gateStartup, bool skipStartupCheck) {
 		if (!fixture || strlen(fixture) > 1024)
 			return;
 		g_testManifest = fixture;
+		if (const char *delay = SDL_getenv("ALTIRRA_NIGHTLY_TEST_CHECK_DELAY_MS"))
+			g_testCheckDelay = std::clamp(SDL_atoi(delay), 0, 10000);
 	}
 	g_target = ATNightlyFindTarget();
 	const auto config = ATGetConfigDir();
@@ -558,6 +649,14 @@ void ATNightlyDeferStartup() {
 		g_later = true;
 		g_requested = false;
 		g_cancel = true;
+#ifndef __EMSCRIPTEN__
+		if (g_state == State::Checking && g_job.valid())
+			g_discardCheckResult = true;
+#endif
+		if (g_state == State::Checking) {
+			g_state = State::Idle;
+			g_startupCheckDeadline = g_testCheckReady = 0;
+		}
 	}
 }
 
@@ -582,13 +681,21 @@ bool ATNightlyOwnsInput() { return g_open || g_startup; }
 void ATNightlyRender(ATSimulator& sim, ATUIState& state) {
 	if (g_testMode && g_testManifest.empty())
 		return;
+	if (g_testCheckReady && SDL_GetTicks() >= g_testCheckReady) {
+		g_testCheckReady = 0;
+		FinishCheck(Result{g_testManifest});
+	}
 
 #ifndef __EMSCRIPTEN__
 	if (g_job.valid() && g_job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
 		const State pending = g_state;
+		const bool discard = std::exchange(g_discardCheckResult, false);
 		try {
 			auto result = g_job.get();
-			if (pending == State::Checking) {
+			if (discard) {
+				if (pending == State::Checking && !g_later)
+					StartManifestRequest();
+			} else if (pending == State::Checking) {
 				FinishCheck(std::move(result));
 			} else if (!result.error.empty()) {
 				Fail(std::move(result.error));
@@ -598,12 +705,21 @@ void ATNightlyRender(ATSimulator& sim, ATUIState& state) {
 				if (g_show && !g_later) g_requested = true;
 			}
 		} catch (const std::exception&) {
-			if (pending == State::Checking && !g_show)
-				g_requested = false;
-			Fail("The update could not be prepared.", pending != State::Checking || g_show);
+			if (pending == State::Checking && !discard)
+				FinishCheck(Result{"", "Could not check for updates."});
+			else if (!discard)
+				Fail("The update could not be prepared.");
 		}
 	}
 #endif
+	if (g_startupCheckDeadline && SDL_GetTicks() >= g_startupCheckDeadline) {
+		g_cancel = true;
+		g_testCheckReady = 0;
+#ifndef __EMSCRIPTEN__
+		g_discardCheckResult = g_job.valid();
+#endif
+		FinishCheck(Result{"", "The update check timed out."});
+	}
 
 #ifdef __ANDROID__
 	if (g_state == State::Installing) {
@@ -623,6 +739,12 @@ void ATNightlyRender(ATSimulator& sim, ATUIState& state) {
 		|| (g_state == State::Error && !g_requested && !g_show));
 	if (startupFinished && !g_open) {
 		g_startup = g_requested = false;
+		return;
+	}
+	const bool gaming = ATUIIsGamingMode();
+	if (gaming && g_startup && !g_open
+		&& (g_state == State::Checking || g_startupCheckFailed)) {
+		RenderStartupCheck();
 		return;
 	}
 	const bool canPrompt = g_startup || (!ATNetplayGlue::IsSessionEngaged()
@@ -646,7 +768,6 @@ void ATNightlyRender(ATSimulator& sim, ATUIState& state) {
 		return;
 
 	const auto viewport = ImGui::GetMainViewport();
-	const bool gaming = ATUIIsGamingMode();
 #ifdef __ANDROID__
 	const bool canClose = true;
 #else
