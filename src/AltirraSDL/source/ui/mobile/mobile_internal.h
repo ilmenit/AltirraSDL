@@ -121,6 +121,14 @@ extern bool      s_confirmActive;
 extern int       s_confirmOpenedFrame;
 
 bool MobileDialogOwnsInput();
+bool BeginMobileDialogScreen(const ATMobileUIState &state, const char *id,
+	const char *title, bool popup = false);
+bool MobileDialogBackPressed();
+bool MobileDialogRenderedThisFrame();
+enum class MobileDialogChoice { None, Confirm, Alternate, Cancel };
+struct ATUIConfirmOptions;
+MobileDialogChoice RenderMobileDialogChoices(const ATUIConfirmOptions &options,
+	bool allowBack);
 void ShowInfoModal(const char *title, const char *body);
 void ShowConfirmDialog(const char *title, const char *body,
 	std::function<void()> onConfirm);

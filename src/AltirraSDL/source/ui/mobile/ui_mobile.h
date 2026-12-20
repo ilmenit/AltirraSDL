@@ -188,6 +188,7 @@ bool ATMobileUI_IsFirstRun();
 
 // Main render entry point — call from ATUIRenderFrame() when in Gaming Mode
 void ATMobileUI_UpdateLayout(ATMobileUIState &mobileState, SDL_Window *window);
+bool ATMobileUI_HasDialog();
 void ATMobileUI_Render(ATSimulator &sim, ATUIState &uiState,
 	ATMobileUIState &mobileState, SDL_Window *window);
 

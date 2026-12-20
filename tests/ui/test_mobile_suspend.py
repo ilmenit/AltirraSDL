@@ -315,7 +315,12 @@ def test_failed_switch_checkpoint_requires_confirmation(suspend_environment):
             emu.send(f"boot_image {game_b}")
             emu.wait_frames(5)
             button = next(i for i in emu.list_items()
-                          if i["label"] == "Switch without saving")
+                          if i["label"] == choice
+                          and i["window"].startswith("Could not save checkpoint"))
+            windows = emu.query_state()["state"]["windows"]
+            dialog = next(w for w in windows if w["name"].startswith("Could not save checkpoint"))
+            assert (dialog["x"], dialog["y"]) == (0, 0)
+            assert not emu.find_item("##GameBrowser", "Boot Game")
             assert progress(emu) == live_a
             emu.click(button["window"], choice)
             if choice == "Cancel":
@@ -462,15 +467,21 @@ def test_library_variant_offers_continue_and_start_fresh(suspend_environment):
         assert emu.send("suspend_state save")["ok"]
         checkpoint = Path(emu.send("suspend_state path")["path"])
         for action in ("Back", "Start fresh", "Continue"):
+            emu.send("set_window_size 1280 720")
             emu.send("mobile_screen browser")
             emu.wait_frames(5)
             item = next(i for i in emu.list_items() if i.get("label") == "##tile_0")
             emu.click(item["window"], item["label"])
             emu.wait_frames(3)
+            emu.send("set_window_size 320 640")
+            emu.wait_frames(3)
             items = emu.list_items()
             buttons = {i["label"]: i["window"] for i in items
                        if i["label"] in ("Continue", "Start fresh")}
             assert buttons.keys() == {"Continue", "Start fresh"}
+            surface = next(w for w in emu.query_state()["state"]["windows"]
+                           if w["name"] == "##MobileVariantPicker")
+            assert (surface["x"], surface["y"], surface["w"], surface["h"]) == (0, 0, 320, 640)
             if action == "Back":
                 emu.send("physical_key down AC Back")
                 emu.send("physical_key up AC Back")

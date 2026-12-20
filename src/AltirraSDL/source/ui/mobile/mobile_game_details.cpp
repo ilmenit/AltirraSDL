@@ -63,59 +63,85 @@ VDStringW s_detailsPath;
 bool s_focusPlay = false;
 
 #ifdef __ANDROID__
-void RenderGameShortcut(const GameEntry &entry, float buttonHeight) {
-	static size_t variantIndex = 0;
-	if (entry.mVariants.empty())
-		return;
-	constexpr char popup[] = "Add to home screen";
-	if (ATTouchButton("Add to home screen##shortcut", ImVec2(-1, buttonHeight))) {
-		variantIndex = 0;
-		ImGui::OpenPopup(popup);
-	}
-	const auto *viewport = ImGui::GetMainViewport();
-	ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Appearing, ImVec2(.5f, .5f));
-	ImGui::SetNextWindowSize(ImVec2(std::min(dp(400.0f), viewport->WorkSize.x - dp(16.0f)), 0),
-		ImGuiCond_Appearing);
-	if (!ImGui::BeginPopupModal(popup, nullptr,
-		ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings))
-		return;
+bool s_shortcutOpen = false;
+VDStringW s_shortcutVariant;
 
-	variantIndex = std::min(variantIndex, entry.mVariants.size() - 1);
-	if (entry.mVariants.size() > 1) {
-		ImGui::SetNextItemWidth(-1);
-		const VDStringA selected = VDTextWToU8(entry.mVariants[variantIndex].mLabel);
-		if (ImGui::BeginCombo("##shortcutVariant", selected.c_str())) {
-			for (size_t i = 0; i < entry.mVariants.size(); ++i) {
-				ImGui::PushID(static_cast<int>(i));
-				const VDStringA label = VDTextWToU8(entry.mVariants[i].mLabel);
-				if (ImGui::Selectable(label.c_str(), i == variantIndex))
-					variantIndex = i;
-				ImGui::PopID();
+void RenderGameShortcut(const GameEntry &entry, const ATMobileUIState &state) {
+	const auto chosen = std::find_if(entry.mVariants.begin(), entry.mVariants.end(),
+		[](const GameVariant &variant) { return variant.mPath == s_shortcutVariant; });
+	const bool selecting = entry.mVariants.size() > 1 && chosen == entry.mVariants.end();
+	const auto &variant = chosen != entry.mVariants.end() ? *chosen : entry.mVariants.front();
+	const float buttonH = dp(48.0f);
+	static bool wasSelecting = false;
+	bool back = false;
+	bool resume = false;
+	bool fresh = false;
+	if (BeginMobileDialogScreen(state, "##MobileGameShortcut", "Add to home screen")) {
+		const bool appearing = ImGui::IsWindowAppearing();
+		const bool focusFirst = appearing || selecting != wasSelecting;
+		wasSelecting = selecting;
+		back = !appearing && MobileDialogBackPressed();
+		if (ImGui::BeginChild("##shortcutOptions",
+			ImVec2(0, -buttonH - ImGui::GetStyle().ItemSpacing.y),
+			ImGuiChildFlags_NavFlattened)) {
+			ATTouchDragScroll();
+			const auto name = VDTextWToU8(entry.mDisplayName);
+			ImGui::TextWrapped("%s", name.c_str());
+			if (selecting) {
+				ATTouchMutedText("Choose a game variant.");
+				for (size_t i = 0; i < entry.mVariants.size(); ++i) {
+					const auto &item = entry.mVariants[i];
+					const auto label = VDTextWToU8(item.mLabel);
+					ImGui::PushID(static_cast<int>(i));
+					if (i == 0 && focusFirst)
+						ImGui::SetKeyboardFocusHere();
+					if (ATTouchListItem(label.c_str(), nullptr, false, false))
+						s_shortcutVariant = item.mPath;
+					ImGui::PopID();
+				}
+			} else {
+				if (entry.mVariants.size() > 1)
+					ATTouchMutedText(VDTextWToU8(variant.mLabel).c_str());
+				ATTouchMutedText("Continue uses the latest checkpoint, or starts fresh if there is none.");
+				ATTouchMutedText("Confirm the shortcut in your Android launcher.");
+				if (focusFirst)
+					ImGui::SetKeyboardFocusHere();
+				resume = ATTouchButton("Add Continue shortcut", ImVec2(-1, buttonH),
+					ATTouchButtonStyle::Accent);
+				fresh = ATTouchButton("Add Start fresh shortcut", ImVec2(-1, buttonH));
 			}
-			ImGui::EndCombo();
+			ATTouchEndDragScroll();
 		}
+		ImGui::EndChild();
+		back |= ATTouchButton(selecting || entry.mVariants.size() == 1 ? "Cancel" : "Back",
+			ImVec2(-1, buttonH));
 	}
-	ATTouchMutedText("Continue uses the latest checkpoint, or starts fresh if there is none.");
-	const bool resume = ATTouchButton("Add Continue shortcut", ImVec2(-1, buttonHeight),
-		ATTouchButtonStyle::Accent);
-	const bool fresh = ATTouchButton("Add Start fresh shortcut", ImVec2(-1, buttonHeight));
-	const bool cancel = ATTouchButton("Cancel", ImVec2(-1, buttonHeight),
-		ATTouchButtonStyle::Subtle);
-	if (resume || fresh) {
-		const auto &variant = entry.mVariants[variantIndex];
-		VDStringW title = entry.mDisplayName;
-		if (entry.mVariants.size() > 1) {
-			title += L" · ";
-			title += variant.mLabel;
-		}
-		if (!ATAndroid_PinGameShortcut(VDTextWToU8(variant.mPath).c_str(),
-			VDTextWToU8(title).c_str(), resume))
-			ATMobileUI_ShowInfoModal("Could not add shortcut", "Android did not receive the request.");
+	ImGui::End();
+
+	if (back) {
+		if (!selecting && entry.mVariants.size() > 1)
+			s_shortcutVariant.clear();
+		else
+			s_shortcutOpen = false;
 	}
-	if (resume || fresh || cancel || ImGui::IsKeyPressed(ImGuiKey_Escape, false)
-		|| ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false))
-		ImGui::CloseCurrentPopup();
-	ImGui::EndPopup();
+	if (!resume && !fresh)
+		return;
+	if (!ATGameMediaSourceAvailable(variant.mPath.c_str())) {
+		ATMobileUI_ShowInfoModal("Game file unavailable",
+			"Open the game from its current location before adding a shortcut.");
+		return;
+	}
+	VDStringW title = entry.mDisplayName;
+	if (entry.mVariants.size() > 1) {
+		title += L" · ";
+		title += variant.mLabel;
+	}
+	if (ATAndroid_PinGameShortcut(VDTextWToU8(variant.mPath).c_str(),
+		VDTextWToU8(title).c_str(), resume)) {
+		s_shortcutOpen = false;
+	} else {
+		ATMobileUI_ShowInfoModal("Could not add shortcut", "Android did not receive the request.");
+	}
 }
 #endif
 
@@ -132,6 +158,9 @@ void GameDetails_Open(int entryIndex) {
 	s_detailsEntry = entryIndex;
 	s_detailsPath = variants.front().mPath;
 	s_focusPlay = true;
+#ifdef __ANDROID__
+	s_shortcutOpen = false;
+#endif
 }
 
 int GameDetails_GetEntry() {
@@ -141,6 +170,9 @@ int GameDetails_GetEntry() {
 void GameDetails_Close() {
 	s_detailsEntry = -1;
 	s_detailsPath.clear();
+#ifdef __ANDROID__
+	s_shortcutOpen = false;
+#endif
 }
 
 void RenderGameDetails(ATSimulator &sim, ATUIState &uiState,
@@ -172,6 +204,12 @@ void RenderGameDetails(ATSimulator &sim, ATUIState &uiState,
 		cache->ProcessPending();
 
 	GameEntry &entry = entries[s_detailsEntry];
+#ifdef __ANDROID__
+	if (s_shortcutOpen && !entry.mVariants.empty()) {
+		RenderGameShortcut(entry, mobileState);
+		return;
+	}
+#endif
 	const GameMetadata &meta = entry.mMeta;
 
 	ImGuiIO &io = ImGui::GetIO();
@@ -367,10 +405,7 @@ void RenderGameDetails(ATSimulator &sim, ATUIState &uiState,
 			if (ATTouchButton("Choose variant", ImVec2(actionW, btnH),
 				ATTouchButtonStyle::Neutral, ICON_MD_LAYERS))
 			{
-				const int entryIdx = s_detailsEntry;
-				GameDetails_Close();
-				mobileState.currentScreen = ATMobileUIScreen::GameBrowser;
-				GameBrowser_ShowVariantPickerForBoot(entryIdx, true);
+				GameBrowser_ShowVariantPickerForBoot(s_detailsEntry, true);
 				ATTouchEndDragScroll();
 				ImGui::EndChild();
 				ImGui::End();
@@ -442,7 +477,10 @@ void RenderGameDetails(ATSimulator &sim, ATUIState &uiState,
 		}
 
 #ifdef __ANDROID__
-		RenderGameShortcut(entry, btnH);
+		if (ATTouchButton("Add to home screen##shortcut", ImVec2(-1, btnH))) {
+			s_shortcutVariant.clear();
+			s_shortcutOpen = true;
+		}
 #endif
 		ImGui::Dummy(ImVec2(0, dp(16.0f)));
 		ATTouchEndDragScroll();
@@ -479,8 +517,6 @@ void RenderGameDetails(ATSimulator &sim, ATUIState &uiState,
 		{
 			const int entryIdx = s_detailsEntry;
 			if (entry.mVariants.size() > 1) {
-				GameDetails_Close();
-				mobileState.currentScreen = ATMobileUIScreen::GameBrowser;
 				GameBrowser_ShowVariantPickerForBoot(entryIdx);
 			} else {
 				GameBrowser_LaunchEntry(sim, mobileState, (size_t)entryIdx, 0);

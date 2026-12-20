@@ -21,12 +21,17 @@
 //	  new entry that appears on the next frame.
 
 #include <stdafx.h>
+#include <SDL3/SDL_events.h>
 #include <imgui.h>
 #include <deque>
 #include <string>
 #include <utility>
 #include <algorithm>
 #include "ui_confirm_dialog.h"
+#include "ui/mobile/mobile_internal.h"
+#include "ui_mode.h"
+
+extern ATMobileUIState g_mobileState;
 
 namespace {
 
@@ -55,6 +60,13 @@ struct PendingConfirm {
 };
 
 std::deque<PendingConfirm> g_pending;
+
+void ResolveConfirmation(ATUIConfirmCallback PendingConfirm::*callback) {
+	auto action = std::move(g_pending.front().*callback);
+	g_pending.pop_front();
+	if (action)
+		action();
+}
 
 }  // namespace
 
@@ -111,10 +123,38 @@ void ATUIRenderConfirmDialogs() {
 	snprintf(popupId, sizeof(popupId), "%s##ATConfirm_%p",
 		pc.title.c_str(), (const void *)&pc);
 
+	const bool appearing = !pc.opened;
 	if (!pc.opened) {
 		ImGui::OpenPopup(popupId);
 		pc.opened    = true;
 		pc.focusInit = false;
+	}
+
+	if (ATUIIsGamingMode()) {
+		auto choice = pc.cancelled ? MobileDialogChoice::Cancel : MobileDialogChoice::None;
+		if (BeginMobileDialogScreen(g_mobileState, popupId, pc.title.c_str(), true)) {
+			if (!pc.cancelled) {
+				ATUIConfirmOptions options;
+				options.message = pc.message.c_str();
+				options.confirmLabel = pc.confirmLabel.c_str();
+				options.cancelLabel = pc.cancelLabel.c_str();
+				options.alternateLabel = pc.alternateLabel.empty() ? nullptr : pc.alternateLabel.c_str();
+				options.destructive = pc.destructive;
+				choice = RenderMobileDialogChoices(options, !appearing);
+			}
+			if (choice != MobileDialogChoice::None)
+				ImGui::CloseCurrentPopup();
+			ImGui::EndPopup();
+		} else if (!ImGui::IsPopupOpen(popupId)) {
+			choice = MobileDialogChoice::Cancel;
+		}
+		switch (choice) {
+			case MobileDialogChoice::Confirm: ResolveConfirmation(&PendingConfirm::onConfirm); break;
+			case MobileDialogChoice::Alternate: ResolveConfirmation(&PendingConfirm::onAlternate); break;
+			case MobileDialogChoice::Cancel: ResolveConfirmation(&PendingConfirm::onCancel); break;
+			case MobileDialogChoice::None: break;
+		}
+		return;
 	}
 
 	// Center on the main viewport every time the dialog appears.  Do
@@ -290,22 +330,10 @@ void ATUIRenderConfirmDialogs() {
 	if (!open && !decisionConfirm && !decisionAlternate)
 		decisionCancel = true;
 
-	if (decisionConfirm || decisionCancel || decisionAlternate) {
-		// Move the callbacks out of the entry before popping, so the
-		// front() reference is no longer needed when we mutate the
-		// deque, and so a callback that queues another confirmation
-		// doesn't observe a still-present "previous" entry.
-		ATUIConfirmCallback onConfirm = std::move(pc.onConfirm);
-		ATUIConfirmCallback onCancel  = std::move(pc.onCancel);
-		ATUIConfirmCallback onAlternate = std::move(pc.onAlternate);
-		g_pending.pop_front();
-
-		if (decisionConfirm) {
-			if (onConfirm) onConfirm();
-		} else if (decisionAlternate) {
-			if (onAlternate) onAlternate();
-		} else {
-			if (onCancel)  onCancel();
-		}
-	}
+	if (decisionConfirm)
+		ResolveConfirmation(&PendingConfirm::onConfirm);
+	else if (decisionAlternate)
+		ResolveConfirmation(&PendingConfirm::onAlternate);
+	else if (decisionCancel)
+		ResolveConfirmation(&PendingConfirm::onCancel);
 }
