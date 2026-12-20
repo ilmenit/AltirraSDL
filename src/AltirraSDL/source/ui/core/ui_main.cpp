@@ -2839,9 +2839,10 @@ void ATUIRenderFrame(ATSimulator &sim, VDVideoDisplaySDL3 &display,
 	}
 	extern void ATImGuiSDL3NewFrame(bool enabled);
 	extern ATMobileUIState g_mobileState;
+	const bool gamingUpdate = ATUIIsGamingMode() && ATNightlyOwnsInput();
 	ATImGuiSDL3NewFrame(ATUIIsGamingMode()
-		&& g_mobileState.currentScreen != ATMobileUIScreen::None);
-	if (ATNightlyStartupPending() && ATUIIsGamingMode())
+		&& (gamingUpdate || g_mobileState.currentScreen != ATMobileUIScreen::None));
+	if (gamingUpdate)
 		ATMobileUI_UpdateLayout(g_mobileState, backend->GetWindow());
 	ImGui::NewFrame();
 	const auto submitUI = [&] {
@@ -2852,7 +2853,7 @@ void ATUIRenderFrame(ATSimulator &sim, VDVideoDisplaySDL3 &display,
 			ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), backend->GetSDLRenderer());
 		ATTestModePostRender(sim, state);
 	};
-	if (ATNightlyStartupPending()) {
+	if (ATNightlyStartupPending() || gamingUpdate) {
 		ATNightlyRender(sim, state);
 		submitUI();
 		return;

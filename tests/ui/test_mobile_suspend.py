@@ -596,7 +596,7 @@ def test_nightly_prompt_precedes_library_and_checkpoint_restore(suspend_environm
     second = launch(executable)
     try:
         second.wait_frames(5)
-        assert second.find_item("Nightly Updates", "Later")
+        assert second.find_item("##NightlyUpdateScreen", "Later")
         state = second.query_state()["state"]
         assert not state["mobile"]["gameLoaded"]
         tick = state["sim"]["emulationTick"]
@@ -604,10 +604,10 @@ def test_nightly_prompt_precedes_library_and_checkpoint_restore(suspend_environm
         assert second.get_sim_state()["emulationTick"] == tick
         assert not second.find_item("##GameList", "##tile_0")
 
-        second.click("Nightly Updates", "Later")
+        second.click("##NightlyUpdateScreen", "Later")
         wait_for_game(second, 0x5A)
         second.wait_frames(5)
         assert second.query_state()["state"]["mobile"]["gameLoaded"]
-        assert not second.find_item("Nightly Updates", "Later")
+        assert not second.find_item("##NightlyUpdateScreen", "Later")
     finally:
         second.stop()
