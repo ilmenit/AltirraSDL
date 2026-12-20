@@ -298,6 +298,7 @@ public:
 	void ConsumeScanResults();
 
 	uint64_t GetLastScanTime() const { return mLastScanTime; }
+	uint64_t GetScanRevision() const { return mScanRevision; }
 
 private:
 	bool WriteCacheFile(const VDStringW &path) const;
@@ -333,6 +334,7 @@ private:
 	std::vector<CachedSourceInfo> mCachedSources;
 	GameLibrarySettings     mSettings;
 	uint64_t                mLastScanTime = 0;
+	uint64_t                mScanRevision = 0;
 
 	std::thread             mScanThread;
 	std::mutex              mScanMutex;

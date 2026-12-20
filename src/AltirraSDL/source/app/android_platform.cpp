@@ -32,6 +32,8 @@ std::atomic<bool> g_mediaIntentPending = false;
 std::atomic<int> g_nightlyInstallerResult = 0;
 std::mutex g_openedMediaMutex;
 std::deque<std::string> g_openedMedia;
+std::string g_shortcutPath;
+bool g_shortcutResume = false;
 
 bool		g_insetsValid   = false;
 ATSafeInsets	g_insets;
@@ -70,8 +72,7 @@ bool CheckAndClearException(JNIEnv *env, const char *where) {
 	return true;
 }
 
-// Fetch the SDL activity reference.  SDL3 returns a global ref owned by
-// SDL; we must not delete it.
+// Fetch the SDL activity as a JNI local reference.
 jobject GetActivity() {
 	return (jobject)SDL_GetAndroidActivity();
 }
@@ -585,6 +586,63 @@ bool ATAndroid_PollOpenedMedia(std::string& path) {
 	path = std::move(g_openedMedia.front());
 	g_openedMedia.pop_front();
 	return true;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_altirra_app_AltirraActivity_nativeQueueGameShortcut(
+	JNIEnv *env, jclass, jbyteArray bytes, jboolean resume)
+{
+	std::string path = ReadUTF8(env, bytes);
+	if (env->ExceptionCheck() || path.empty())
+		return;
+	std::lock_guard lock(g_openedMediaMutex);
+	g_shortcutPath = std::move(path);
+	g_shortcutResume = resume;
+}
+
+bool ATAndroid_HasGameShortcut() {
+	std::lock_guard lock(g_openedMediaMutex);
+	return !g_shortcutPath.empty();
+}
+
+bool ATAndroid_PollGameShortcut(std::string& path, bool& resume) {
+	std::lock_guard lock(g_openedMediaMutex);
+	if (g_shortcutPath.empty())
+		return false;
+	path.swap(g_shortcutPath);
+	g_shortcutPath.clear();
+	resume = g_shortcutResume;
+	return true;
+}
+
+bool ATAndroid_PinGameShortcut(const char *path, const char *title, bool resume) {
+	JNIEnv *env = GetEnv();
+	if (!env)
+		return false;
+	JLocal activity(env, GetActivity());
+	if (!activity)
+		return false;
+	JLocal activityClass(env, env->GetObjectClass(activity));
+	if (CheckAndClearException(env, "Shortcut activity class") || !activityClass)
+		return false;
+	const auto method = env->GetMethodID((jclass)activityClass.obj, "pinGameShortcut", "([B[BZ)V");
+	if (CheckAndClearException(env, "Shortcut method") || !method)
+		return false;
+
+	const auto pathSize = static_cast<jsize>(strlen(path));
+	const auto titleSize = static_cast<jsize>(strlen(title));
+	JLocal pathBytes(env, env->NewByteArray(pathSize));
+	if (CheckAndClearException(env, "Shortcut path") || !pathBytes)
+		return false;
+	JLocal titleBytes(env, env->NewByteArray(titleSize));
+	if (CheckAndClearException(env, "Shortcut title") || !titleBytes)
+		return false;
+	env->SetByteArrayRegion((jbyteArray)pathBytes.obj, 0, pathSize, (const jbyte*)path);
+	env->SetByteArrayRegion((jbyteArray)titleBytes.obj, 0, titleSize, (const jbyte*)title);
+	if (CheckAndClearException(env, "Shortcut data"))
+		return false;
+	env->CallVoidMethod(activity, method, pathBytes.obj, titleBytes.obj, (jboolean)resume);
+	return !CheckAndClearException(env, "Pin game shortcut");
 }
 
 extern "C" JNIEXPORT void JNICALL

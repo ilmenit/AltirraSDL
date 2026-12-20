@@ -265,7 +265,7 @@ void GameBrowser_ShowVariantPickerForSwap(int entryIdx,
 // Open the variant picker in normal boot mode.  Used by the Game
 // Details sheet, which closes itself first and hands control back to
 // the browser so the picker renders over its usual backdrop.
-void GameBrowser_ShowVariantPickerForBoot(int entryIdx);
+void GameBrowser_ShowVariantPickerForBoot(int entryIdx, bool alwaysAsk = false);
 bool GameBrowser_IsVariantPickerOpen();
 void GameBrowser_ContinueVariant(const VDStringW &path);
 VDStringA GameBrowser_CheckpointCaption(uint64 savedAt);

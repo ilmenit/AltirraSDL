@@ -4,7 +4,10 @@
 struct ATUIState;
 class ATSimulator;
 
-void ATNightlyStart(bool testMode);
+void ATNightlyStart(bool testMode, bool gateStartup, bool skipStartupCheck);
+bool ATNightlyStartupPending();
+void ATNightlyDeferStartup();
+void ATNightlyRenderSettings();
 void ATNightlyShow();
 void ATNightlyNoteInteraction();
 bool ATNightlyOwnsInput();

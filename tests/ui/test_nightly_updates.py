@@ -92,6 +92,22 @@ def test_later_closes_dialog_and_never_persists(start):
     assert '"Preference" = 1' in config.read_text()
 
 
+def test_stored_update_error_stays_visible_at_startup(start):
+    launch, config = start
+    status = config.parent / "updates" / "result.txt"
+    status.parent.mkdir()
+    status.write_text("The Nightly installer could not finish.\n")
+    with launch("gaming", COMMIT) as emu:
+        wait_for_item(emu, "Close")
+        emu.wait_frames(5)
+        assert emu.find_item("Nightly Updates", "Close")
+        assert not emu.find_item("##GameBrowser", "Boot Game")
+        emu.click("Nightly Updates", "Close")
+        emu.wait_frames(5)
+        assert not emu.find_item("Nightly Updates", "Close")
+        assert emu.find_item("##GameBrowser", "Boot Game")
+
+
 def test_gaming_update_with_controller(start):
     launch, config = start
     with launch("gaming", COMMIT) as emu:

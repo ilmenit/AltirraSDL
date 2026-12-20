@@ -1825,6 +1825,7 @@ void ATGameLibrary::ConsumeScanResults() {
 	MergePlayHistory(results, mEntries);
 	KeepUnavailableEntries(results);
 	mEntries = std::move(results);
+	++mScanRevision;
 	mLastScanTime = (uint64_t)std::time(nullptr);
 
 	// Update cached source info

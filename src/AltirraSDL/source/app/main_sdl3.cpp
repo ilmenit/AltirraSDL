@@ -2906,10 +2906,18 @@ int main(int argc, char *argv[]) {
 	bool cmdLineHadBootImage = ATProcessCommandLineSDL3(argc, argv);
 #ifdef __ANDROID__
 	const bool androidLaunchMedia = ATAndroid_TakeMediaIntent();
+	const bool androidLaunchShortcut = ATAndroid_HasGameShortcut();
 #else
 	constexpr bool androidLaunchMedia = false;
+	constexpr bool androidLaunchShortcut = false;
 #endif
-	if (cmdLineHadBootImage || androidLaunchMedia)
+	const bool explicitLaunch = cmdLineHadBootImage || androidLaunchMedia || androidLaunchShortcut;
+#ifdef __EMSCRIPTEN__
+	constexpr bool gateNightlyStartup = false;
+#else
+	const bool gateNightlyStartup = !explicitLaunch;
+#endif
+	if (explicitLaunch)
 		ATNightlyNoteInteraction();
 	if (cmdLineHadBootImage && ATUIIsGamingMode()) {
 		// Command line booted a game (--run, --cart, --disk, --tape).
@@ -2928,20 +2936,18 @@ int main(int argc, char *argv[]) {
 	}
 	if (!cmdLineHadBootImage) {
 		if (ATUIIsGamingMode()) {
-			GameBrowser_Init();
 			g_mobileState.currentScreen = ATMobileUIScreen::GameBrowser;
 			g_mobileState.gameLoaded = false;
 			g_sim.Pause();
 			g_sim.ColdReset();
 		} else {
 			g_sim.ColdReset();
-			g_sim.Resume();
+			if (gateNightlyStartup)
+				g_sim.Pause();
+			else
+				g_sim.Resume();
 		}
 	}
-
-	// Fork extension: optional "Start FujiNet when AltirraSDL starts".
-	// A program named on the command line always takes precedence.
-	ATUIFujiNetLaunchStartup(cmdLineHadBootImage || androidLaunchMedia);
 
 	// Auto-show setup wizard on first run (matches Windows uicommandline.cpp:824-840).
 	// Skip if: already shown before, command line had arguments, or registry had data
@@ -3013,13 +3019,27 @@ int main(int argc, char *argv[]) {
 		ATMobileUI_ApplyPerformancePreset(g_mobileState);
 	}
 
-	if (ATUIIsGamingMode() && !cmdLineHadBootImage && !androidLaunchMedia
-		&& ATMobileUI_RestoreSuspendState(g_sim, g_mobileState, nightlyRestart)) {
-		SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-			"Altirra: restored previous session from checkpoint");
-	}
-
-	ATNightlyStart(g_testModeEnabled);
+	const auto finishStartup = [explicitLaunch, nightlyRestart, gateNightlyStartup] {
+		bool launchRequested = explicitLaunch;
+#ifdef __ANDROID__
+		launchRequested |= ATAndroid_HasGameShortcut();
+#endif
+		const bool gaming = ATUIIsGamingMode();
+		if (gaming)
+			GameBrowser_Init();
+		else if (gateNightlyStartup)
+			g_sim.Resume();
+		ATUIFujiNetLaunchStartup(launchRequested);
+		if (gaming && !launchRequested
+			&& ATMobileUI_RestoreSuspendState(g_sim, g_mobileState, nightlyRestart)) {
+			SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+				"Altirra: restored previous session from checkpoint");
+		}
+	};
+	ATNightlyStart(g_testModeEnabled, gateNightlyStartup, androidLaunchShortcut);
+	static bool waitForStartup = ATNightlyStartupPending();
+	if (!waitForStartup)
+		finishStartup();
 
 	// Present once immediately so compositors show the window.
 	RenderAndPresent();
@@ -3088,7 +3108,7 @@ int main(int argc, char *argv[]) {
 		return false;
 	});
 #endif
-	auto tickBody = []() {
+	auto tickBody = [finishStartup]() {
 		ATMacAutoreleasePool tickAutoreleasePool;
 
 		static bool wasTrackingNativeMenu = false;
@@ -3133,6 +3153,22 @@ int main(int argc, char *argv[]) {
 
 		// Process test mode commands from external agent (no-op if not in test mode)
 		ATTestModePollCommands(g_sim, g_uiState);
+
+		if (waitForStartup) {
+#ifdef __ANDROID__
+			if (ATAndroid_HasGameShortcut())
+				ATNightlyDeferStartup();
+#endif
+			if (ATNightlyStartupPending()) {
+				RenderAndPresent();
+#ifndef __EMSCRIPTEN__
+				SDL_Delay(g_appSuspended ? 100 : 16);
+#endif
+				return;
+			}
+			waitForStartup = false;
+			finishStartup();
+		}
 
 #ifdef ALTIRRA_BRIDGE_ENABLED
 		// Process AltirraBridge commands from external scripting clients
@@ -3201,6 +3237,28 @@ int main(int argc, char *argv[]) {
 			if (ATAndroid_TakeMediaIntent())
 				ATNightlyNoteInteraction();
 			std::string path;
+			bool resume = false;
+			if (ATAndroid_PollGameShortcut(path, resume)) {
+				ATNightlyNoteInteraction();
+				const VDStringW game = VDTextU8ToW(path.c_str(), -1);
+#ifdef ALTIRRA_NETPLAY_ENABLED
+				if (ATNetplayGlue::IsSessionEngaged()) {
+					ATTouchPushToast("End the Online Play session to open another game.",
+						ATTouchToastSeverity::Warning);
+				} else
+#endif
+				if (!ATGameMediaSourceAvailable(game.c_str())) {
+					ATMobileUI_ShowInfoModal("Game file unavailable",
+						"Open the game from its new location and add a new shortcut.");
+				} else if (resume && ATMobileUI_HasCheckpoint(game)) {
+					GameBrowser_ContinueVariant(game);
+				} else {
+					auto *library = GetGameLibrary();
+					const int entry = library ? library->FindEntryByVariantPath(game) : -1;
+					ATUIBootWithProfile(path.c_str(), entry >= 0
+						? library->GetEntries()[entry].mLaunchProfileId : kATProfileId_Invalid);
+				}
+			}
 			if (ATAndroid_PollOpenedMedia(path)) {
 #ifdef ALTIRRA_NETPLAY_ENABLED
 				if (ATNetplayGlue::IsSessionEngaged()) {

@@ -2842,6 +2842,19 @@ void ATUIRenderFrame(ATSimulator &sim, VDVideoDisplaySDL3 &display,
 	ATImGuiSDL3NewFrame(ATUIIsGamingMode()
 		&& g_mobileState.currentScreen != ATMobileUIScreen::None);
 	ImGui::NewFrame();
+	const auto submitUI = [&] {
+		ImGui::Render();
+		if (s_usingGLBackend)
+			ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+		else
+			ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), backend->GetSDLRenderer());
+		ATTestModePostRender(sim, state);
+	};
+	if (ATNightlyStartupPending()) {
+		ATNightlyRender(sim, state);
+		submitUI();
+		return;
+	}
 
 	// Drain background game-library scan results once per frame so
 	// `IsScanning()` flips back to false anywhere in the UI as soon as
@@ -3204,15 +3217,7 @@ void ATUIRenderFrame(ATSimulator &sim, VDVideoDisplaySDL3 &display,
 	ATTouchRenderToasts();
 
 	ATInputSDL3_UpdatePointer(window);
-	ImGui::Render();
-	if (s_usingGLBackend) {
-		ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
-	} else {
-		ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), backend->GetSDLRenderer());
-	}
-
-	// Process test mode pending actions (click state machine, deferred responses)
-	ATTestModePostRender(sim, state);
+	submitUI();
 
 	// Save Frame / Copy Frame — readback after rendering, before present
 	{
