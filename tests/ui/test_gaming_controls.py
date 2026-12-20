@@ -198,6 +198,9 @@ def test_failed_library_boot_does_not_count_as_played(emu, tmp_path):
     emu.click("##gamePreview_", "Play##preview")
     emu.wait_frames(10)
     assert not mobile(emu)["gameLoaded"]
+    assert emu.find_item("##MobileInfo", "OK")
+    emu.click("##MobileInfo", "OK")
+    emu.wait_frames(4)
     assert pane(emu, "##GameBrowser")
     cache = json.loads((profile / "gamelibrary.json").read_text())
     entry = next(e for e in cache["games"]

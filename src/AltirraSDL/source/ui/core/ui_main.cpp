@@ -76,6 +76,7 @@ extern void GameBrowser_OnBootedGame(const VDStringW &variantPath);
 #include "../dialogs/ui_library_url.h"
 #include "ui_main_internal.h"
 #include "ui_mobile.h"
+#include "ui/mobile/mobile_internal.h"
 #include "ui_mode.h"
 #include "ui_debugger.h"
 #include "ui_textselection.h"
@@ -2840,9 +2841,11 @@ void ATUIRenderFrame(ATSimulator &sim, VDVideoDisplaySDL3 &display,
 	extern void ATImGuiSDL3NewFrame(bool enabled);
 	extern ATMobileUIState g_mobileState;
 	const bool gamingUpdate = ATUIIsGamingMode() && ATNightlyOwnsInput();
+	const bool gamingConfirm = ATUIIsGamingMode() && ATUIIsConfirmDialogActive();
 	ATImGuiSDL3NewFrame(ATUIIsGamingMode()
-		&& (gamingUpdate || g_mobileState.currentScreen != ATMobileUIScreen::None));
-	if (gamingUpdate)
+		&& (gamingUpdate || gamingConfirm || ATMobileUI_HasDialog()
+			|| g_mobileState.currentScreen != ATMobileUIScreen::None));
+	if (gamingUpdate || gamingConfirm)
 		ATMobileUI_UpdateLayout(g_mobileState, backend->GetWindow());
 	ImGui::NewFrame();
 	const auto submitUI = [&] {
@@ -2855,6 +2858,11 @@ void ATUIRenderFrame(ATSimulator &sim, VDVideoDisplaySDL3 &display,
 	};
 	if (ATNightlyStartupPending() || gamingUpdate) {
 		ATNightlyRender(sim, state);
+		submitUI();
+		return;
+	}
+	if (gamingConfirm) {
+		ATUIRenderConfirmDialogs();
 		submitUI();
 		return;
 	}
@@ -3112,7 +3120,8 @@ void ATUIRenderFrame(ATSimulator &sim, VDVideoDisplaySDL3 &display,
 	}
 
 	// HUD overlay (drive LEDs, status, FPS, pause, errors)
-	ATUIRenderHUDOverlay();
+	if (!ATUIIsGamingMode() || !MobileDialogRenderedThisFrame())
+		ATUIRenderHUDOverlay();
 
 	// Fullscreen entry notification (fading hint)
 	ATUIRenderFullscreenNotification();

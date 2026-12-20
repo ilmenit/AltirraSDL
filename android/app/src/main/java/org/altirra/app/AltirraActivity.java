@@ -86,6 +86,7 @@ public class AltirraActivity extends SDLActivity {
         AltirraLauncherActivity.installCrashHandler(getApplicationContext());
         Intent launch = getIntent();
         launchShortcut = getGameShortcut(launch);
+        boolean missingShortcut = isGameShortcutIntent(launch) && launchShortcut == null;
         Uri media = getMediaUri(launch);
         hasLaunchMedia = media != null;
         if (launch != null && launch.getData() != null) {
@@ -96,6 +97,9 @@ public class AltirraActivity extends SDLActivity {
             setIntent(sdlLaunch);
         }
         super.onCreate(state);
+        if (missingShortcut) {
+            showMissingGameShortcut();
+        }
         if (hasLaunchMedia && !mBrokenLibraries) {
             openMedia(media, launch.getFlags());
         }
@@ -109,6 +113,10 @@ public class AltirraActivity extends SDLActivity {
             shortcut.queue();
             return;
         }
+        if (isGameShortcutIntent(intent)) {
+            showMissingGameShortcut();
+            return;
+        }
         Uri media = getMediaUri(intent);
         if (media != null && !mBrokenLibraries) {
             nativeNoteMediaIntent();
@@ -120,9 +128,18 @@ public class AltirraActivity extends SDLActivity {
         return getSharedPreferences("game_shortcuts", MODE_PRIVATE);
     }
 
+    private static boolean isGameShortcutIntent(Intent intent) {
+        return intent != null && ACTION_GAME_SHORTCUT.equals(intent.getAction())
+                && (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0;
+    }
+
+    private void showMissingGameShortcut() {
+        Toast.makeText(this, "Open the game in Altirra and add a new shortcut.",
+                Toast.LENGTH_LONG).show();
+    }
+
     private GameShortcut getGameShortcut(Intent intent) {
-        if (intent == null || !ACTION_GAME_SHORTCUT.equals(intent.getAction())
-                || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) {
+        if (!isGameShortcutIntent(intent)) {
             return null;
         }
         try {

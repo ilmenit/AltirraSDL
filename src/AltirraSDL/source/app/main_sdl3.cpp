@@ -93,6 +93,7 @@ extern "C" bool ATWasmBrokerIsActive();
 #include "ui_mobile.h"
 #include "mobile_gamepad.h"
 #include "mobile_internal.h"
+#include "ui_confirm_dialog.h"
 #include "../ui/gamelibrary/game_library.h"
 #include "ui_mode.h"
 #include "options.h"
@@ -533,7 +534,8 @@ static bool SDLCALL QueueAndroidLifecycleEvent(void *, SDL_Event *event) {
 static void HandleEvents() {
 	static bool recoveryOwnedInput = false;
 	const bool recoveryActive = ATDisplayRecovery::Active() || ATDisplayAdvisor::Active()
-		|| ATNightlyOwnsInput();
+		|| ATNightlyOwnsInput() || (ATUIIsGamingMode()
+			&& (ATMobileUI_HasDialog() || ATUIIsConfirmDialogActive()));
 	if (recoveryActive && !recoveryOwnedInput)
 		ReleaseEmulatorInputsForUI();
 	recoveryOwnedInput = recoveryActive;
@@ -1525,6 +1527,34 @@ static void SyncScreenFXToBackend() {
 }
 
 static int s_diagFrameCount = 0;
+
+#ifdef __ANDROID__
+static void OpenAndroidGameShortcut() {
+	std::string path;
+	bool resume = false;
+	if (ATAndroid_PollGameShortcut(path, resume)) {
+		ATNightlyNoteInteraction();
+		const VDStringW game = VDTextU8ToW(path.c_str(), -1);
+#ifdef ALTIRRA_NETPLAY_ENABLED
+		if (ATNetplayGlue::IsSessionEngaged()) {
+			ATTouchPushToast("End the Online Play session to open another game.",
+				ATTouchToastSeverity::Warning);
+		} else
+#endif
+		if (!ATGameMediaSourceAvailable(game.c_str())) {
+			ATMobileUI_ShowInfoModal("Game file unavailable",
+				"Open the game from its new location and add a new shortcut.");
+		} else if (resume && ATMobileUI_HasCheckpoint(game)) {
+			GameBrowser_ContinueVariant(game);
+		} else {
+			auto *library = GetGameLibrary();
+			const int entry = library ? library->FindEntryByVariantPath(game) : -1;
+			ATUIBootWithProfile(path.c_str(), entry >= 0
+				? library->GetEntries()[entry].mLaunchProfileId : kATProfileId_Invalid);
+		}
+	}
+}
+#endif
 
 static void RenderAndPresent() {
 	// Lifecycle guard: on Android the EGL surface is destroyed while the
@@ -3041,6 +3071,13 @@ int main(int argc, char *argv[]) {
 	if (!waitForStartup)
 		finishStartup();
 
+#ifdef __ANDROID__
+	if (androidLaunchShortcut) {
+		OpenAndroidGameShortcut();
+		ATUIPollDeferredActions();
+	}
+#endif
+
 	// Present once immediately so compositors show the window.
 	RenderAndPresent();
 
@@ -3237,28 +3274,7 @@ int main(int argc, char *argv[]) {
 			if (ATAndroid_TakeMediaIntent())
 				ATNightlyNoteInteraction();
 			std::string path;
-			bool resume = false;
-			if (ATAndroid_PollGameShortcut(path, resume)) {
-				ATNightlyNoteInteraction();
-				const VDStringW game = VDTextU8ToW(path.c_str(), -1);
-#ifdef ALTIRRA_NETPLAY_ENABLED
-				if (ATNetplayGlue::IsSessionEngaged()) {
-					ATTouchPushToast("End the Online Play session to open another game.",
-						ATTouchToastSeverity::Warning);
-				} else
-#endif
-				if (!ATGameMediaSourceAvailable(game.c_str())) {
-					ATMobileUI_ShowInfoModal("Game file unavailable",
-						"Open the game from its new location and add a new shortcut.");
-				} else if (resume && ATMobileUI_HasCheckpoint(game)) {
-					GameBrowser_ContinueVariant(game);
-				} else {
-					auto *library = GetGameLibrary();
-					const int entry = library ? library->FindEntryByVariantPath(game) : -1;
-					ATUIBootWithProfile(path.c_str(), entry >= 0
-						? library->GetEntries()[entry].mLaunchProfileId : kATProfileId_Invalid);
-				}
-			}
+			OpenAndroidGameShortcut();
 			if (ATAndroid_PollOpenedMedia(path)) {
 #ifdef ALTIRRA_NETPLAY_ENABLED
 				if (ATNetplayGlue::IsSessionEngaged()) {

@@ -720,6 +720,7 @@ static void RenderLetterPickerModal(ImGuiIO &io,
 static bool s_variantPickerOpen = false;
 
 static size_t s_variantPickerEntry = 0;
+static uint64_t s_variantPickerRevision = 0;
 static bool s_variantPickerAsk = false;
 // When set, the picker is in "swap" mode: tapping a variant hands the
 // path to the callback instead of booting it.  Used by the Disk
@@ -839,6 +840,7 @@ static void OpenGame(size_t entryIndex, int variantIndex) {
 
 static void ShowVariantPicker(size_t entryIndex, bool alwaysAsk = false) {
 	s_variantPickerEntry = entryIndex;
+	s_variantPickerRevision = s_gameLibrary->GetScanRevision();
 	s_variantPickerOpen = true;
 	s_variantPickerAsk = alwaysAsk;
 	s_variantPickerSwapCb = nullptr;  // boot mode
@@ -1069,196 +1071,94 @@ void GameBrowser_ShowVariantPickerForSwap(int entryIdx,
 	if ((size_t)entryIdx >= entries.size())
 		return;
 	s_variantPickerEntry = (size_t)entryIdx;
+	s_variantPickerRevision = s_gameLibrary->GetScanRevision();
 	s_variantPickerSwapCb = std::move(onPick);
 	s_variantPickerOpen = true;
 }
 
-// Forward decl — the picker renderer lives below.
-static void RenderVariantPicker(ATSimulator &sim,
-	ATMobileUIState &mobileState);
-
-void GameBrowser_RenderOverlays(ATSimulator &sim,
-	ATMobileUIState &mobileState)
-{
-	// Variant picker can be opened from the Game Browser (boot mode)
-	// or the Disk Drives "Select" button (swap mode).  Render from
-	// the top-level dispatcher so both flows work regardless of the
-	// currently-active screen.
-	RenderVariantPicker(sim, mobileState);
-}
-
-static void RenderVariantPicker(ATSimulator &sim, ATMobileUIState &mobileState) {
-	// Latch: when the bool flips false → true, kick the popup open.
-	// Same pattern as desktop ui_disk.cpp:RenderDiskVariantPopup —
-	// keeps the public API (s_variantPickerOpen + Show*ForSwap)
-	// untouched while routing the actual rendering through ImGui's
-	// modal-popup machinery.  The modal blocks input behind it so
-	// the picker cannot bleed onto the next screen if the user
-	// cancels by tapping a UI element underneath.
-	static bool prevOpen = false;
-	const char *kPopupId = "##MobileVariantPicker";
-
+void GameBrowser_RenderOverlays(ATSimulator &, ATMobileUIState &mobileState) {
 	if (!s_variantPickerOpen || !s_gameLibrary
+		|| s_variantPickerRevision != s_gameLibrary->GetScanRevision()
 		|| s_variantPickerEntry >= s_gameLibrary->GetEntries().size()) {
-		// A rescan or external picker cancellation can invalidate the
-		// entry while its ImGui popup is still open.
-		if (prevOpen && ImGui::BeginPopupModal(kPopupId)) {
-			ImGui::CloseCurrentPopup();
-			ImGui::EndPopup();
-		}
 		s_variantPickerOpen = false;
 		s_variantPickerSwapCb = nullptr;
-		prevOpen = ImGui::IsPopupOpen(kPopupId);
 		return;
 	}
 
-	auto &entries = s_gameLibrary->GetEntries();
-
-	if (!prevOpen) {
-		ImGui::OpenPopup(kPopupId);
-		prevOpen = true;
-	}
-
-	auto &entry = entries[s_variantPickerEntry];
-	VDStringA titleU8 = VDTextWToU8(entry.mDisplayName);
-
-	ImGui::SetNextWindowSize(ImVec2(dp(360.0f), 0),
-		ImGuiCond_Appearing);
-	ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(),
-		ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-
-	bool keepOpen = true;
-	ImGuiWindowFlags flags = ImGuiWindowFlags_NoResize
-		| ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse
-		| ImGuiWindowFlags_NoSavedSettings
-		| ImGuiWindowFlags_AlwaysAutoResize;
-
-	if (ImGui::BeginPopupModal(kPopupId, &keepOpen, flags)) {
-		bool popupClosed = false;
-		auto closePopup = [&]() {
-			s_variantPickerOpen = false;
-			s_variantPickerSwapCb = nullptr;
-			prevOpen = false;
-			popupClosed = true;
-			ImGui::CloseCurrentPopup();
-		};
-
-		if (!s_confirmActive && !s_infoModalOpen) {
-			bool back = ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false);
-			if (!ImGui::IsAnyItemActive()) {
-				back = back
-					|| ImGui::IsKeyPressed(ImGuiKey_Escape, false)
-					|| ImGui::IsKeyPressed(ImGuiKey_Backspace, false);
-			}
-			if (back)
-				closePopup();
-		}
-
-		if (!popupClosed) {
-			// Render the entry name as the body header — the popup ID is
-			// hidden ("##..."), so we draw the human-readable title here.
-			ImGui::SetWindowFontScale(1.1f);
-			ImGui::TextUnformatted(titleU8.c_str());
-			ImGui::SetWindowFontScale(1.0f);
-			ImGui::Separator();
-			ImGui::Spacing();
-
-			float btnH = dp(48.0f);
+	const auto &entry = s_gameLibrary->GetEntries()[s_variantPickerEntry];
+	const auto title = VDTextWToU8(entry.mDisplayName);
+	const float buttonH = dp(48.0f);
+	int selected = -1;
+	bool resume = false;
+	bool cancel = false;
+	if (BeginMobileDialogScreen(mobileState, "##MobileVariantPicker", title.c_str())) {
+		const bool appearing = ImGui::IsWindowAppearing();
+		cancel = !appearing && MobileDialogBackPressed();
+		if (ImGui::BeginChild("##variants",
+			ImVec2(0, -buttonH - ImGui::GetStyle().ItemSpacing.y),
+			ImGuiChildFlags_NavFlattened)) {
+			ATTouchDragScroll();
 			for (int i = 0; i < (int)entry.mVariants.size(); ++i) {
-				const auto &var = entry.mVariants[i];
-				VDStringA labelU8 = VDTextWToU8(var.mLabel);
-
-				char sizeStr[32];
-				if (var.mFileSize >= 1024 * 1024)
-					snprintf(sizeStr, sizeof(sizeStr), "%.1f MB",
-						var.mFileSize / (1024.0 * 1024.0));
-				else if (var.mFileSize >= 1024)
-					snprintf(sizeStr, sizeof(sizeStr), "%d KB",
-						(int)(var.mFileSize / 1024));
+				const auto &variant = entry.mVariants[i];
+				const auto label = VDTextWToU8(variant.mLabel);
+				ImGui::PushID(i);
+				ImGui::TextWrapped("%s", label.c_str());
+				char size[32];
+				if (variant.mFileSize >= 1024 * 1024)
+					snprintf(size, sizeof(size), "%.1f MB", variant.mFileSize / (1024.0 * 1024.0));
+				else if (variant.mFileSize >= 1024)
+					snprintf(size, sizeof(size), "%llu KB", (unsigned long long)(variant.mFileSize / 1024));
 				else
-					snprintf(sizeStr, sizeof(sizeStr), "%d B",
-						(int)var.mFileSize);
-
-				char btnLabel[256];
-				snprintf(btnLabel, sizeof(btnLabel), "%s    %s##var%d",
-					labelU8.c_str(), sizeStr, i);
-
-				ImU32 color = MediaTypeColor(var.mType);
-				ImVec2 cursor = ImGui::GetCursorScreenPos();
-				ImGui::GetWindowDrawList()->AddRectFilled(
-					cursor, ImVec2(cursor.x + dp(4.0f), cursor.y + btnH),
-					color);
-				ImGui::SetCursorPosX(ImGui::GetCursorPosX() + dp(12.0f));
-
+					snprintf(size, sizeof(size), "%llu B", (unsigned long long)variant.mFileSize);
+				ATTouchMutedText(size);
 				uint64 savedAt = 0;
 				const bool canContinue = !s_variantPickerSwapCb && !s_pickerMode
-					&& (s_variantPickerAsk
-						|| mobileState.gameLaunch == ATMobileUIState::GameLaunch::Ask)
-					&& ATMobileUI_HasCheckpoint(var.mPath, &savedAt);
+					&& (s_variantPickerAsk || mobileState.gameLaunch == ATMobileUIState::GameLaunch::Ask)
+					&& ATMobileUI_HasCheckpoint(variant.mPath, &savedAt);
+				if (canContinue && savedAt)
+					ATTouchMutedText(GameBrowser_CheckpointCaption(savedAt).c_str());
+				if (appearing && i == 0)
+					ImGui::SetKeyboardFocusHere();
 				if (canContinue) {
-					ImGui::TextUnformatted(labelU8.c_str());
-					ImGui::PushID(i);
 					const float width = (ImGui::GetContentRegionAvail().x
-						- ImGui::GetStyle().ItemSpacing.x) * 0.5f;
-					if (ATTouchButton("Continue", ImVec2(width, btnH),
-						ATTouchButtonStyle::Accent)) {
-						GameBrowser_ContinueVariant(var.mPath);
-						closePopup();
+						- ImGui::GetStyle().ItemSpacing.x) * .5f;
+					if (ATTouchButton("Continue", ImVec2(width, buttonH), ATTouchButtonStyle::Accent)) {
+						selected = i;
+						resume = true;
 					}
-					if (i == 0)
-						ImGui::SetItemDefaultFocus();
 					ImGui::SameLine();
-					if (ATTouchButton("Start fresh", ImVec2(-1, btnH))) {
-						LaunchGame(s_variantPickerEntry, i);
-						closePopup();
-					}
-					ImGui::PopID();
-					if (savedAt)
-						ATTouchMutedText(GameBrowser_CheckpointCaption(savedAt).c_str());
-				} else if (ATTouchButton(btnLabel, ImVec2(-1, btnH))) {
-					if (s_variantPickerSwapCb) {
-						// Swap mode — hand the variant path to the caller
-						// (Disk Drives "Select" button) and close.  We copy
-						// the callback locally because LoadDisk may trigger
-						// UI state changes that invalidate the static.
-						auto cb = std::move(s_variantPickerSwapCb);
-						VDStringW path = var.mPath;
-						closePopup();
-						cb(path);
-					} else {
-						OpenGame(
-							s_variantPickerEntry, i);
-						closePopup();
-					}
+					if (ATTouchButton("Start fresh", ImVec2(-1, buttonH)))
+						selected = i;
+				} else if (ATTouchButton(s_variantPickerSwapCb || s_pickerMode ? "Select" : "Play",
+					ImVec2(-1, buttonH))) {
+					selected = i;
 				}
-				if (i == 0 && !canContinue)
-					ImGui::SetItemDefaultFocus();
-				if (popupClosed)
-					break;
-			}
-
-			if (!popupClosed) {
 				ImGui::Spacing();
-				if (ATTouchButton("Cancel", ImVec2(-1, dp(40.0f)),
-					ATTouchButtonStyle::Subtle))
-				{
-					closePopup();
-				}
+				ImGui::PopID();
 			}
+			ATTouchEndDragScroll();
 		}
-
-		ImGui::EndPopup();
+		ImGui::EndChild();
+		cancel |= ATTouchButton("Cancel", ImVec2(-1, buttonH));
 	}
+	ImGui::End();
 
-	// keepOpen flips false when the user clicks the X in the popup
-	// titlebar; ImGui has already closed the popup internally, so
-	// just sync our tracking flags + drop any pending swap callback.
-	// IsPopupOpen catches the ESC dismiss path which BeginPopupModal
-	// also handles internally without touching keepOpen.
-	if (!keepOpen || !ImGui::IsPopupOpen(kPopupId)) {
-		s_variantPickerOpen = false;
-		s_variantPickerSwapCb = nullptr;
-		prevOpen = false;
+	if (!cancel && selected < 0)
+		return;
+	s_variantPickerOpen = false;
+	auto swap = std::move(s_variantPickerSwapCb);
+	if (cancel)
+		return;
+	if (swap) {
+		const VDStringW path = entry.mVariants[selected].mPath;
+		swap(path);
+	} else if (resume) {
+		GameBrowser_ContinueVariant(entry.mVariants[selected].mPath);
+	} else if (!s_pickerMode && (s_variantPickerAsk
+		|| mobileState.gameLaunch == ATMobileUIState::GameLaunch::Ask)) {
+		LaunchGame(s_variantPickerEntry, selected);
+	} else {
+		OpenGame(s_variantPickerEntry, selected);
 	}
 }
 

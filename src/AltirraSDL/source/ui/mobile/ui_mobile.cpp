@@ -417,8 +417,12 @@ const char *s_confirmAlternateLabel = nullptr;
 bool      s_confirmActive = false;
 int       s_confirmOpenedFrame = -1;
 
+bool ATMobileUI_HasDialog() {
+	return s_confirmActive || s_infoModalOpen;
+}
+
 bool MobileDialogOwnsInput() {
-	return s_confirmActive || s_infoModalOpen || ATUIIsConfirmDialogActive()
+	return ATMobileUI_HasDialog() || ATUIIsConfirmDialogActive()
 		|| ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
 }
 
@@ -1047,6 +1051,14 @@ void ATMobileUI_Render(ATSimulator &sim, ATUIState &uiState,
 	if (ATNetplayUI_IsActive()) uiOwns = true;
 #endif
 	ATMobileGamepad_SetUIOwning(uiOwns);
+	if (ATMobileUI_HasDialog()) {
+		RenderMobileModalSheet(mobileState);
+		return;
+	}
+	if (GameBrowser_IsVariantPickerOpen()) {
+		GameBrowser_RenderOverlays(sim, mobileState);
+		return;
+	}
 
 #ifdef ALTIRRA_NETPLAY_ENABLED
 	// Netplay overlay renders on top of any mobile screen when active.
@@ -1150,7 +1162,8 @@ void ATMobileUI_Render(ATSimulator &sim, ATUIState &uiState,
 	// Global overlays: variant picker can be opened from both the
 	// Game Browser (boot mode) and the Disk Drives "Select" button
 	// (swap mode), so it has to render on every screen.
-	GameBrowser_RenderOverlays(sim, mobileState);
+	if (!ATMobileUI_HasDialog())
+		GameBrowser_RenderOverlays(sim, mobileState);
 
 	// Global mobile dialog sheet — implementation in mobile_dialogs.cpp.
 	RenderMobileModalSheet(mobileState);
