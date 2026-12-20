@@ -96,6 +96,8 @@ static void LoadMobileConfig(ATMobileUIState &mobileState) {
 	mobileState.layoutConfig.hapticEnabled = key.getBool("HapticEnabled", true);
 	mobileState.autoSaveOnSuspend   = key.getBool("AutoSaveOnSuspend", true);
 	mobileState.autoSaveOnGameSwitch = key.getBool("AutoSaveOnGameSwitch", true);
+	mobileState.gameLaunch = static_cast<ATMobileUIState::GameLaunch>(
+		key.getEnumInt("GameLaunch", 3, 0));
 	mobileState.saveStateOnExit     = key.getBool("SaveStateOnExit", false);
 	mobileState.autoRestoreOnStart  = key.getBool("AutoRestoreOnStart",
 		key.getBool("FirstRunComplete", false));
@@ -136,6 +138,7 @@ void SaveMobileConfig(const ATMobileUIState &mobileState) {  // shared via mobil
 		key.setBool("HapticEnabled", mobileState.layoutConfig.hapticEnabled);
 		key.setBool("AutoSaveOnSuspend",  mobileState.autoSaveOnSuspend);
 		key.setBool("AutoSaveOnGameSwitch", mobileState.autoSaveOnGameSwitch);
+		key.setInt("GameLaunch", static_cast<int>(mobileState.gameLaunch));
 		key.setBool("SaveStateOnExit",    mobileState.saveStateOnExit);
 		key.setBool("AutoRestoreOnStart", mobileState.autoRestoreOnStart);
 		key.setBool("FxScanlines",      mobileState.fxScanlines);

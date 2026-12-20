@@ -36,6 +36,9 @@ int ATAndroid_TakeNightlyInstallerResult();
 // Take the next file imported by Android's Open With on the emulator thread.
 // A failed cold launch has an empty path so normal session restore can run.
 bool ATAndroid_PollOpenedMedia(std::string& path);
+bool ATAndroid_HasGameShortcut();
+bool ATAndroid_PollGameShortcut(std::string& path, bool& resume);
+bool ATAndroid_PinGameShortcut(const char *path, const char *title, bool resume);
 #endif
 
 // Returns the current system UI insets in pixels.  Cheap to call every

@@ -68,6 +68,7 @@ extern "C" void ATWasmDrainPendingGamePackSources();
 static ATGameLibrary *s_gameLibrary = nullptr;
 static GameArtCache *s_artCache = nullptr;
 static bool s_needsRefresh = true;
+static uint64_t s_scanRevision = 0;
 static VDStringW s_currentGameVariantPath;
 static VDStringA s_searchFilter;
 static bool s_searchActive = false;
@@ -188,6 +189,7 @@ void GameBrowser_Init() {
 		}
 	}
 	s_needsRefresh = true;
+	s_scanRevision = s_gameLibrary ? s_gameLibrary->GetScanRevision() : 0;
 
 	// WASM only: drain any GamePack source paths queued by JS before
 	// the library existed.  ATWasmRegisterGamePackSource(), called from
@@ -718,6 +720,7 @@ static void RenderLetterPickerModal(ImGuiIO &io,
 static bool s_variantPickerOpen = false;
 
 static size_t s_variantPickerEntry = 0;
+static bool s_variantPickerAsk = false;
 // When set, the picker is in "swap" mode: tapping a variant hands the
 // path to the callback instead of booting it.  Used by the Disk
 // Drives "Select" button to LoadDisk() without resetting the session.
@@ -822,19 +825,33 @@ static void LaunchGame(size_t entryIndex, int variantIndex)
 	s_variantPickerOpen = false;
 }
 
-static void ShowVariantPicker(size_t entryIndex) {
+static void OpenGame(size_t entryIndex, int variantIndex) {
+	const auto &variant = s_gameLibrary->GetEntries()[entryIndex].mVariants[variantIndex];
+	if (!s_pickerMode
+		&& g_mobileState.gameLaunch == ATMobileUIState::GameLaunch::Continue
+		&& ATMobileUI_HasCheckpoint(variant.mPath)) {
+		GameBrowser_ContinueVariant(variant.mPath);
+		s_variantPickerOpen = false;
+	} else {
+		LaunchGame(entryIndex, variantIndex);
+	}
+}
+
+static void ShowVariantPicker(size_t entryIndex, bool alwaysAsk = false) {
 	s_variantPickerEntry = entryIndex;
 	s_variantPickerOpen = true;
+	s_variantPickerAsk = alwaysAsk;
 	s_variantPickerSwapCb = nullptr;  // boot mode
 }
 
 static void ChooseGame(size_t entryIndex, const GameEntry &entry) {
 	if (entry.mVariants.size() > 1 || (!s_pickerMode
+		&& g_mobileState.gameLaunch == ATMobileUIState::GameLaunch::Ask
 		&& entry.mVariants.size() == 1
 		&& ATMobileUI_HasCheckpoint(entry.mVariants.front().mPath)))
 		ShowVariantPicker(entryIndex);
 	else if (!entry.mVariants.empty())
-		LaunchGame(entryIndex, 0);
+		OpenGame(entryIndex, 0);
 }
 
 // Public wrappers used by the Game Details sheet
@@ -852,10 +869,10 @@ void GameBrowser_ContinueVariant(const VDStringW &path) {
 	ATUIPushDeferred(kATDeferred_ContinueGame, VDTextWToU8(path).c_str());
 }
 
-void GameBrowser_ShowVariantPickerForBoot(int entryIdx) {
+void GameBrowser_ShowVariantPickerForBoot(int entryIdx, bool alwaysAsk) {
 	if (entryIdx < 0)
 		return;
-	ShowVariantPicker((size_t)entryIdx);
+	ShowVariantPicker((size_t)entryIdx, alwaysAsk);
 }
 
 // Choose the dock before drawing the tiles so gestures know whether to
@@ -1175,6 +1192,8 @@ static void RenderVariantPicker(ATSimulator &sim, ATMobileUIState &mobileState) 
 
 				uint64 savedAt = 0;
 				const bool canContinue = !s_variantPickerSwapCb && !s_pickerMode
+					&& (s_variantPickerAsk
+						|| mobileState.gameLaunch == ATMobileUIState::GameLaunch::Ask)
 					&& ATMobileUI_HasCheckpoint(var.mPath, &savedAt);
 				if (canContinue) {
 					ImGui::TextUnformatted(labelU8.c_str());
@@ -1207,7 +1226,7 @@ static void RenderVariantPicker(ATSimulator &sim, ATMobileUIState &mobileState) 
 						closePopup();
 						cb(path);
 					} else {
-						LaunchGame(
+						OpenGame(
 							s_variantPickerEntry, i);
 						closePopup();
 					}
@@ -1616,10 +1635,10 @@ void RenderGameBrowser(ATSimulator &sim, ATUIState &uiState,
 	if (ATMetadataGetScraper().ConsumeResults(*s_gameLibrary, s_artCache))
 		s_needsRefresh = true;
 
-	// Check for completed background scan
-	if (s_gameLibrary->IsScanComplete()) {
-		s_gameLibrary->ConsumeScanResults();
-		ComputeAvailableLetters();
+	// Any screen can consume a scan before the browser renders it.
+	const auto scanRevision = s_gameLibrary->GetScanRevision();
+	if (s_scanRevision != scanRevision) {
+		s_scanRevision = scanRevision;
 		s_needsRefresh = true;
 		s_variantPickerOpen = false;
 		if (s_artCache)

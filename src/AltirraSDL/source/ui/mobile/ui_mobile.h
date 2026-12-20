@@ -56,6 +56,8 @@ struct ATMobileUIState {
 	// Automatic checkpoints and cold startup are independent preferences.
 	bool autoSaveOnSuspend = true;
 	bool autoSaveOnGameSwitch = true;
+	enum class GameLaunch { Ask, Fresh, Continue };
+	GameLaunch gameLaunch = GameLaunch::Ask;
 	bool saveStateOnExit = false;
 	bool autoRestoreOnStart = false;
 

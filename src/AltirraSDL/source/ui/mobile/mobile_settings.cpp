@@ -509,6 +509,8 @@ void RenderSettings(ATSimulator &sim, ATUIState &uiState,
 			}
 
 			ImGui::Dummy(ImVec2(0, dp(16.0f)));
+			ATTouchSection("Nightly updates");
+			ATNightlyRenderSettings();
 			if (ATTouchButton("Nightly Updates", ImVec2(-1, dp(56.0f)),
 				ATTouchButtonStyle::Neutral, ICON_MD_CLOUD_DOWNLOAD))
 				ATNightlyShow();
@@ -886,6 +888,14 @@ void RenderSettings(ATSimulator &sim, ATUIState &uiState,
 		// --- Sub-page: Save State ---
 		if (s_settingsPage == ATMobileSettingsPage::SaveState) {
 		ATTouchSection("Continue checkpoints");
+		const char *launchOptions[] = {"Ask", "Start fresh", "Continue"};
+		int launch = static_cast<int>(mobileState.gameLaunch);
+		if (ATTouchSegmented("When opening a game", &launch, launchOptions, 3)) {
+			mobileState.gameLaunch = static_cast<ATMobileUIState::GameLaunch>(launch);
+			SaveMobileConfig(mobileState);
+		}
+		ATTouchMutedText("This applies when opening games from the library. "
+			"Games without a checkpoint start fresh.");
 		ATTouchMutedText(
 			"Continue loads the latest checkpoint for that game version. "
 			"Start fresh boots the game normally and keeps the earlier "

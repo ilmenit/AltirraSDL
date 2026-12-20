@@ -4,7 +4,11 @@ import android.Manifest;
 import android.content.Context;
 import android.content.ClipData;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.pm.ShortcutInfo;
+import android.content.pm.ShortcutManager;
+import android.graphics.drawable.Icon;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -24,6 +28,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -50,6 +55,23 @@ public class AltirraActivity extends SDLActivity {
     private final ExecutorService mediaRequests = Executors.newSingleThreadExecutor();
 
     private boolean hasLaunchMedia;
+    private GameShortcut launchShortcut;
+    private static final String ACTION_GAME_SHORTCUT = "org.altirra.app.GAME_SHORTCUT";
+    private static final String EXTRA_SHORTCUT_ID = "shortcut_id";
+
+    private static final class GameShortcut {
+        final String path;
+        final boolean resume;
+
+        GameShortcut(String path, boolean resume) {
+            this.path = path;
+            this.resume = resume;
+        }
+
+        void queue() {
+            nativeQueueGameShortcut(path.getBytes(StandardCharsets.UTF_8), resume);
+        }
+    }
 
     private static final int NIGHTLY_INSTALL_REQUEST = 0x4155;
 
@@ -57,11 +79,13 @@ public class AltirraActivity extends SDLActivity {
     private static native void nativeNoteMediaIntent();
     private static native boolean nativeDetectOpenedMedia(byte[] name, byte[] header, int length);
     private static native void nativeQueueOpenedMedia(byte[] path);
+    private static native void nativeQueueGameShortcut(byte[] path, boolean resume);
 
     @Override
     protected void onCreate(Bundle state) {
         AltirraLauncherActivity.installCrashHandler(getApplicationContext());
         Intent launch = getIntent();
+        launchShortcut = getGameShortcut(launch);
         Uri media = getMediaUri(launch);
         hasLaunchMedia = media != null;
         if (launch != null && launch.getData() != null) {
@@ -80,11 +104,71 @@ public class AltirraActivity extends SDLActivity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        GameShortcut shortcut = getGameShortcut(intent);
+        if (shortcut != null && !mBrokenLibraries) {
+            shortcut.queue();
+            return;
+        }
         Uri media = getMediaUri(intent);
         if (media != null && !mBrokenLibraries) {
             nativeNoteMediaIntent();
             openMedia(media, intent.getFlags());
         }
+    }
+
+    private SharedPreferences gameShortcuts() {
+        return getSharedPreferences("game_shortcuts", MODE_PRIVATE);
+    }
+
+    private GameShortcut getGameShortcut(Intent intent) {
+        if (intent == null || !ACTION_GAME_SHORTCUT.equals(intent.getAction())
+                || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) {
+            return null;
+        }
+        try {
+            String id = intent.getStringExtra(EXTRA_SHORTCUT_ID);
+            if (id == null || id.length() != 36) return null;
+            SharedPreferences shortcuts = gameShortcuts();
+            String path = shortcuts.getString(id, null);
+            return path == null ? null : new GameShortcut(path,
+                    shortcuts.getBoolean(id + ".resume", false));
+        } catch (RuntimeException exception) {
+            Log.w("AltirraSDL", "Could not read the shortcut", exception);
+            return null;
+        }
+    }
+
+    public void pinGameShortcut(byte[] pathBytes, byte[] titleBytes, boolean resume) {
+        mediaRequests.execute(() -> {
+            String path = new String(pathBytes, StandardCharsets.UTF_8);
+            String title = new String(titleBytes, StandardCharsets.UTF_8);
+            String id = UUID.nameUUIDFromBytes(((resume ? "continue:" : "fresh:") + path)
+                    .getBytes(StandardCharsets.UTF_8)).toString();
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    ShortcutManager shortcuts = getSystemService(ShortcutManager.class);
+                    if (shortcuts != null && shortcuts.isRequestPinShortcutSupported()
+                            && gameShortcuts().edit().putString(id, path)
+                                    .putBoolean(id + ".resume", resume).commit()) {
+                        Intent launch = new Intent(ACTION_GAME_SHORTCUT)
+                                .setClass(this, AltirraActivity.class)
+                                .putExtra(EXTRA_SHORTCUT_ID, id);
+                        String verb = resume ? "Continue" : "Start fresh";
+                        ShortcutInfo shortcut = new ShortcutInfo.Builder(this, id)
+                                .setShortLabel((resume ? "↻ " : "▶ ") + title)
+                                .setLongLabel(verb + " · " + title)
+                                .setIcon(Icon.createWithResource(this, R.mipmap.ic_launcher))
+                                .setIntent(launch)
+                                .build();
+                        if (shortcuts.requestPinShortcut(shortcut, null)) return;
+                    }
+                }
+            } catch (RuntimeException exception) {
+                Log.w("AltirraSDL", "Could not request a pinned shortcut", exception);
+            }
+            runOnUiThread(() -> Toast.makeText(this,
+                    "Could not add a shortcut with this Android launcher.", Toast.LENGTH_LONG).show());
+        });
     }
 
     @Override
@@ -190,6 +274,10 @@ public class AltirraActivity extends SDLActivity {
             super.loadLibraries();
             // The SDL thread can start as soon as the surface is ready.
             if (hasLaunchMedia) nativeNoteMediaIntent();
+            if (launchShortcut != null) {
+                launchShortcut.queue();
+                launchShortcut = null;
+            }
         } catch (UnsatisfiedLinkError | RuntimeException error) {
             AltirraLauncherActivity.recordJavaFailure(getApplicationContext(), error);
             throw error;

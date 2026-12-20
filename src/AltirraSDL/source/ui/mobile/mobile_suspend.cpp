@@ -365,6 +365,10 @@ bool ATMobileUI_PrepareUpdateRecovery(ATSimulator &sim,
 		if (!ATMobileUI_SaveSuspendState(sim, mobileState))
 			return false;
 		root.setString(kUpdateGame, game.c_str());
+	} else if (mobileState.autoRestoreOnStart) {
+		const auto startupGame = ATMobileUI_GetStartupGame();
+		if (ATMobileUI_HasCheckpoint(startupGame))
+			root.setString(kUpdateGame, startupGame.c_str());
 	}
 	return ATRegistryFlushToDiskChecked();
 }

@@ -546,3 +546,68 @@ def test_resume_on_startup_restores_checkpoint_without_manual_action(suspend_env
         assert second.send("mem_read 4000")["bytes"] == [0x5A]
     finally:
         second.stop()
+
+
+@pytest.mark.parametrize("policy", [1, 2])
+def test_library_launch_preference(suspend_environment, policy):
+    executable, image = suspend_environment
+    ini = Path(os.environ["XDG_CONFIG_HOME"]) / "altirra" / "settings.ini"
+    ini.write_text(ini.read_text() + f'"GameLaunch" = {policy}\n')
+    emu = launch(executable)
+    try:
+        boot_game(emu, image)
+        emu.pause()
+        saved = progress(emu)
+        emu.send("suspend_state save")
+        emu.send("mobile_screen browser")
+        emu.wait_frames(5)
+        tile = next(item for item in emu.list_items() if item["label"] == "##tile_0")
+        emu.click(tile["window"], tile["label"])
+        emu.wait_frames(5)
+        assert emu.query_state()["state"]["mobile"]["currentScreen"] == 0
+        assert emu.get_sim_state()["paused"] is (policy == 2)
+        assert not emu.find_item("##MobileVariantPicker", "Continue")
+        if policy == 2:
+            assert progress(emu) == saved
+        else:
+            wait_for_game(emu, 0x5A)
+            assert progress(emu) != saved
+    finally:
+        emu.stop()
+
+
+def test_nightly_prompt_precedes_library_and_checkpoint_restore(suspend_environment,
+                                                                monkeypatch):
+    executable, image = suspend_environment
+    ini = Path(os.environ["XDG_CONFIG_HOME"]) / "altirra" / "settings.ini"
+    ini.write_text(ini.read_text() + '"AutoRestoreOnStart" = 1\n'
+                   '[User\\AltirraSDL\\UI]\n"Mode" = 1\n')
+    first = launch(executable)
+    try:
+        boot_game(first, image)
+        first.send("suspend_state save")
+        first._proc.kill()
+        first._proc.wait(timeout=5)
+    finally:
+        first.stop()
+
+    monkeypatch.setenv("ALTIRRA_NIGHTLY_TEST_MANIFEST",
+                       f"AltirraSDL-Nightly-1\n{'a' * 40} 2200000000 4.50.32 8192 {'3' * 64}\n")
+    second = launch(executable)
+    try:
+        second.wait_frames(5)
+        assert second.find_item("Nightly Updates", "Later")
+        state = second.query_state()["state"]
+        assert not state["mobile"]["gameLoaded"]
+        tick = state["sim"]["emulationTick"]
+        second.wait_frames(5)
+        assert second.get_sim_state()["emulationTick"] == tick
+        assert not second.find_item("##GameList", "##tile_0")
+
+        second.click("Nightly Updates", "Later")
+        wait_for_game(second, 0x5A)
+        second.wait_frames(5)
+        assert second.query_state()["state"]["mobile"]["gameLoaded"]
+        assert not second.find_item("Nightly Updates", "Later")
+    finally:
+        second.stop()

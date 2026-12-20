@@ -120,6 +120,7 @@ bool g_interacted = false;
 bool g_dispatched = false;
 bool g_testMode = false;
 bool g_later = false;
+bool g_startup = false;
 std::string g_testManifest;
 
 void SetPreference(Preference preference) {
@@ -142,17 +143,22 @@ bool CanInstall() {
 void Fail(std::string error, bool show = true) {
 	g_error = std::move(error);
 	g_state = State::Error;
-	if (show && !g_later)
+	if (show && !g_later) {
 		g_requested = true;
+		if (g_startup)
+			g_show = true;
+	}
 }
 
 #ifndef __EMSCRIPTEN__
-Result FetchManifest(const char* asset) {
+Result FetchManifest(const char* asset, bool startup) {
 	ATHttp::Request request;
 	request.url = std::string(kDownload) + asset + ".update.txt";
 	request.httpsOnly = true;
 	request.userAgent = "AltirraSDL Nightly";
 	request.cancel = &g_cancel;
+	if (startup)
+		request.timeoutMs = 5000;
 	request.maxBodyBytes = 1024;
 	ATHttp::Response response;
 	ATHttp::Get(request, response);
@@ -285,6 +291,8 @@ EM_JS(void, BrowserInstall, (const char* commit), {
 #endif
 
 void FinishCheck(Result result) {
+	if (g_startup && !g_show)
+		g_requested = false;
 	if (!result.error.empty()) {
 		Fail(std::move(result.error), g_show);
 		return;
@@ -302,7 +310,7 @@ void FinishCheck(Result result) {
 	g_state = State::Available;
 	if (g_later)
 		return;
-	if (g_show || g_preference == Preference::Ask)
+	if (g_show || g_startup || g_preference == Preference::Ask)
 		g_requested = true;
 	else if (g_preference == Preference::Automatic && !CanInstall())
 		g_requested = true;
@@ -331,7 +339,7 @@ void Check(bool show) {
 	BrowserCheck();
 #else
 	g_cancel = false;
-	g_job = std::async(std::launch::async, FetchManifest, g_target.asset);
+	g_job = std::async(std::launch::async, FetchManifest, g_target.asset, g_startup);
 #endif
 }
 
@@ -487,8 +495,13 @@ void ATNightlyAcknowledgeRestart() {
 	}
 }
 
-void ATNightlyStart(bool testMode) {
+void ATNightlyStart(bool testMode, bool gateStartup, bool skipStartupCheck) {
 	g_testMode = testMode;
+	VDRegistryAppKey key("Nightly Updates", false);
+	g_preference = static_cast<Preference>(std::clamp(key.getInt("Preference", 0), 0, 2));
+	VDStringA skipped;
+	if (key.getString("Skipped commit", skipped))
+		g_skipped = skipped.c_str();
 	if (testMode) {
 		const char* fixture = SDL_getenv("ALTIRRA_NIGHTLY_TEST_MANIFEST");
 		if (!fixture || strlen(fixture) > 1024)
@@ -519,22 +532,40 @@ void ATNightlyStart(bool testMode) {
 		}
 	}
 #endif
-	VDRegistryAppKey key("Nightly Updates", false);
-	g_preference = static_cast<Preference>(std::clamp(key.getInt("Preference", 0), 0, 2));
-	VDStringA skipped;
-	if (key.getString("Skipped commit", skipped))
-		g_skipped = skipped.c_str();
+	if (skipStartupCheck)
+		return;
 	std::ifstream status(g_statusFile);
 	std::string message;
 	if (std::getline(status, message) && !message.empty()) {
 		status.close();
 		std::error_code error;
 		fs::remove(g_statusFile, error);
+		g_startup = gateStartup;
 		Fail(std::move(message));
 	} else if (g_preference != Preference::Never && g_target.asset
 		&& IsHex(ALTIRRA_BUILD_COMMIT_FULL, 40) && ALTIRRA_BUILD_COMMIT_EPOCH) {
+		g_startup = gateStartup;
 		Check(false);
+		if (g_startup && g_state == State::Checking)
+			g_requested = true;
 	}
+}
+
+bool ATNightlyStartupPending() { return g_startup; }
+
+void ATNightlyDeferStartup() {
+	if (g_startup) {
+		g_later = true;
+		g_requested = false;
+		g_cancel = true;
+	}
+}
+
+void ATNightlyRenderSettings() {
+	const char *options[] = {"Ask", "Automatic", "Never"};
+	int preference = static_cast<int>(g_preference);
+	if (ATTouchSegmented("On app launch", &preference, options, 3))
+		SetPreference(static_cast<Preference>(preference));
 }
 
 void ATNightlyShow() {
@@ -546,7 +577,7 @@ void ATNightlyShow() {
 }
 
 void ATNightlyNoteInteraction() { g_interacted = true; }
-bool ATNightlyOwnsInput() { return g_open; }
+bool ATNightlyOwnsInput() { return g_open || g_startup; }
 
 void ATNightlyRender(ATSimulator& sim, ATUIState& state) {
 	if (g_testMode && g_testManifest.empty())
@@ -567,6 +598,8 @@ void ATNightlyRender(ATSimulator& sim, ATUIState& state) {
 				if (g_show && !g_later) g_requested = true;
 			}
 		} catch (const std::exception&) {
+			if (pending == State::Checking && !g_show)
+				g_requested = false;
 			Fail("The update could not be prepared.", pending != State::Checking || g_show);
 		}
 	}
@@ -586,16 +619,23 @@ void ATNightlyRender(ATSimulator& sim, ATUIState& state) {
 		}
 	}
 #endif
-	const bool canPrompt = !ATNetplayGlue::IsSessionEngaged()
+	const bool startupFinished = g_startup && (g_later || g_state == State::Current
+		|| (g_state == State::Error && !g_requested && !g_show));
+	if (startupFinished && !g_open) {
+		g_startup = g_requested = false;
+		return;
+	}
+	const bool canPrompt = g_startup || (!ATNetplayGlue::IsSessionEngaged()
 		&& !ATUIIsConfirmDialogActive() && !ATUIIsMediaConfirmationActive()
 		&& !state.showSetupWizard && !state.showExitConfirm
-		&& !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+		&& !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel));
 	if (g_state == State::Available && !g_later && !g_show
 		&& g_preference == Preference::Automatic && CanInstall()
-		&& canPrompt && IsIdle(sim, state))
+		&& canPrompt && (g_startup || IsIdle(sim, state)))
 		BeginDownload();
 	if (g_state == State::Ready && !g_later && !g_show
-		&& g_preference == Preference::Automatic && canPrompt && IsIdle(sim, state))
+		&& g_preference == Preference::Automatic && canPrompt
+		&& (g_startup || IsIdle(sim, state)))
 		Install(sim, state);
 	if (g_requested && !g_open && canPrompt) {
 		g_open = true;
@@ -623,6 +663,13 @@ void ATNightlyRender(ATSimulator& sim, ATUIState& state) {
 		g_later = true;
 		g_requested = false;
 		g_open = false;
+		g_startup = false;
+		return;
+	}
+	if (startupFinished) {
+		ImGui::CloseCurrentPopup();
+		ImGui::EndPopup();
+		g_startup = g_open = g_requested = false;
 		return;
 	}
 
@@ -723,7 +770,8 @@ void ATNightlyRender(ATSimulator& sim, ATUIState& state) {
 	if (focusFooter && canClose)
 		ImGui::SetKeyboardFocusHere();
 	ImGui::BeginDisabled(!canClose);
-	const char *closeLabel = g_state == State::Current ? "Done"
+	const char *closeLabel = g_startup && g_state == State::Checking ? "Continue without checking"
+		: g_state == State::Current ? "Done"
 		: g_state == State::Error ? "Close" : "Later";
 	const bool later = Button(closeLabel);
 	ImGui::SetItemDefaultFocus();
@@ -734,6 +782,8 @@ void ATNightlyRender(ATSimulator& sim, ATUIState& state) {
 		ImGui::CloseCurrentPopup();
 		g_open = g_requested = false;
 		g_later = true;
+		if (g_startup && g_state == State::Checking)
+			g_cancel = true;
 	}
 	ImGui::EndPopup();
 }
