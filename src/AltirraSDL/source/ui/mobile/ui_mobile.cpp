@@ -925,9 +925,7 @@ void ATMobileUI_SwitchToGameBrowser() {
 // Main render entry point
 // -------------------------------------------------------------------------
 
-void ATMobileUI_Render(ATSimulator &sim, ATUIState &uiState,
-	ATMobileUIState &mobileState, SDL_Window *window)
-{
+void ATMobileUI_UpdateLayout(ATMobileUIState &mobileState, SDL_Window *window) {
 	// Cache content scale for dp() helper, applying user's interface
 	// scale preference on top of the physical DPI factor. Re-query the
 	// physical scale each frame: mobile browsers and OS shells can
@@ -983,7 +981,13 @@ void ATMobileUI_Render(ATSimulator &sim, ATUIState &uiState,
 	{
 		ATTouchLayout_Update(mobileState.layout, w, h, mobileState.layoutConfig, insets);
 	}
+}
 
+void ATMobileUI_Render(ATSimulator &sim, ATUIState &uiState,
+	ATMobileUIState &mobileState, SDL_Window *window)
+{
+	ATMobileUI_UpdateLayout(mobileState, window);
+	ImGuiIO &io = ImGui::GetIO();
 	// First run: show the shortened FirstRunWizard for Gaming-Mode
 	// visitors who haven't completed it yet.  Two key gates:
 	//
@@ -1057,6 +1061,7 @@ void ATMobileUI_Render(ATSimulator &sim, ATUIState &uiState,
 	// entirely and the user would see the bare emulator canvas instead
 	// of the library picker.
 	if (ATNetplayUI_IsActive()) {
+		const auto &insets = mobileState.layout.insets;
 		ATNetplayUI::ATNetplayUI_SetSafeAreaInsets(
 			insets.top, insets.bottom, insets.left, insets.right);
 		ATNetplayUI_RenderMobile(sim, uiState, mobileState, window);

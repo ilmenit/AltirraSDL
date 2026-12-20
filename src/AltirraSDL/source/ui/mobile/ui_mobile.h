@@ -187,6 +187,7 @@ bool ATMobileUI_ContinueGame(class ATSimulator &sim, ATMobileUIState &mobileStat
 bool ATMobileUI_IsFirstRun();
 
 // Main render entry point — call from ATUIRenderFrame() when in Gaming Mode
+void ATMobileUI_UpdateLayout(ATMobileUIState &mobileState, SDL_Window *window);
 void ATMobileUI_Render(ATSimulator &sim, ATUIState &uiState,
 	ATMobileUIState &mobileState, SDL_Window *window);
 

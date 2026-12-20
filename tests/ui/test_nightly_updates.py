@@ -18,25 +18,73 @@ def start(request, tmp_path, monkeypatch):
     (config / "settings.ini").write_text(
         '[User\\AltirraSDL]\n"ShownSetupWizard" = 1\n'
         '[User\\AltirraSDL\\Mobile]\n"FirstRunComplete" = 1\n')
-    def launch(mode, commit, epoch=2_200_000_000, malformed=False):
+    def launch(mode, commit, epoch=2_200_000_000, malformed=False, delay=0):
         manifest = (
             f"AltirraSDL-Nightly-1\n{commit} {epoch} 4.50.30 8192 {'3' * 64}\n"
             if not malformed else "Malformed record"
         )
         monkeypatch.setenv("ALTIRRA_NIGHTLY_TEST_MANIFEST", manifest)
+        monkeypatch.setenv("ALTIRRA_NIGHTLY_TEST_CHECK_DELAY_MS", str(delay))
         return AltirraTestHarness(executable=request.config.getoption("--emu-path"),
                                   extra_args=["--ui-mode", mode])
     return launch, config / "settings.ini"
 
 
-def wait_for_item(emu, label, timeout=4):
+def wait_for_item(emu, label, timeout=4, window="Nightly Updates"):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        item = emu.find_item("Nightly Updates", label)
+        item = emu.find_item(window, label)
         if item:
             return item
         emu.wait_frames(2)
-    pytest.fail(f"Nightly dialog does not contain {label!r}")
+    pytest.fail(f"{window} does not contain {label!r}")
+
+
+STARTUP_CHECK = "##NightlyStartupCheck"
+
+
+@pytest.mark.parametrize("update_available", [False, True])
+def test_gaming_startup_check_fills_the_screen(start, update_available):
+    launch, _ = start
+    epoch = 2_200_000_000 if update_available else 1
+    with launch("gaming", COMMIT, epoch=epoch, delay=2500) as emu:
+        emu.send("set_window_size 320 640")
+        emu.wait_frames(3)
+        skip = wait_for_item(emu, "Continue without checking###continue", window=STARTUP_CHECK)
+        windows = emu.query_state()["state"]["windows"]
+        surface = next(w for w in windows if w["name"] == STARTUP_CHECK)
+        assert (surface["x"], surface["y"], surface["w"], surface["h"]) == (0, 0, 320, 640)
+        assert 0 < skip["y"] < skip["y"] + skip["h"] < 640
+        assert not any(w["name"] == "Nightly Updates" for w in windows)
+        assert not emu.find_item("##GameBrowser", "Boot Game")
+        if update_available:
+            wait_for_item(emu, "Skip this version")
+            assert not emu.find_item(STARTUP_CHECK, "Continue without checking###continue")
+            emu.click("Nightly Updates", "Later")
+        wait_for_item(emu, "Boot Game", window="##GameBrowser")
+
+
+def test_startup_timeout_offers_retry_and_continue_with_the_gamepad(start):
+    launch, _ = start
+    with launch("gaming", COMMIT, delay=9000) as emu:
+        emu.send("set_window_size 480 260")
+        emu.send("physical_focus gained")
+        wait_for_item(emu, "Continue without checking###continue", window=STARTUP_CHECK)
+        wait_for_item(emu, "Try again", timeout=7, window=STARTUP_CHECK)
+        skip = wait_for_item(emu, "Continue without updating###continue", window=STARTUP_CHECK)
+        assert skip["y"] + skip["h"] <= 260
+        assert not emu.find_item("Nightly Updates", "Skip this version")
+
+        emu.click(STARTUP_CHECK, "Try again")
+        wait_for_item(emu, "Continue without checking###continue", window=STARTUP_CHECK)
+        controller = emu.send("virtual_controller attach gamepad")["index"]
+        emu.wait_frames(4)
+        emu.send(f"virtual_controller button {controller} 1 1")  # B
+        emu.wait_frames(3)
+        emu.send(f"virtual_controller button {controller} 1 0")
+        wait_for_item(emu, "Boot Game", window="##GameBrowser")
+        assert not emu.find_item("##MobileConfirm", "Confirm")
+        emu.send(f"virtual_controller detach {controller}")
 
 
 @pytest.mark.parametrize("mode", ["gaming", "desktop"])
