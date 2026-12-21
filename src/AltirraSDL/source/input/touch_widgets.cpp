@@ -18,6 +18,7 @@ void ShowInfoModal(const char *title, const char *body);
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -652,10 +653,10 @@ struct VelSample {
 
 struct DragState {
 	ImGuiID window = 0;
+	int     lastFrame = -1;
 	bool    active = false;
 	float   scrollY = 0.0f;     // fractional accumulator
 	ImVec2  pressAnchor{};
-	float   dragDistSq = 0.0f;  // total distance moved during this press
 	bool    exceededSlop = false; // sticky: kept set through release frame
 	bool    clearedActive = false; // ClearActiveID already called this press
 	int     pushedColors = 0;     // style colors pushed this frame, popped in End
@@ -681,10 +682,14 @@ DragState *GetDragState(ImGuiID window) {
 	// First free slot
 	for (auto &s : s_dragStates)
 		if (s.window == 0) { s.window = window; return &s; }
-	// Recycle slot 0 if we somehow overflowed
-	s_dragStates[0] = DragState{};
-	s_dragStates[0].window = window;
-	return &s_dragStates[0];
+	// Recycle the least recently used region when changing screens.
+	auto *oldest = std::min_element(std::begin(s_dragStates),
+		std::end(s_dragStates), [](const auto &a, const auto &b) {
+			return a.lastFrame < b.lastFrame;
+		});
+	*oldest = DragState{};
+	oldest->window = window;
+	return oldest;
 }
 
 void PushVelocitySample(DragState *ds, float t, float scrollY) {
@@ -756,6 +761,12 @@ void ATTouchDragScroll() {
 
 	ImGuiIO &io = ImGui::GetIO();
 	DragState *ds = GetDragState(window->ID);
+	const int frame = ImGui::GetFrameCount();
+	if (ds->lastFrame < frame - 1) {
+		*ds = DragState{};
+		ds->window = window->ID;
+	}
+	ds->lastFrame = frame;
 
 	// Defensive: if a previous frame somehow left colors pushed
 	// (e.g. caller forgot ATTouchEndDragScroll), drop the count.
@@ -763,9 +774,10 @@ void ATTouchDragScroll() {
 	// rebalance, so just zero the bookkeeping.
 	ds->pushedColors = 0;
 
-	bool hovered = ImGui::IsWindowHovered(
-		ImGuiHoveredFlags_ChildWindows
-		| ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+	// Only the region under the initial press owns the drag. This
+	// keeps a nested region and its parent from scrolling together.
+	const bool hovered = ImGui::IsWindowHovered(
+		ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
 
 	bool mouseDown = ImGui::IsMouseDown(ImGuiMouseButton_Left);
 	const bool mouseClicked = ImGui::IsMouseClicked(ImGuiMouseButton_Left);
@@ -783,7 +795,7 @@ void ATTouchDragScroll() {
 		caughtInertia = true;
 	}
 
-	if (mouseDown && hovered) {
+	if (mouseDown && (ds->active || (mouseClicked && hovered))) {
 		bool justActivated = false;
 		if (!ds->active) {
 			// Don't capture drag if the press is on the scrollbar —
@@ -799,7 +811,6 @@ void ATTouchDragScroll() {
 			ds->active = true;
 			ds->scrollY = ImGui::GetScrollY();
 			ds->pressAnchor = io.MousePos;
-			ds->dragDistSq = 0.0f;
 			ds->exceededSlop = false;
 			ds->clearedActive = false;
 			ds->sampleCount = 0;
@@ -838,12 +849,19 @@ void ATTouchDragScroll() {
 			if (caughtInertia)
 				ds->exceededSlop = true;
 		}
+		// Touch jitter within the tap area must not move the list.
+		const float dx = io.MousePos.x - ds->pressAnchor.x;
+		const float dy = io.MousePos.y - ds->pressAnchor.y;
+		const float slop = dp(10.0f);
+		if (!ds->exceededSlop && dx * dx + dy * dy > slop * slop)
+			ds->exceededSlop = true;
+
 		// Skip delta integration on the activation frame.  ImGui's
 		// MouseDelta is computed against the previous frame's cursor
 		// position, which for a fresh touch can be anywhere (the
 		// synthetic mouse warps to the finger on FINGER_DOWN).  The
 		// next frame has a valid delta.
-		if (!justActivated) {
+		if (!justActivated && ds->exceededSlop) {
 			ds->scrollY -= io.MouseDelta.y;
 			float maxY = ImGui::GetScrollMaxY();
 			if (ds->scrollY < 0.0f)  ds->scrollY = 0.0f;
@@ -857,17 +875,6 @@ void ATTouchDragScroll() {
 		// a ~60ms window, so the exact frame rate doesn't matter.
 		if (ds->touchInput)
 			PushVelocitySample(ds, nowT, ds->scrollY);
-
-		// Accumulate total drag distance squared so the tap-slop
-		// check can veto a click-through activation further down
-		// the widget tree.
-		ImVec2 d(io.MousePos.x - ds->pressAnchor.x,
-		         io.MousePos.y - ds->pressAnchor.y);
-		ds->dragDistSq = d.x * d.x + d.y * d.y;
-
-		float slop = dp(10.0f);
-		if (!ds->exceededSlop && ds->dragDistSq > slop * slop)
-			ds->exceededSlop = true;
 
 		// Once we've decided this press is a scroll gesture, cancel
 		// whatever ImGui widget the press latched onto so its release
@@ -917,11 +924,11 @@ void ATTouchDragScroll() {
 			ds->inInertia = false;
 		}
 		ds->active = false;
-		ds->dragDistSq = 0.0f;
 		ds->clearedActive = false;
 		ds->sampleCount = 0;
 		ds->sampleHead = 0;
-	} else if (ds->inInertia) {
+	}
+	if (!mouseDown && ds->inInertia) {
 		// Advance the inertia glide.  If something external (keyboard
 		// nav, programmatic SetScrollY) moved the scroll position
 		// since our last write, honour that and cancel the glide.
@@ -930,15 +937,15 @@ void ATTouchDragScroll() {
 			ResetVelocityState(ds);
 			goto skip_drag;
 		}
-		float dt = io.DeltaTime;
-		if (dt > 0.05f) dt = 0.05f;  // clamp pathological spikes
-		ds->scrollY += ds->velocity * dt;
+		const float dt = std::min(io.DeltaTime, 0.05f);
+		const float decay = std::exp(-kInertiaDecayPerSec * dt);
+		ds->scrollY += ds->velocity * (1.0f - decay) / kInertiaDecayPerSec;
 		float maxY = ImGui::GetScrollMaxY();
 		bool hitEdge = false;
 		if (ds->scrollY < 0.0f)  { ds->scrollY = 0.0f;  hitEdge = true; }
 		if (ds->scrollY > maxY)  { ds->scrollY = maxY;  hitEdge = true; }
 		if (hitEdge) ds->velocity = 0.0f;
-		ds->velocity *= std::exp(-kInertiaDecayPerSec * dt);
+		ds->velocity *= decay;
 		ImGui::SetScrollY(ds->scrollY);
 
 		float stop = dp(kStopVelocityDpPerSec);

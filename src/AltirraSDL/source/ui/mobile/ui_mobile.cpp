@@ -109,6 +109,8 @@ static void LoadMobileConfig(ATMobileUIState &mobileState) {
 	mobileState.performancePreset   = key.getInt("PerformancePreset", 1);
 	if (mobileState.performancePreset < 0 || mobileState.performancePreset > 3)
 		mobileState.performancePreset = 1;
+	mobileState.scrolling = static_cast<ATMobileUIState::Scrolling>(
+		key.getEnumInt("Scrolling", 3, 0));
 	int js = key.getInt("JoystickStyle", (int)ATTouchJoystickStyle::Analog);
 	if (js < 0 || js > 2) js = 0;
 	mobileState.layoutConfig.joystickStyle = (ATTouchJoystickStyle)js;
@@ -147,6 +149,7 @@ void SaveMobileConfig(const ATMobileUIState &mobileState) {  // shared via mobil
 		key.setBool("FxApertureGrille", mobileState.fxApertureGrille);
 		key.setBool("FxVignette",       mobileState.fxVignette);
 		key.setInt("PerformancePreset", mobileState.performancePreset);
+		key.setInt("Scrolling", static_cast<int>(mobileState.scrolling));
 		key.setInt("JoystickStyle", (int)mobileState.layoutConfig.joystickStyle);
 		key.setInt("InterfaceScale", mobileState.interfaceScale);
 		key.setBool("ShowTouchControls", mobileState.showTouchControls);
@@ -990,7 +993,6 @@ void ATMobileUI_UpdateLayout(ATMobileUIState &mobileState, SDL_Window *window) {
 void ATMobileUI_Render(ATSimulator &sim, ATUIState &uiState,
 	ATMobileUIState &mobileState, SDL_Window *window)
 {
-	ATMobileUI_UpdateLayout(mobileState, window);
 	ImGuiIO &io = ImGui::GetIO();
 	// First run: show the shortened FirstRunWizard for Gaming-Mode
 	// visitors who haven't completed it yet.  Two key gates:

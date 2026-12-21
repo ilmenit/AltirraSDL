@@ -2845,7 +2845,7 @@ void ATUIRenderFrame(ATSimulator &sim, VDVideoDisplaySDL3 &display,
 	ATImGuiSDL3NewFrame(ATUIIsGamingMode()
 		&& (gamingUpdate || gamingConfirm || ATMobileUI_HasDialog()
 			|| g_mobileState.currentScreen != ATMobileUIScreen::None));
-	if (gamingUpdate || gamingConfirm)
+	if (ATUIIsGamingMode())
 		ATMobileUI_UpdateLayout(g_mobileState, backend->GetWindow());
 	ImGui::NewFrame();
 	const auto submitUI = [&] {

@@ -79,6 +79,13 @@ struct ATMobileUIState {
 	// manually flipping one of those fields switches the preset to
 	// Custom so the user can see they've left the bundle.
 	int performancePreset = 1;
+	enum class Scrolling { Auto, BatterySaving, Smooth };
+	Scrolling scrolling = Scrolling::Auto;
+
+	bool UsesBatterySavingScroll() const {
+		return scrolling == Scrolling::BatterySaving
+			|| (scrolling == Scrolling::Auto && performancePreset == 0);
+	}
 
 	// --- Interface scale ---
 	// 0 = Small (0.75×), 1 = Standard (1.0×), 2 = Large (1.25×).
