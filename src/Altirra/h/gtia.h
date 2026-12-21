@@ -416,6 +416,9 @@ public:
 	// GetPixelAspectMultiple(). Note that this is relative to the raw image size and not
 	// the frame size.
 	double GetPixelAspectRatio() const;
+	static constexpr double GetNativePixelAspectRatio(bool is50Hz) {
+		return is50Hz ? 1.03964 : 0.857141;
+	}
 
 	void SetForcedBorder(bool forcedBorder) { mbForcedBorder = forcedBorder; }
 	void SetFrameSkip(bool turbo) { mbTurbo = turbo; }
@@ -507,7 +510,8 @@ public:
 	void RemoveRawFrameCallback(const ATGTIARawFrameFn *fn);
 
 	bool IsLastFrameBufferAvailable() const;
-	bool GetLastFrameBuffer(VDPixmapBuffer& pxbuf, VDPixmap& px) const;
+	bool GetLastFrameBuffer(VDPixmapBuffer& pxbuf, VDPixmap& px,
+		float *pixelAspect = nullptr) const;
 	bool GetLastFrameBufferRaw(VDPixmapBuffer& pxbuf, VDPixmap& px, float& par) const;
 
 	uint32 GetBackgroundColor24() const { return mPalette[mPFBAK]; }

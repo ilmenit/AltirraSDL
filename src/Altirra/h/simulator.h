@@ -488,10 +488,13 @@ public:
 	uint32 GetConfigChangeCounter() const { return mConfigChangeCounter; }
 
 	bool LoadState(ATSaveStateReader& reader, ATStateLoadContext *context);
-	void SaveState(const wchar_t *path);
+	enum class SnapshotThumbnail { Raw, Display };
+	void SaveState(const wchar_t *path,
+		SnapshotThumbnail thumbnail = SnapshotThumbnail::Raw);
 
 	ATSnapshotStatus GetSnapshotStatus() const;
-	void CreateSnapshot(IATSerializable **snapshot, IATSerializable **snapInfo);
+	void CreateSnapshot(IATSerializable **snapshot, IATSerializable **snapInfo,
+		SnapshotThumbnail thumbnail = SnapshotThumbnail::Raw);
 	bool ApplySnapshot(const IATSerializable& snapshot, ATStateLoadContext *context);
 
 	void UpdateFloatingBus();
