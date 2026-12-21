@@ -322,10 +322,10 @@ void GamePreview_Render(ATSimulator &sim, ATMobileUIState &mobileState,
 		|| previousFrame != frame - 1;
 	previousEntry = entryIndex;
 	previousFrame = frame;
-	uint64 savedAt = 0;
+	ATMobileCheckpointInfo checkpoint;
 	const bool canContinue = entry.mVariants.size() == 1
-		&& ATMobileUI_HasCheckpoint(entry.mVariants.front().mPath, &savedAt);
-	const VDStringA checkpointCaption = GameBrowser_CheckpointCaption(savedAt);
+		&& ATMobileUI_HasCheckpoint(entry.mVariants.front().mPath, &checkpoint);
+	const VDStringA checkpointCaption = GameBrowser_CheckpointCaption(checkpoint.modifiedTime);
 	const float actionH = dp(ATTouch::kButtonHeightNormal)
 		+ ImGui::GetStyle().ItemSpacing.y;
 	float footerH = canContinue ? 2 * actionH : actionH;

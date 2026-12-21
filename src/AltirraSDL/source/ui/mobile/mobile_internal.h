@@ -276,7 +276,7 @@ void GameBrowser_ShowVariantPickerForSwap(int entryIdx,
 void GameBrowser_ShowVariantPickerForBoot(int entryIdx, bool alwaysAsk = false);
 bool GameBrowser_IsVariantPickerOpen();
 void GameBrowser_ContinueVariant(const VDStringW &path);
-VDStringA GameBrowser_CheckpointCaption(uint64 savedAt);
+VDStringA GameBrowser_CheckpointCaption(sint64 modifiedTime);
 // Boot a specific entry/variant through the browser's own launch path
 // (play-count recording, picker-mode hand-off, resume sequencing).
 void GameBrowser_LaunchEntry(ATSimulator &sim, ATMobileUIState &mobileState,

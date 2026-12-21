@@ -16,6 +16,9 @@
 #include <vd2/system/text.h>
 #include <vd2/system/file.h>
 #include <vd2/system/refcount.h>
+#include <vd2/system/zip.h>
+#include <vd2/vdjson/jsonreader.h>
+#include <vd2/vdjson/jsonvalue.h>
 #include <at/atcore/vfs.h>
 #include <at/atcore/md5.h>
 
@@ -137,6 +140,77 @@ static SDL_Surface *ScaleDown(SDL_Surface *src, int maxW, int maxH) {
 	return dst;
 }
 
+#ifndef ALTIRRA_NO_SDL3_IMAGE
+static vdfastvector<uint8> ReadCheckpointMember(VDZipArchive &zip,
+	const char *name, uint64 limit)
+{
+	const sint32 index = zip.FindFile(name);
+	if (index < 0)
+		return {};
+	const uint64 size = zip.GetFileInfo(index).mUncompressedSize;
+	if (!size || size > limit)
+		return {};
+
+	vdfastvector<uint8> bytes(static_cast<size_t>(size));
+	vdautoptr stream(zip.OpenDecodedStream(index));
+	stream->EnableCRC();
+	stream->Read(bytes.data(), static_cast<sint32>(size));
+	stream->VerifyCRC();
+	return bytes;
+}
+
+static double ReadCheckpointPixelAspect(VDZipArchive &zip) {
+	const auto info = ReadCheckpointMember(zip, "savestateinfo.json", 64 * 1024);
+	VDJSONDocument doc;
+	VDJSONReader reader;
+	if (!info.empty() && reader.Parse(info.data(), info.size(), doc)) {
+		const double par = doc.Root()["objects"][size_t(0)]
+			["thumbnail_pixel_aspect"].AsDouble();
+		if (par >= 0.1 && par <= 10.0)
+			return par;
+	}
+	return 1.0;
+}
+
+// Use the last frame embedded by the core save-state writer. The state
+// and its preview then share the same lifetime and on-disk generation.
+static SDL_Surface *LoadCheckpointImage(const VDStringW &path) {
+	try {
+		VDFileStream file(path.c_str(),
+			nsVDFile::kRead | nsVDFile::kDenyNone | nsVDFile::kOpenExisting);
+		VDZipArchive zip;
+		zip.Init(&file);
+		const auto png = ReadCheckpointMember(zip, "thumbnail.png", 4 * 1024 * 1024);
+		if (png.empty())
+			return nullptr;
+		const double par = ReadCheckpointPixelAspect(zip);
+		file.close();
+		SDL_IOStream *io = SDL_IOFromConstMem(png.data(), png.size());
+		if (!io)
+			return nullptr;
+		SDL_Surface *image = IMG_Load_IO(io, true);
+		if (!image)
+			return nullptr;
+
+		const double displayWidth = image->w * par;
+		const double scale = std::min({1.0, 320.0 / displayWidth, 240.0 / image->h});
+		SDL_Surface *preview = SDL_CreateSurface(
+			std::max(1, static_cast<int>(displayWidth * scale + 0.5)),
+			std::max(1, static_cast<int>(image->h * scale + 0.5)),
+			SDL_PIXELFORMAT_BGRA32);
+		if (preview && !SDL_BlitSurfaceScaled(image, nullptr, preview, nullptr,
+			SDL_SCALEMODE_NEAREST)) {
+			SDL_DestroySurface(preview);
+			preview = nullptr;
+		}
+		SDL_DestroySurface(image);
+		return preview;
+	} catch (...) {
+		return nullptr;
+	}
+}
+#endif
+
 // =========================================================================
 // Disk thumbnail cache
 // =========================================================================
@@ -239,15 +313,34 @@ void GameArtCache::Shutdown() {
 }
 
 ImTextureID GameArtCache::GetTexture(const VDStringW &artPath, int *outW, int *outH) {
-	if (artPath.empty())
-		return (ImTextureID)0;
+	return FindOrQueueTexture(artPath, {artPath.c_str(), artPath.size()},
+		false, outW, outH, nullptr);
+}
 
-	std::wstring key(artPath.c_str(), artPath.size());
+ImTextureID GameArtCache::GetCheckpointTexture(const VDStringW &path,
+	sint64 modifiedTime, int &width, int &height, bool &loading)
+{
+	// Slots alternate and are eventually overwritten. Include the
+	// modification time so an old load cannot supply a new checkpoint.
+	std::wstring key(path.c_str(), path.size());
+	key.push_back(L'\0');
+	key += std::to_wstring(modifiedTime);
+	return FindOrQueueTexture(path, std::move(key), true,
+		&width, &height, &loading);
+}
+
+ImTextureID GameArtCache::FindOrQueueTexture(const VDStringW &path,
+	std::wstring key, bool checkpoint, int *outW, int *outH, bool *loading)
+{
+	if (loading) *loading = false;
+	if (path.empty())
+		return (ImTextureID)0;
 	auto it = mKeyToIndex.find(key);
 
 	if (it != mKeyToIndex.end()) {
 		auto &entry = mEntries[it->second];
 		entry.mLastAccessFrame = mFrameCounter;
+		if (loading) *loading = entry.mState == EntryState::Loading;
 		if (entry.mState == EntryState::Ready) {
 			if (outW) *outW = entry.mWidth;
 			if (outH) *outH = entry.mHeight;
@@ -275,9 +368,10 @@ ImTextureID GameArtCache::GetTexture(const VDStringW &artPath, int *outW, int *o
 
 	{
 		std::lock_guard<std::mutex> lock(mQueueMutex);
-		mLoadQueue.push_back(key);
+		mLoadQueue.push_back({std::move(key), path, checkpoint});
 	}
 	mLoaderCV.notify_one();
+	if (loading) *loading = true;
 
 	return (ImTextureID)0;
 }
@@ -295,35 +389,15 @@ void GameArtCache::ProcessPending() {
 		constexpr int kWasmLoadsPerFrame = 2;
 		int loaded = 0;
 		while (loaded < kWasmLoadsPerFrame) {
-			std::wstring key;
+			LoadRequest request;
 			{
 				std::lock_guard<std::mutex> lock(mQueueMutex);
 				if (mLoadQueue.empty())
 					break;
-				key = std::move(mLoadQueue.back());
+				request = std::move(mLoadQueue.back());
 				mLoadQueue.pop_back();
 			}
-
-			VDStringW artPath(key.c_str(), (uint32)key.size());
-			VDStringA thumbPath = GetThumbPath(artPath);
-			SDL_Surface *surf = LoadCachedThumb(thumbPath);
-			if (!surf) {
-				surf = LoadArtImage(artPath);
-				if (surf) {
-					SDL_Surface *scaled = ScaleDown(surf, 320, 240);
-					if (scaled) {
-						SDL_DestroySurface(surf);
-						surf = scaled;
-					}
-					SaveThumb(thumbPath, surf);
-				}
-			}
-
-			std::lock_guard<std::mutex> lock(mQueueMutex);
-			LoadResult r;
-			r.mKey     = std::move(key);
-			r.mSurface = surf;
-			mResultQueue.push_back(std::move(r));
+			LoadImage(std::move(request));
 			++loaded;
 		}
 	}
@@ -534,9 +608,34 @@ void GameArtCache::UploadSurface(CacheEntry &entry, SDL_Surface *surf) {
 	entry.mState = EntryState::Ready;
 }
 
+void GameArtCache::LoadImage(LoadRequest request) {
+	SDL_Surface *surf = nullptr;
+	if (request.mbCheckpoint) {
+#ifndef ALTIRRA_NO_SDL3_IMAGE
+		surf = LoadCheckpointImage(request.mPath);
+#endif
+	} else {
+		const VDStringA thumbPath = GetThumbPath(request.mPath);
+		surf = LoadCachedThumb(thumbPath);
+		if (!surf) {
+			surf = LoadArtImage(request.mPath);
+			if (surf) {
+				if (SDL_Surface *scaled = ScaleDown(surf, 320, 240)) {
+					SDL_DestroySurface(surf);
+					surf = scaled;
+				}
+				SaveThumb(thumbPath, surf);
+			}
+		}
+	}
+
+	std::lock_guard<std::mutex> lock(mQueueMutex);
+	mResultQueue.push_back({std::move(request.mKey), surf});
+}
+
 void GameArtCache::LoaderThread() {
 	while (!mShutdownFlag.load(std::memory_order_acquire)) {
-		std::wstring key;
+		LoadRequest request;
 		{
 			std::unique_lock<std::mutex> lock(mQueueMutex);
 			mLoaderCV.wait(lock, [this]() {
@@ -550,35 +649,9 @@ void GameArtCache::LoaderThread() {
 			if (mLoadQueue.empty())
 				continue;
 
-			key = std::move(mLoadQueue.back());
+			request = std::move(mLoadQueue.back());
 			mLoadQueue.pop_back();
 		}
-
-		VDStringW artPath(key.c_str(), (uint32)key.size());
-
-		VDStringA thumbPath = GetThumbPath(artPath);
-		SDL_Surface *surf = LoadCachedThumb(thumbPath);
-
-		if (!surf) {
-			surf = LoadArtImage(artPath);
-
-			if (surf) {
-				SDL_Surface *scaled = ScaleDown(surf, 320, 240);
-				if (scaled) {
-					SDL_DestroySurface(surf);
-					surf = scaled;
-				}
-
-				SaveThumb(thumbPath, surf);
-			}
-		}
-
-		{
-			std::lock_guard<std::mutex> lock(mQueueMutex);
-			LoadResult r;
-			r.mKey = std::move(key);
-			r.mSurface = surf;
-			mResultQueue.push_back(std::move(r));
-		}
+		LoadImage(std::move(request));
 	}
 }

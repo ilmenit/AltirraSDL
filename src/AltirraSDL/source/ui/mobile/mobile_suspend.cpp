@@ -176,7 +176,9 @@ VDStringW ATMobileUI_GetStartupGame() {
 	return game;
 }
 
-bool ATMobileUI_HasCheckpoint(const VDStringW &game, uint64 *savedAt) {
+bool ATMobileUI_HasCheckpoint(const VDStringW &game,
+	ATMobileCheckpointInfo *checkpoint)
+{
 	if (game.empty())
 		return false;
 	VDRegistryAppKey root(kResumeKey, false);
@@ -184,12 +186,14 @@ bool ATMobileUI_HasCheckpoint(const VDStringW &game, uint64 *savedAt) {
 	const int slot = ActiveSlot(gameKey, game);
 	if (slot < 0)
 		return false;
+	VDStringW path = CheckpointPath(game, slot);
 	SDL_PathInfo info{};
-	if (!SDL_GetPathInfo(VDTextWToU8(CheckpointPath(game, slot)).c_str(), &info))
+	if (!SDL_GetPathInfo(VDTextWToU8(path).c_str(), &info)
+		|| info.type != SDL_PATHTYPE_FILE)
 		return false;
-	if (savedAt)
-		*savedAt = static_cast<uint64>(SDL_NS_TO_SECONDS(info.modify_time));
-	return info.type == SDL_PATHTYPE_FILE;
+	if (checkpoint)
+		*checkpoint = {std::move(path), info.modify_time};
+	return true;
 }
 
 VDStringW ATMobileUI_GetSuspendStatePath() {

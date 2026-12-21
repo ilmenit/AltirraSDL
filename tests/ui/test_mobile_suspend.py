@@ -4,6 +4,7 @@ import struct
 import sys
 import time
 import zipfile
+from io import BytesIO
 from pathlib import Path
 
 import pytest
@@ -501,6 +502,58 @@ def test_library_variant_offers_continue_and_start_fresh(suspend_environment):
             assert checkpoint.exists()
     finally:
         emu.stop()
+
+
+def test_continue_preview_tracks_replaced_checkpoint_slot(suspend_environment, tmp_path):
+    images = pytest.importorskip("PIL.Image")
+    executable, game = suspend_environment
+    emu = launch(executable)
+    try:
+        boot_game(emu, game)
+        emu.pause()
+        observed_slots = []
+        colors = ((205, 24, 178), (22, 169, 79), (247, 126, 28))
+        for color in colors:
+            emu.send("suspend_state save")
+            checkpoint = Path(emu.send("suspend_state path")["path"])
+            observed_slots.append(checkpoint)
+            # Give otherwise identical saves distinct frames to detect stale
+            # previews when the two-slot checkpoint storage wraps around.
+            with zipfile.ZipFile(checkpoint) as archive:
+                assert archive.read("thumbnail.png")
+                entries = {name: archive.read(name) for name in archive.namelist()
+                           if name != "thumbnail.png"}
+            frame = BytesIO()
+            images.new("RGB", (192, 144), color).save(frame, format="PNG")
+            entries["thumbnail.png"] = frame.getvalue()
+            with zipfile.ZipFile(checkpoint, "w", zipfile.ZIP_DEFLATED) as archive:
+                for name, data in entries.items():
+                    archive.writestr(name, data)
+
+            emu.send("set_window_size 1280 720")
+            emu.send("mobile_screen browser")
+            emu.wait_frames(5)
+            item = next(i for i in emu.list_items() if i.get("label") == "##tile_0")
+            emu.click(item["window"], item["label"])
+            emu.wait_frames(3)
+            emu.send("set_window_size 320 640")
+            screenshot = tmp_path / "checkpoint-picker.png"
+            for _ in range(20):
+                emu.wait_frames(2)
+                emu.send(f"ui_screenshot {screenshot}")
+                with images.open(screenshot) as rendered:
+                    color_counts = rendered.convert("RGB").getcolors(rendered.width * rendered.height)
+                if any(pixel == color and count > 1000 for count, pixel in color_counts):
+                    break
+            else:
+                pytest.fail(f"The picker did not show the active checkpoint's {color} preview")
+            emu.send("physical_key down AC Back")
+            emu.send("physical_key up AC Back")
+            emu.wait_frames(5)
+        assert observed_slots[0] == observed_slots[2] != observed_slots[1]
+    finally:
+        emu.stop()
+
 
 def test_back_in_disk_side_picker_keeps_disk_drives_open(suspend_environment):
     executable, image = suspend_environment

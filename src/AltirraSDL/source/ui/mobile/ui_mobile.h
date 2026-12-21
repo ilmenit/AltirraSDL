@@ -185,7 +185,12 @@ bool ATMobileUI_PrepareUpdateRecovery(class ATSimulator &sim,
 	const ATMobileUIState &mobileState);
 VDStringW ATMobileUI_GetSuspendStatePath();
 VDStringW ATMobileUI_GetStartupGame();
-bool ATMobileUI_HasCheckpoint(const VDStringW &game, uint64 *savedAt = nullptr);
+struct ATMobileCheckpointInfo {
+	VDStringW path;
+	sint64 modifiedTime = 0; // Nanoseconds since the Unix epoch.
+};
+bool ATMobileUI_HasCheckpoint(const VDStringW &game,
+	ATMobileCheckpointInfo *checkpoint = nullptr);
 bool ATMobileUI_ContinueGame(class ATSimulator &sim, ATMobileUIState &mobileState,
 	const VDStringW &game, bool startup, std::string &error);
 

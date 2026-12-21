@@ -270,10 +270,10 @@ void RenderGameDetails(ATSimulator &sim, ATUIState &uiState,
 			statusColor = kind == 2 ? pal.warning : kind == 3 ? pal.danger : pal.success;
 		}
 
-		uint64 savedAt = 0;
+		ATMobileCheckpointInfo checkpoint;
 		const bool canContinue = entry.mVariants.size() == 1
-			&& ATMobileUI_HasCheckpoint(entry.mVariants.front().mPath, &savedAt);
-		const VDStringA checkpointCaption = GameBrowser_CheckpointCaption(savedAt);
+			&& ATMobileUI_HasCheckpoint(entry.mVariants.front().mPath, &checkpoint);
+		const VDStringA checkpointCaption = GameBrowser_CheckpointCaption(checkpoint.modifiedTime);
 		float footerH = (canContinue ? 2 : 1) * (btnH + spacingY);
 		if (!checkpointCaption.empty())
 			footerH += ImGui::CalcTextSize(checkpointCaption.c_str(), nullptr,

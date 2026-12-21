@@ -29,6 +29,8 @@ public:
 	// the image is loaded and ready. Queues a background load on first
 	// request. outW/outH receive the texture dimensions when available.
 	ImTextureID GetTexture(const VDStringW &artPath, int *outW, int *outH);
+	ImTextureID GetCheckpointTexture(const VDStringW &path, sint64 modifiedTime,
+		int &width, int &height, bool &loading);
 
 	// Must be called once per frame from the main thread to upload
 	// completed image loads to GPU textures and evict stale entries.
@@ -68,6 +70,12 @@ private:
 		SDL_Surface *mSurface = nullptr;
 	};
 
+	struct LoadRequest {
+		std::wstring mKey;
+		VDStringW mPath;
+		bool mbCheckpoint = false;
+	};
+
 	static constexpr size_t kMaxCacheSize = 512;
 	static constexpr int kMaxUploadsPerFrame = 4;
 
@@ -78,13 +86,16 @@ private:
 	std::thread mLoaderThread;
 	std::mutex mQueueMutex;
 	std::condition_variable mLoaderCV;
-	std::vector<std::wstring> mLoadQueue;
+	std::vector<LoadRequest> mLoadQueue;
 	std::vector<LoadResult> mResultQueue;
 	std::atomic<bool> mShutdownFlag{false};
 
 	VDStringA mThumbDir;
 
 	void LoaderThread();
+	ImTextureID FindOrQueueTexture(const VDStringW &path, std::wstring key,
+		bool checkpoint, int *width, int *height, bool *loading);
+	void LoadImage(LoadRequest request);
 	void EvictOldest();
 	void DestroyEntry(CacheEntry &entry);
 	void UploadSurface(CacheEntry &entry, SDL_Surface *surf);
