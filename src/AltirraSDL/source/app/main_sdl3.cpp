@@ -55,6 +55,7 @@ extern "C" bool ATWasmBrokerIsActive();
 #include <at/atcore/devicevideo.h>
 
 #include <vd2/system/vdtypes.h>
+#include <vd2/system/vdalloc.h>
 #include <vd2/system/VDString.h>
 #include <vd2/system/text.h>
 #include <vd2/system/registry.h>
@@ -453,6 +454,7 @@ static void UpdateMousePosition(ATInputManager *im, float mx, float my) {
 // TERMINATING so a forced OS shutdown doesn't lose the user's mounted
 // cart/disk or other runtime state.
 bool ATPersistAllForSuspend() {
+	GameBrowser_UpdatePlayTime(false);
 	bool saved = true;
 	try {
 		ATSaveSettings((ATSettingsCategory)(
@@ -1201,6 +1203,7 @@ static void HandleEvents() {
 		// or the app will SIGSEGV. Desktop minimize/restore events are
 		// handled independently and must not suspend emulation.
 		case SDL_EVENT_WILL_ENTER_BACKGROUND:
+			GameBrowser_UpdatePlayTime(false);
 			ATDisplayRecovery::Suspend();
 			SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
 				"Altirra: WILL_ENTER_BACKGROUND — releasing input");
@@ -3176,6 +3179,20 @@ int main(int argc, char *argv[]) {
 	});
 #endif
 	auto tickBody = [finishStartup]() {
+		bool emulating = false;
+		const vdscopeexit updatePlayTime([&] {
+			const bool showingGame = ATUIIsGamingMode()
+				? g_mobileState.gameLoaded
+					&& g_mobileState.currentScreen == ATMobileUIScreen::None
+					&& !ATMobileUI_HasDialog() && !GameBrowser_IsVariantPickerOpen()
+				: !g_uiState.showGameLibrary && !ATUIIsMenuOpen();
+			const bool focused = g_testModeEnabled ? ATTestModeWindowFocused(g_winActive)
+				: g_winActive && !g_headless;
+			GameBrowser_UpdatePlayTime(emulating && showingGame && focused
+				&& g_sim.IsRunning() && g_sim.IsPowered() && !g_appSuspended
+				&& !ATUIIsConfirmDialogActive() && !ATNightlyOwnsInput()
+				&& !ATNetplayGlue::IsSessionEngaged());
+		});
 #ifdef __ANDROID__
 		const Uint64 uiTickStarted = SDL_GetTicksNS();
 #else
@@ -3412,6 +3429,7 @@ int main(int argc, char *argv[]) {
 			RenderIdleUI(uiTickStarted);
 			return;
 		}
+		emulating = true;
 
 		// Turbo frame-skip: in turbo mode, drop most frames at the GTIA
 		// framebuffer-allocation level so GTIA skips artifacting / palette

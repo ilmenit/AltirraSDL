@@ -33,6 +33,7 @@ VDStringA ATUIMetadataDisplayTitle(const GameEntry& entry);
 VDStringA ATUIMetadataFactsLine(const GameEntry& entry);
 VDStringA ATUIMetadataGenreLine(const GameEntry& entry);
 VDStringA ATUIMetadataCopyLine(const GameEntry& entry);
+VDStringA ATUIMetadataPlayHistoryLine(const GameEntry& entry);
 
 // One-line "why there is nothing to show" text, or empty when the entry
 // does have metadata.  Shared so both frontends say the same thing.

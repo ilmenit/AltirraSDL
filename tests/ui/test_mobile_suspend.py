@@ -194,6 +194,60 @@ def test_background_foreground_preserves_run_state(suspend_environment, paused):
         emu.stop()
 
 
+def test_library_play_time_excludes_paused_and_background_time(suspend_environment):
+    executable, game = suspend_environment
+    cache = Path(os.environ["XDG_CONFIG_HOME"]) / "altirra" / "gamelibrary.json"
+
+    def play_time():
+        return json.loads(cache.read_text())["games"][0].get("playTimeMs", 0)
+
+    first = launch(executable)
+    try:
+        first.send("physical_focus gained")
+        boot_game(first, game)
+        time.sleep(0.35)
+        first.pause()
+        first.wait_frames(3)
+        paused_time = play_time()
+        assert paused_time >= 250
+        first.send("suspend_state save")
+        time.sleep(0.25)
+        assert play_time() == paused_time
+
+        first.resume()
+        time.sleep(0.35)
+        first.send("app_lifecycle background")
+        deadline = time.monotonic() + 3
+        while not first.query_state()["state"]["appSuspended"]:
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        suspended_time = play_time()
+        assert suspended_time >= paused_time + 250
+        time.sleep(0.25)
+        assert play_time() == suspended_time
+        first._proc.kill()
+        first._proc.wait(timeout=5)
+    finally:
+        first.stop()
+
+    second = launch(executable)
+    try:
+        assert play_time() == suspended_time
+        second.send("physical_focus gained")
+        second.send("mobile_screen none")
+        assert second.send("suspend_state restore")["restored"]
+        second.resume()
+        time.sleep(0.35)
+        second.send("mobile_screen browser")
+        second.wait_frames(3)
+        menu_time = play_time()
+        assert menu_time >= suspended_time + 250
+        time.sleep(0.25)
+        assert play_time() == menu_time
+    finally:
+        second.stop()
+
+
 @pytest.mark.parametrize("paused", [False, True])
 def test_suspend_drops_temporary_menu_pause(suspend_environment, paused):
     executable, image = suspend_environment

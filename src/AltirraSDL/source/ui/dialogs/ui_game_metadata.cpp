@@ -144,9 +144,29 @@ VDStringA ATUIMetadataCopyLine(const GameEntry& entry) {
 		AppendFact(line, buf);
 	}
 
+	AppendFact(line, ATUIMetadataPlayHistoryLine(entry).c_str());
+	return line;
+}
+
+VDStringA ATUIMetadataPlayHistoryLine(const GameEntry& entry) {
+	VDStringA line;
+	char buf[64];
 	if (entry.mPlayCount) {
 		snprintf(buf, sizeof buf, "played %u time%s",
 			(unsigned)entry.mPlayCount, entry.mPlayCount == 1 ? "" : "s");
+		AppendFact(line, buf);
+	}
+
+	if (entry.mPlayTimeMs) {
+		const auto seconds = static_cast<unsigned long long>(entry.mPlayTimeMs / 1000);
+		if (seconds >= 3600)
+			snprintf(buf, sizeof buf, "%lluh %llum total", seconds / 3600, seconds / 60 % 60);
+		else if (seconds >= 60)
+			snprintf(buf, sizeof buf, "%llum total", seconds / 60);
+		else if (seconds)
+			snprintf(buf, sizeof buf, "%llus total", seconds);
+		else
+			snprintf(buf, sizeof buf, "<1s total");
 		AppendFact(line, buf);
 	}
 

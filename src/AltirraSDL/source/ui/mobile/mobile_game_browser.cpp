@@ -70,6 +70,8 @@ static GameArtCache *s_artCache = nullptr;
 static bool s_needsRefresh = true;
 static uint64_t s_scanRevision = 0;
 static VDStringW s_currentGameVariantPath;
+static Uint64 s_lastGameplayTick = 0;
+static Uint64 s_unrecordedPlayTime = 0;
 static VDStringA s_searchFilter;
 static bool s_searchActive = false;
 static char s_searchBuf[128] = {};
@@ -362,15 +364,41 @@ VDStringA GameBrowser_SetCurrentFrameAsArt() {
 #endif
 }
 
+void GameBrowser_UpdatePlayTime(bool playing) {
+	if (!s_gameLibrary || s_currentGameVariantPath.empty()
+		|| (!playing && !s_lastGameplayTick))
+		return;
+
+	const Uint64 now = SDL_GetTicksNS();
+	// Browsers and operating systems can suspend the loop without
+	// delivering a lifecycle event before the next tick.
+	if (s_lastGameplayTick && now - s_lastGameplayTick < SDL_SECONDS_TO_NS(2))
+		s_unrecordedPlayTime += now - s_lastGameplayTick;
+	s_lastGameplayTick = playing ? now : 0;
+
+	if (!playing || s_unrecordedPlayTime >= SDL_SECONDS_TO_NS(60)) {
+		const Uint64 elapsedMs = SDL_NS_TO_MS(s_unrecordedPlayTime);
+		s_unrecordedPlayTime %= SDL_NS_PER_MS;
+		if (elapsedMs) {
+			try {
+				s_gameLibrary->RecordPlayTime(s_currentGameVariantPath, elapsedMs);
+			} catch (...) {
+				SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Could not save game play time");
+			}
+		}
+	}
+}
+
 void GameBrowser_SetCurrentGame(const VDStringW &variantPath) {
+	GameBrowser_UpdatePlayTime(false);
+	s_unrecordedPlayTime = 0;
+	if (!s_gameLibrary && !variantPath.empty())
+		GameBrowser_Init();
 	s_currentGameVariantPath = variantPath;
 	s_needsRefresh = true;
 }
 
 void GameBrowser_OnBootedGame(const VDStringW &variantPath) {
-	if (!s_gameLibrary)
-		GameBrowser_Init();
-
 	GameBrowser_SetCurrentGame(variantPath);
 
 	if (!s_gameLibrary || variantPath.empty())
@@ -1142,6 +1170,11 @@ void GameBrowser_RenderOverlays(ATSimulator &, ATMobileUIState &mobileState) {
 			ATTouchDragScroll();
 			const float previewH = std::min(dp(176.0f),
 				ImGui::GetContentRegionAvail().y * 0.40f);
+			if (!s_pickerMode && !s_variantPickerSwapCb) {
+				const auto history = ATUIMetadataPlayHistoryLine(entry);
+				if (!history.empty())
+					ATTouchMutedText(history.c_str());
+			}
 			for (int i = 0; i < (int)entry.mVariants.size(); ++i) {
 				const auto &variant = entry.mVariants[i];
 				const auto label = VDTextWToU8(variant.mLabel);
