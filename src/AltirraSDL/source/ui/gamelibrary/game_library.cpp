@@ -526,6 +526,9 @@ static bool ParseCacheDocument(const void *buf, size_t size,
 			auto playCount = g[L"playCount"];
 			if (playCount.IsInt())
 				entry.mPlayCount = (uint32_t)playCount.AsInt64();
+			auto playTime = g[L"playTimeMs"];
+			if (playTime.IsInt() && playTime.AsInt64() > 0)
+				entry.mPlayTimeMs = (uint64_t)playTime.AsInt64();
 
 			// v3: online metadata.  Absent in v1/v2 caches, which is
 			// exactly GameMetaStatus::None — "never attempted".
@@ -795,6 +798,11 @@ bool ATGameLibrary::WriteCacheFile(const VDStringW &path) const {
 			writer.WriteMemberName(L"playCount");
 			writer.WriteInt((sint64)entry.mPlayCount);
 
+			if (entry.mPlayTimeMs) {
+				writer.WriteMemberName(L"playTimeMs");
+				writer.WriteInt((sint64)entry.mPlayTimeMs);
+			}
+
 			if (entry.mLaunchProfileId != UINT32_MAX) {
 				writer.WriteMemberName(L"launchProfileId");
 				writer.WriteInt((sint64)entry.mLaunchProfileId);
@@ -967,6 +975,16 @@ void ATGameLibrary::RecordPlay(size_t entryIndex) {
 	auto &entry = mEntries[entryIndex];
 	entry.mLastPlayed = (uint64_t)std::time(nullptr);
 	entry.mPlayCount++;
+	SaveCache();
+}
+
+void ATGameLibrary::RecordPlayTime(const VDStringW &variantPath, uint64_t elapsedMs) {
+	const int index = FindEntryByVariantPath(variantPath);
+	if (index < 0)
+		return;
+
+	auto &total = mEntries[index].mPlayTimeMs;
+	total += std::min(elapsedMs, static_cast<uint64_t>(INT64_MAX) - total);
 	SaveCache();
 }
 
@@ -1631,6 +1649,7 @@ void ATGameLibrary::ClearHistory() {
 	for (auto &entry : mEntries) {
 		entry.mLastPlayed = 0;
 		entry.mPlayCount = 0;
+		entry.mPlayTimeMs = 0;
 	}
 	SaveCache();
 }
@@ -2403,6 +2422,7 @@ void ATGameLibrary::MergePlayHistory(std::vector<GameEntry> &newEntries,
 				const auto &old = oldEntries[it->second];
 				entry.mLastPlayed = old.mLastPlayed;
 				entry.mPlayCount = old.mPlayCount;
+				entry.mPlayTimeMs = old.mPlayTimeMs;
 				entry.mLaunchProfileId = old.mLaunchProfileId;
 				// Online metadata and downloaded media survive a
 				// rescan.  The scanner cannot rediscover any of it —

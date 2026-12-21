@@ -70,6 +70,8 @@ static GameArtCache *s_artCache = nullptr;
 static bool s_needsRefresh = true;
 static uint64_t s_scanRevision = 0;
 static VDStringW s_currentGameVariantPath;
+static Uint64 s_lastGameplayTick = 0;
+static Uint64 s_unrecordedPlayTime = 0;
 static VDStringA s_searchFilter;
 static bool s_searchActive = false;
 static char s_searchBuf[128] = {};
@@ -362,15 +364,41 @@ VDStringA GameBrowser_SetCurrentFrameAsArt() {
 #endif
 }
 
+void GameBrowser_UpdatePlayTime(bool playing) {
+	if (!s_gameLibrary || s_currentGameVariantPath.empty()
+		|| (!playing && !s_lastGameplayTick))
+		return;
+
+	const Uint64 now = SDL_GetTicksNS();
+	// Browsers and operating systems can suspend the loop without
+	// delivering a lifecycle event before the next tick.
+	if (s_lastGameplayTick && now - s_lastGameplayTick < SDL_SECONDS_TO_NS(2))
+		s_unrecordedPlayTime += now - s_lastGameplayTick;
+	s_lastGameplayTick = playing ? now : 0;
+
+	if (!playing || s_unrecordedPlayTime >= SDL_SECONDS_TO_NS(60)) {
+		const Uint64 elapsedMs = SDL_NS_TO_MS(s_unrecordedPlayTime);
+		s_unrecordedPlayTime %= SDL_NS_PER_MS;
+		if (elapsedMs) {
+			try {
+				s_gameLibrary->RecordPlayTime(s_currentGameVariantPath, elapsedMs);
+			} catch (...) {
+				SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Could not save game play time");
+			}
+		}
+	}
+}
+
 void GameBrowser_SetCurrentGame(const VDStringW &variantPath) {
+	GameBrowser_UpdatePlayTime(false);
+	s_unrecordedPlayTime = 0;
+	if (!s_gameLibrary && !variantPath.empty())
+		GameBrowser_Init();
 	s_currentGameVariantPath = variantPath;
 	s_needsRefresh = true;
 }
 
 void GameBrowser_OnBootedGame(const VDStringW &variantPath) {
-	if (!s_gameLibrary)
-		GameBrowser_Init();
-
 	GameBrowser_SetCurrentGame(variantPath);
 
 	if (!s_gameLibrary || variantPath.empty())
@@ -1091,21 +1119,26 @@ static void RenderCheckpointPreview(const ATMobileCheckpointInfo &checkpoint,
 		bool loading = false;
 		const auto texture = s_artCache->GetCheckpointTexture(checkpoint.path,
 			checkpoint.modifiedTime, w, h, loading);
-		const float width = std::min(dp(320.0f), ImGui::GetContentRegionAvail().x);
+		const float width = ImGui::GetContentRegionAvail().x;
 		const ImVec2 origin = ImGui::GetCursorScreenPos();
 		ImGui::Dummy(ImVec2(width, height));
 		if (ImGui::IsItemVisible()) {
 			auto *draw = ImGui::GetWindowDrawList();
+			// Center on the panel even when the child has a scrollbar.
+			const float centerX = ImGui::GetWindowPos().x + ImGui::GetWindowWidth() * .5f;
 			if (texture) {
-				const float scale = std::min(width / w, height / h);
+				const float available = 2.0f * std::min(centerX - origin.x,
+					origin.x + width - centerX);
+				const float displayWidth = std::clamp(available, 1.0f, dp(320.0f));
+				const float scale = std::min(displayWidth / w, height / h);
 				const ImVec2 size(w * scale, h * scale);
-				const ImVec2 min(origin.x + (width - size.x) * .5f,
+				const ImVec2 min(centerX - size.x * .5f,
 					origin.y + (height - size.y) * .5f);
 				draw->AddImage(texture, min, ImVec2(min.x + size.x, min.y + size.y));
 			} else {
 				const char *message = loading ? "Loading screenshot..." : "Screenshot unavailable";
 				const auto size = ImGui::CalcTextSize(message);
-				draw->AddText(ImVec2(origin.x + std::max(0.0f, (width - size.x) * .5f),
+				draw->AddText(ImVec2(std::max(origin.x, centerX - size.x * .5f),
 					origin.y + (height - size.y) * .5f),
 					ImGui::GetColorU32(ATMobileCol(ATMobileGetPalette().textMuted)), message);
 			}
@@ -1142,6 +1175,11 @@ void GameBrowser_RenderOverlays(ATSimulator &, ATMobileUIState &mobileState) {
 			ATTouchDragScroll();
 			const float previewH = std::min(dp(176.0f),
 				ImGui::GetContentRegionAvail().y * 0.40f);
+			if (!s_pickerMode && !s_variantPickerSwapCb) {
+				const auto history = ATUIMetadataPlayHistoryLine(entry);
+				if (!history.empty())
+					ATTouchMutedText(history.c_str());
+			}
 			for (int i = 0; i < (int)entry.mVariants.size(); ++i) {
 				const auto &variant = entry.mVariants[i];
 				const auto label = VDTextWToU8(variant.mLabel);

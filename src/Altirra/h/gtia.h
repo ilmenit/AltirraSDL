@@ -510,8 +510,9 @@ public:
 	void RemoveRawFrameCallback(const ATGTIARawFrameFn *fn);
 
 	bool IsLastFrameBufferAvailable() const;
+	enum class FrameCapture { Display, Preview };
 	bool GetLastFrameBuffer(VDPixmapBuffer& pxbuf, VDPixmap& px,
-		float *pixelAspect = nullptr) const;
+		float *pixelAspect = nullptr, FrameCapture mode = FrameCapture::Display) const;
 	bool GetLastFrameBufferRaw(VDPixmapBuffer& pxbuf, VDPixmap& px, float& par) const;
 
 	uint32 GetBackgroundColor24() const { return mPalette[mPFBAK]; }

@@ -249,6 +249,7 @@ void GameBrowser_ClearArtCache();
 // so it shows up in Last Played on the next open.
 void GameBrowser_SetCurrentGame(const VDStringW &variantPath);
 void GameBrowser_OnBootedGame(const VDStringW &variantPath);
+void GameBrowser_UpdatePlayTime(bool playing);
 class ATGameLibrary;
 ATGameLibrary *GetGameLibrary();
 

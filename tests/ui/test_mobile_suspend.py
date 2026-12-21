@@ -194,6 +194,60 @@ def test_background_foreground_preserves_run_state(suspend_environment, paused):
         emu.stop()
 
 
+def test_library_play_time_excludes_paused_and_background_time(suspend_environment):
+    executable, game = suspend_environment
+    cache = Path(os.environ["XDG_CONFIG_HOME"]) / "altirra" / "gamelibrary.json"
+
+    def play_time():
+        return json.loads(cache.read_text())["games"][0].get("playTimeMs", 0)
+
+    first = launch(executable)
+    try:
+        first.send("physical_focus gained")
+        boot_game(first, game)
+        time.sleep(0.35)
+        first.pause()
+        first.wait_frames(3)
+        paused_time = play_time()
+        assert paused_time >= 250
+        first.send("suspend_state save")
+        time.sleep(0.25)
+        assert play_time() == paused_time
+
+        first.resume()
+        time.sleep(0.35)
+        first.send("app_lifecycle background")
+        deadline = time.monotonic() + 3
+        while not first.query_state()["state"]["appSuspended"]:
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        suspended_time = play_time()
+        assert suspended_time >= paused_time + 250
+        time.sleep(0.25)
+        assert play_time() == suspended_time
+        first._proc.kill()
+        first._proc.wait(timeout=5)
+    finally:
+        first.stop()
+
+    second = launch(executable)
+    try:
+        assert play_time() == suspended_time
+        second.send("physical_focus gained")
+        second.send("mobile_screen none")
+        assert second.send("suspend_state restore")["restored"]
+        second.resume()
+        time.sleep(0.35)
+        second.send("mobile_screen browser")
+        second.wait_frames(3)
+        menu_time = play_time()
+        assert menu_time >= suspended_time + 250
+        time.sleep(0.25)
+        assert play_time() == menu_time
+    finally:
+        second.stop()
+
+
 @pytest.mark.parametrize("paused", [False, True])
 def test_suspend_drops_temporary_menu_pause(suspend_environment, paused):
     executable, image = suspend_environment
@@ -563,12 +617,38 @@ def test_continue_preview_tracks_checkpoint_frame_and_aspect(suspend_environment
                     pytest.fail(f"The picker did not show the active checkpoint's {color} preview")
                 aspect = (box[2] - box[0]) / (box[3] - box[1])
                 assert aspect == pytest.approx(336 * base_par / 224, abs=0.04)
+                assert (box[2] + box[0]) / 2 == pytest.approx(width / 2, abs=2)
             emu.send("physical_key down AC Back")
             emu.send("physical_key up AC Back")
             emu.wait_frames(5)
         assert observed_slots[0] == observed_slots[2] != observed_slots[1]
     finally:
         emu.stop()
+
+
+def test_checkpoint_preview_omits_simulated_scanline_gaps(suspend_environment, tmp_path):
+    executable, game = suspend_environment
+    settings = tmp_path / "config" / "altirra" / "settings.ini"
+    with settings.open("a") as ini:
+        ini.write('"PerformancePreset" = 3\n"FxScanlines" = 1\n')
+
+    with AltirraTestHarness(executable=executable, extra_args=["--ui-mode", "gaming"]) as emu:
+        emu.close_dialog("SetupWizard")
+        boot_game(emu, game)
+        emu.wait_frames(5)
+        emu.pause()
+        emu.send("suspend_state save")
+        checkpoint = Path(emu.send("suspend_state path")["path"])
+        rendered = tmp_path / "display.png"
+        emu.screenshot(str(rendered))
+        with zipfile.ZipFile(checkpoint) as archive:
+            width, height = struct.unpack_from(">II", archive.read("thumbnail.png"), 16)
+            info = json.loads(archive.read("savestateinfo.json"))["objects"][0]
+        _, display_height = struct.unpack_from(">II", rendered.read_bytes(), 16)
+        assert display_height == 2 * height
+        assert width == 2 * (info["thumbnail_x2"] - info["thumbnail_x1"])
+        assert height == info["thumbnail_y2"] - info["thumbnail_y1"]
+        assert info["thumbnail_pixel_aspect"] == pytest.approx(0.857141)
 
 
 def test_back_in_disk_side_picker_keeps_disk_drives_open(suspend_environment):
