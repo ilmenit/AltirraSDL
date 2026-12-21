@@ -141,7 +141,7 @@ bool ATUIWantCaptureMouse();
 float ATUIGetMeasuredFPS();
 
 void ATUIRenderFrame(ATSimulator &sim, VDVideoDisplaySDL3 &display,
-	IDisplayBackend *backend, ATUIState &state);
+	IDisplayBackend *backend, ATUIState &state, const char *startupStatus);
 
 void ATUIExportDebugHelp();
 bool ATUIExportDebugHelpForTest(const char *utf8Path, VDStringW& outPath);

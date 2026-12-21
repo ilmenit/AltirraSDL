@@ -54,12 +54,25 @@ bool BeginMobileDialogScreen(const ATMobileUIState &state, const char *id,
 	ImGui::PopStyleColor(2);
 	if (visible) {
 		s_dialogFrame = ImGui::GetFrameCount();
-		ImGui::PushStyleColor(ImGuiCol_Text, ATMobileCol(palette.textTitle));
-		ImGui::TextWrapped("%s", title);
-		ImGui::PopStyleColor();
-		ImGui::Separator();
+		if (title) {
+			ImGui::PushStyleColor(ImGuiCol_Text, ATMobileCol(palette.textTitle));
+			ImGui::TextWrapped("%s", title);
+			ImGui::PopStyleColor();
+			ImGui::Separator();
+		}
 	}
 	return visible;
+}
+
+void ATMobileUI_RenderStartupStatus(const ATMobileUIState &state, const char *text) {
+	if (BeginMobileDialogScreen(state, "##MobileStartupStatus", nullptr)) {
+		const ImVec2 window = ImGui::GetWindowSize();
+		const ImVec2 textSize = ImGui::CalcTextSize(text);
+		ImGui::SetCursorPos(ImVec2(std::max(0.0f, (window.x - textSize.x) * .5f),
+			std::max(0.0f, (window.y - textSize.y) * .5f)));
+		ImGui::TextUnformatted(text);
+	}
+	ImGui::End();
 }
 
 bool MobileDialogRenderedThisFrame() {

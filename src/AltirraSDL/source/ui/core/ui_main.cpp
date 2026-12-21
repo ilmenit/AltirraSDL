@@ -2818,7 +2818,7 @@ void ATUIRenderMainDisplayTextSelection() {
 // =========================================================================
 
 void ATUIRenderFrame(ATSimulator &sim, VDVideoDisplaySDL3 &display,
-	IDisplayBackend *backend, ATUIState &state)
+	IDisplayBackend *backend, ATUIState &state, const char *startupStatus)
 {
 	// Clipboard capture — must happen BEFORE ImGui::NewFrame() so the
 	// framebuffer contains only the Atari frame, not the ImGui overlay.
@@ -2858,11 +2858,18 @@ void ATUIRenderFrame(ATSimulator &sim, VDVideoDisplaySDL3 &display,
 	};
 	if (ATNightlyStartupPending() || gamingUpdate) {
 		ATNightlyRender(sim, state);
+		if (startupStatus && ATUIIsGamingMode() && !ATNightlyOwnsInput())
+			ATMobileUI_RenderStartupStatus(g_mobileState, startupStatus);
 		submitUI();
 		return;
 	}
 	if (gamingConfirm) {
 		ATUIRenderConfirmDialogs();
+		submitUI();
+		return;
+	}
+	if (startupStatus && ATUIIsGamingMode() && !ATMobileUI_HasDialog()) {
+		ATMobileUI_RenderStartupStatus(g_mobileState, startupStatus);
 		submitUI();
 		return;
 	}

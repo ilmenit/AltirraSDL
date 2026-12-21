@@ -180,6 +180,8 @@ bool ATMobileUI_SaveSwitchCheckpoint(class ATSimulator &sim,
 	const ATMobileUIState &mobileState, std::string &error);
 bool ATMobileUI_RestoreSuspendState(class ATSimulator &sim,
 	ATMobileUIState &mobileState, bool force = false);
+void ATMobileUI_PrepareStartupCheckpoint(const ATMobileUIState &mobileState, bool force);
+void ATMobileUI_DiscardStartupPreparation(bool wait);
 bool ATMobileUI_ClearSuspendState();
 bool ATMobileUI_PrepareUpdateRecovery(class ATSimulator &sim,
 	const ATMobileUIState &mobileState);
