@@ -3,6 +3,7 @@
 
 #include <stdafx.h>
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <SDL3/SDL.h>
 #include <imgui.h>
@@ -24,6 +25,7 @@
 
 #include "display_backend.h"
 #include "gl_helpers.h"
+#include "gtia.h"
 
 #include "game_library_art.h"
 
@@ -159,17 +161,35 @@ static vdfastvector<uint8> ReadCheckpointMember(VDZipArchive &zip,
 	return bytes;
 }
 
-static double ReadCheckpointPixelAspect(VDZipArchive &zip) {
-	const auto info = ReadCheckpointMember(zip, "savestateinfo.json", 64 * 1024);
+static double ReadCheckpointPixelAspect(const vdfastvector<uint8> &info,
+	const SDL_Surface &image)
+{
 	VDJSONDocument doc;
 	VDJSONReader reader;
-	if (!info.empty() && reader.Parse(info.data(), info.size(), doc)) {
-		const double par = doc.Root()["objects"][size_t(0)]
-			["thumbnail_pixel_aspect"].AsDouble();
-		if (par >= 0.1 && par <= 10.0)
-			return par;
+	if (info.empty() || !reader.Parse(info.data(), info.size(), doc))
+		return 1.0;
+
+	const auto frame = doc.Root()["objects"][size_t(0)];
+	const double par = frame["thumbnail_pixel_aspect"].AsDouble();
+	if (!(par >= 0.1 && par <= 10.0))
+		return 1.0;
+
+	const double scanWidth = frame["thumbnail_x2"].AsDouble()
+		- frame["thumbnail_x1"].AsDouble();
+	const double scanHeight = frame["thumbnail_y2"].AsDouble()
+		- frame["thumbnail_y1"].AsDouble();
+
+	// Older saves with interlace and accelerated scanlines lost a
+	// factor of two in their PAR. Only repair the legacy value when
+	// the PNG really contains two fields and its width matches GTIA.
+	if (image.h == 2 * scanHeight
+		&& (image.w == 2 * scanWidth || image.w == 4 * scanWidth)) {
+		const double base = par * image.w / (2 * scanWidth);
+		if (std::abs(base - ATGTIAEmulator::GetNativePixelAspectRatio(false)) < 0.0001
+			|| std::abs(base - ATGTIAEmulator::GetNativePixelAspectRatio(true)) < 0.0001)
+			return par * 2;
 	}
-	return 1.0;
+	return par;
 }
 
 // Use the last frame embedded by the core save-state writer. The state
@@ -183,7 +203,7 @@ static SDL_Surface *LoadCheckpointImage(const VDStringW &path) {
 		const auto png = ReadCheckpointMember(zip, "thumbnail.png", 4 * 1024 * 1024);
 		if (png.empty())
 			return nullptr;
-		const double par = ReadCheckpointPixelAspect(zip);
+		const auto info = ReadCheckpointMember(zip, "savestateinfo.json", 64 * 1024);
 		file.close();
 		SDL_IOStream *io = SDL_IOFromConstMem(png.data(), png.size());
 		if (!io)
@@ -192,6 +212,7 @@ static SDL_Surface *LoadCheckpointImage(const VDStringW &path) {
 		if (!image)
 			return nullptr;
 
+		const double par = ReadCheckpointPixelAspect(info, *image);
 		const double displayWidth = image->w * par;
 		const double scale = std::min({1.0, 320.0 / displayWidth, 240.0 / image->h});
 		SDL_Surface *preview = SDL_CreateSurface(

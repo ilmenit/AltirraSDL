@@ -160,7 +160,7 @@ void RestoreMounts(VDRegistryKey &key, ATSimulator &sim) {
 void SaveMobileStateAtomically(ATSimulator &sim, const VDStringW &path,
 	const VDStringW &temporaryPath)
 {
-	sim.SaveState(temporaryPath.c_str());
+	sim.SaveState(temporaryPath.c_str(), ATSimulator::SnapshotThumbnail::Display);
 	if (!SDL_RenamePath(VDTextWToU8(temporaryPath).c_str(),
 		VDTextWToU8(path).c_str())) {
 		MyError error("Could not replace the save state: %s", SDL_GetError());

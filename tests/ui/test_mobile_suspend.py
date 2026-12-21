@@ -1,4 +1,5 @@
 """Suspend checkpoints survive process loss and failed replacement."""
+import json
 import os
 import struct
 import sys
@@ -504,16 +505,21 @@ def test_library_variant_offers_continue_and_start_fresh(suspend_environment):
         emu.stop()
 
 
-def test_continue_preview_tracks_replaced_checkpoint_slot(suspend_environment, tmp_path):
+def test_continue_preview_tracks_checkpoint_frame_and_aspect(suspend_environment, tmp_path):
     images = pytest.importorskip("PIL.Image")
+    image_ops = pytest.importorskip("PIL.ImageChops")
     executable, game = suspend_environment
     emu = launch(executable)
     try:
         boot_game(emu, game)
         emu.pause()
         observed_slots = []
-        colors = ((205, 24, 178), (22, 169, 79), (247, 126, 28))
-        for color in colors:
+        # Cover the old interlace + accelerated scanlines value in both
+        # standards, then a corrected NTSC preview in the reused slot.
+        cases = (((205, 24, 178), 0.857141, True),
+                 ((22, 169, 79), 1.03964, True),
+                 ((247, 126, 28), 0.857141, False))
+        for color, base_par, legacy in cases:
             emu.send("suspend_state save")
             checkpoint = Path(emu.send("suspend_state path")["path"])
             observed_slots.append(checkpoint)
@@ -524,8 +530,13 @@ def test_continue_preview_tracks_replaced_checkpoint_slot(suspend_environment, t
                 entries = {name: archive.read(name) for name in archive.namelist()
                            if name != "thumbnail.png"}
             frame = BytesIO()
-            images.new("RGB", (192, 144), color).save(frame, format="PNG")
+            images.new("RGB", (336, 448), color).save(frame, format="PNG")
             entries["thumbnail.png"] = frame.getvalue()
+            info = json.loads(entries["savestateinfo.json"])
+            info["objects"][0].update(thumbnail_x1=44, thumbnail_x2=212,
+                                      thumbnail_y1=16, thumbnail_y2=240,
+                                      thumbnail_pixel_aspect=base_par * (1 if legacy else 2))
+            entries["savestateinfo.json"] = json.dumps(info).encode()
             with zipfile.ZipFile(checkpoint, "w", zipfile.ZIP_DEFLATED) as archive:
                 for name, data in entries.items():
                     archive.writestr(name, data)
@@ -536,17 +547,22 @@ def test_continue_preview_tracks_replaced_checkpoint_slot(suspend_environment, t
             item = next(i for i in emu.list_items() if i.get("label") == "##tile_0")
             emu.click(item["window"], item["label"])
             emu.wait_frames(3)
-            emu.send("set_window_size 320 640")
             screenshot = tmp_path / "checkpoint-picker.png"
-            for _ in range(20):
-                emu.wait_frames(2)
-                emu.send(f"ui_screenshot {screenshot}")
-                with images.open(screenshot) as rendered:
-                    color_counts = rendered.convert("RGB").getcolors(rendered.width * rendered.height)
-                if any(pixel == color and count > 1000 for count, pixel in color_counts):
-                    break
-            else:
-                pytest.fail(f"The picker did not show the active checkpoint's {color} preview")
+            for width, height in ((320, 640), (640, 320)):
+                emu.send(f"set_window_size {width} {height}")
+                for _ in range(20):
+                    emu.wait_frames(2)
+                    emu.send(f"ui_screenshot {screenshot}")
+                    with images.open(screenshot) as rendered:
+                        difference = image_ops.difference(
+                            rendered.convert("RGB"), images.new("RGB", rendered.size, color))
+                        box = difference.convert("L").point(lambda p: 0 if p else 255).getbbox()
+                    if box and (box[2] - box[0]) * (box[3] - box[1]) > 1000:
+                        break
+                else:
+                    pytest.fail(f"The picker did not show the active checkpoint's {color} preview")
+                aspect = (box[2] - box[0]) / (box[3] - box[1])
+                assert aspect == pytest.approx(336 * base_par / 224, abs=0.04)
             emu.send("physical_key down AC Back")
             emu.send("physical_key up AC Back")
             emu.wait_frames(5)

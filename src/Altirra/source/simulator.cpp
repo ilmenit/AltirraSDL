@@ -4017,11 +4017,11 @@ bool ATSimulator::LoadState(ATSaveStateReader& reader, ATStateLoadContext *pctx)
 	return true;
 }
 
-void ATSimulator::SaveState(const wchar_t *path) {
+void ATSimulator::SaveState(const wchar_t *path, SnapshotThumbnail thumbnail) {
 	try {
 		vdrefptr<IATSerializable> snapshot;
 		vdrefptr<IATSerializable> snapshotInfo;
-		CreateSnapshot(~snapshot, ~snapshotInfo);
+		CreateSnapshot(~snapshot, ~snapshotInfo, thumbnail);
 
 		VDFileStream fs(path, nsVDFile::kWrite | nsVDFile::kCreateAlways | nsVDFile::kSequential);
 		VDBufferedWriteStream bs(&fs, 4096);
@@ -4553,15 +4553,20 @@ ATSnapshotStatus ATSimulator::GetSnapshotStatus() const {
 	return status;
 }
 
-void ATSimulator::CreateSnapshot(IATSerializable **ppSnapshot, IATSerializable **ppSnapInfo) {
+void ATSimulator::CreateSnapshot(IATSerializable **ppSnapshot,
+	IATSerializable **ppSnapInfo, SnapshotThumbnail thumbnail)
+{
 	vdrefptr<ATSaveState> root(new ATSaveState);
 	vdrefptr<ATSaveStateInfo> info(new ATSaveStateInfo);
 
 	VDPixmapBuffer pxbuf;
 	VDPixmap px;
 	float par;
-	if (ppSnapInfo && mGTIA.GetLastFrameBufferRaw(pxbuf, px, par)) {
-		if (pxbuf.data)
+	const bool haveImage = ppSnapInfo && (thumbnail == SnapshotThumbnail::Display
+		? mGTIA.GetLastFrameBuffer(pxbuf, px, &par)
+		: mGTIA.GetLastFrameBufferRaw(pxbuf, px, par));
+	if (haveImage) {
+		if (pxbuf.data == px.data && pxbuf.w == px.w && pxbuf.h == px.h)
 			info->mImage = std::move(pxbuf);
 		else
 			info->mImage.assign(px);

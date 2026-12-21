@@ -1127,7 +1127,7 @@ double ATGTIAEmulator::GetPixelAspectRatio() const {
 	// a PAL environment or vice versa. PAL-60, for instance, involves munging NTSC video
 	// into a form good enough for a PAL decoder to accept. Therefore, we assume that the
 	// video uses NTSC pixel aspect ratio, but is displayed with PAL colors.
-	const double parCorrection = mb50HzMode ? 1.03964 : 0.857141;
+	const double parCorrection = GetNativePixelAspectRatio(mb50HzMode);
 
 	int ix = 1, iy = 1;
 	GetPixelAspectMultiple(ix, iy);
@@ -1321,7 +1321,9 @@ bool ATGTIAEmulator::IsLastFrameBufferAvailable() const {
 	return mpLastFrame != nullptr;
 }
 
-bool ATGTIAEmulator::GetLastFrameBuffer(VDPixmapBuffer& pxbuf, VDPixmap& px) const {
+bool ATGTIAEmulator::GetLastFrameBuffer(VDPixmapBuffer& pxbuf, VDPixmap& px,
+	float *pixelAspect) const
+{
 	if (!mpLastFrame)
 		return false;
 
@@ -1329,6 +1331,12 @@ bool ATGTIAEmulator::GetLastFrameBuffer(VDPixmapBuffer& pxbuf, VDPixmap& px) con
 		px = mpLastFrame->ApplyScreenFX(pxbuf, mpLastFrame->mPixmap, false);
 	} else {
 		px = mpLastFrame->mPixmap;
+	}
+
+	if (pixelAspect) {
+		const auto& raw = mpLastFrame->mPixmap;
+		*pixelAspect = mpLastFrame->mRawPAR * ((float)px.h / raw.h)
+			* ((float)raw.w / px.w);
 	}
 
 	return true;
@@ -2052,10 +2060,11 @@ bool ATGTIAEmulator::BeginFrame(uint32 frameNumber, uint32 y, bool force, bool d
 
 		fb->mpPalette = mPalette;
 
-		fb->mRawPAR = (float)GetPixelAspectRatio();
-
-		if (mFrameProperties.mbAccelScanlines)
-			fb->mRawPAR *= 0.5f;
+		// Match the pixels and fields actually written into the pixmap.
+		// Accelerated scanlines can coexist with two interlaced fields.
+		fb->mRawPAR = (float)GetNativePixelAspectRatio(mb50HzMode)
+			* (dualFieldFrame ? 2.0f : 1.0f)
+			/ (mFrameProperties.mbOutputHoriz2x ? 2.0f : 1.0f);
 
 		mRawFrame = mPreArtifactFrame;
 
