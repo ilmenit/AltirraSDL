@@ -617,12 +617,38 @@ def test_continue_preview_tracks_checkpoint_frame_and_aspect(suspend_environment
                     pytest.fail(f"The picker did not show the active checkpoint's {color} preview")
                 aspect = (box[2] - box[0]) / (box[3] - box[1])
                 assert aspect == pytest.approx(336 * base_par / 224, abs=0.04)
+                assert (box[2] + box[0]) / 2 == pytest.approx(width / 2, abs=2)
             emu.send("physical_key down AC Back")
             emu.send("physical_key up AC Back")
             emu.wait_frames(5)
         assert observed_slots[0] == observed_slots[2] != observed_slots[1]
     finally:
         emu.stop()
+
+
+def test_checkpoint_preview_omits_simulated_scanline_gaps(suspend_environment, tmp_path):
+    executable, game = suspend_environment
+    settings = tmp_path / "config" / "altirra" / "settings.ini"
+    with settings.open("a") as ini:
+        ini.write('"PerformancePreset" = 3\n"FxScanlines" = 1\n')
+
+    with AltirraTestHarness(executable=executable, extra_args=["--ui-mode", "gaming"]) as emu:
+        emu.close_dialog("SetupWizard")
+        boot_game(emu, game)
+        emu.wait_frames(5)
+        emu.pause()
+        emu.send("suspend_state save")
+        checkpoint = Path(emu.send("suspend_state path")["path"])
+        rendered = tmp_path / "display.png"
+        emu.screenshot(str(rendered))
+        with zipfile.ZipFile(checkpoint) as archive:
+            width, height = struct.unpack_from(">II", archive.read("thumbnail.png"), 16)
+            info = json.loads(archive.read("savestateinfo.json"))["objects"][0]
+        _, display_height = struct.unpack_from(">II", rendered.read_bytes(), 16)
+        assert display_height == 2 * height
+        assert width == 2 * (info["thumbnail_x2"] - info["thumbnail_x1"])
+        assert height == info["thumbnail_y2"] - info["thumbnail_y1"]
+        assert info["thumbnail_pixel_aspect"] == pytest.approx(0.857141)
 
 
 def test_back_in_disk_side_picker_keeps_disk_drives_open(suspend_environment):

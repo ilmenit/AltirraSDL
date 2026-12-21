@@ -4563,7 +4563,7 @@ void ATSimulator::CreateSnapshot(IATSerializable **ppSnapshot,
 	VDPixmap px;
 	float par;
 	const bool haveImage = ppSnapInfo && (thumbnail == SnapshotThumbnail::Display
-		? mGTIA.GetLastFrameBuffer(pxbuf, px, &par)
+		? mGTIA.GetLastFrameBuffer(pxbuf, px, &par, ATGTIAEmulator::FrameCapture::Preview)
 		: mGTIA.GetLastFrameBufferRaw(pxbuf, px, par));
 	if (haveImage) {
 		if (pxbuf.data == px.data && pxbuf.w == px.w && pxbuf.h == px.h)

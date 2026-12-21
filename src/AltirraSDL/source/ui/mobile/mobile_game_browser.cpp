@@ -1119,21 +1119,26 @@ static void RenderCheckpointPreview(const ATMobileCheckpointInfo &checkpoint,
 		bool loading = false;
 		const auto texture = s_artCache->GetCheckpointTexture(checkpoint.path,
 			checkpoint.modifiedTime, w, h, loading);
-		const float width = std::min(dp(320.0f), ImGui::GetContentRegionAvail().x);
+		const float width = ImGui::GetContentRegionAvail().x;
 		const ImVec2 origin = ImGui::GetCursorScreenPos();
 		ImGui::Dummy(ImVec2(width, height));
 		if (ImGui::IsItemVisible()) {
 			auto *draw = ImGui::GetWindowDrawList();
+			// Center on the panel even when the child has a scrollbar.
+			const float centerX = ImGui::GetWindowPos().x + ImGui::GetWindowWidth() * .5f;
 			if (texture) {
-				const float scale = std::min(width / w, height / h);
+				const float available = 2.0f * std::min(centerX - origin.x,
+					origin.x + width - centerX);
+				const float displayWidth = std::clamp(available, 1.0f, dp(320.0f));
+				const float scale = std::min(displayWidth / w, height / h);
 				const ImVec2 size(w * scale, h * scale);
-				const ImVec2 min(origin.x + (width - size.x) * .5f,
+				const ImVec2 min(centerX - size.x * .5f,
 					origin.y + (height - size.y) * .5f);
 				draw->AddImage(texture, min, ImVec2(min.x + size.x, min.y + size.y));
 			} else {
 				const char *message = loading ? "Loading screenshot..." : "Screenshot unavailable";
 				const auto size = ImGui::CalcTextSize(message);
-				draw->AddText(ImVec2(origin.x + std::max(0.0f, (width - size.x) * .5f),
+				draw->AddText(ImVec2(std::max(origin.x, centerX - size.x * .5f),
 					origin.y + (height - size.y) * .5f),
 					ImGui::GetColorU32(ATMobileCol(ATMobileGetPalette().textMuted)), message);
 			}

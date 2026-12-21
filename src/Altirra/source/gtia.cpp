@@ -391,7 +391,8 @@ public:
 	}
 
 	VDPixmap ApplyScreenFX(const VDPixmap& px) override;
-	VDPixmap ApplyScreenFX(VDPixmapBuffer& dst, const VDPixmap& px, bool enableSignedOutput);
+	VDPixmap ApplyScreenFX(VDPixmapBuffer& dst, const VDPixmap& px,
+		bool enableSignedOutput, bool includeScanlines = true);
 	void DuplicateField();
 
 	vdrefptr<ATFrameTracker> mpTracker;
@@ -407,6 +408,7 @@ public:
 
 	bool mbDroppedFrame = false;		// this frame is being rendered but won't be presented
 	bool mbDualFieldFrame = false;		// frame is interlaced
+	bool mbSoftScanlines = false;		// second field contains simulated gaps
 	bool mbLowerField = false;			// computer rendered to lower field of interlaced frame
 	bool mbDuplicateField = false;		// set if the computer should render to _both_ fields
 	bool mbIncludeHBlank = false;
@@ -417,9 +419,12 @@ VDPixmap ATFrameBuffer::ApplyScreenFX(const VDPixmap& px) {
 	return ApplyScreenFX(mEmulatedFXBuffer, px, false);
 }
 
-VDPixmap ATFrameBuffer::ApplyScreenFX(VDPixmapBuffer& dstBuffer, const VDPixmap& px, bool enableSignedOutput) {
+VDPixmap ATFrameBuffer::ApplyScreenFX(VDPixmapBuffer& dstBuffer, const VDPixmap& px,
+	bool enableSignedOutput, bool includeScanlines)
+{
 	// Software scanlines only support noninterlaced frames.
-	const bool scanlines = mScreenFX.mScanlineIntensity != 0.0f && !mbDualFieldFrame;
+	const bool scanlines = includeScanlines && mScreenFX.mScanlineIntensity != 0.0f
+		&& !mbDualFieldFrame;
 
 	const bool src32 = (mBuffer.format == nsVDPixmap::kPixFormat_XRGB8888);
 	const uint32 w = px.w;
@@ -433,7 +438,8 @@ VDPixmap ATFrameBuffer::ApplyScreenFX(VDPixmapBuffer& dstBuffer, const VDPixmap&
 
 	// If we have P8 input, we need to enable output correction even if screenFX doesn't call for it, as it
 	// needs to be baked into the palette.
-	const bool bypassOutputCorrection = (mScreenFX.mColorCorrectionMatrix[0][0] == 0.0f) && src32;
+	const bool bypassOutputCorrection = src32 && mScreenFX.mGamma == 1.0f
+		&& mScreenFX.mColorCorrectionMatrix[0][0] == 0.0f;
 
 	// We may be called in the middle of a frame for an immediate update, so we must suspend
 	// and restore the existing frame settings.
@@ -1322,16 +1328,22 @@ bool ATGTIAEmulator::IsLastFrameBufferAvailable() const {
 }
 
 bool ATGTIAEmulator::GetLastFrameBuffer(VDPixmapBuffer& pxbuf, VDPixmap& px,
-	float *pixelAspect) const
+	float *pixelAspect, FrameCapture mode) const
 {
 	if (!mpLastFrame)
 		return false;
 
 	if (mpLastFrame->mpScreenFX) {
-		px = mpLastFrame->ApplyScreenFX(pxbuf, mpLastFrame->mPixmap, false);
+		px = mpLastFrame->ApplyScreenFX(pxbuf, mpLastFrame->mPixmap, false,
+			mode == FrameCapture::Display);
 	} else {
 		px = mpLastFrame->mPixmap;
 	}
+
+	// At thumbnail size, simulated dark rows blend into the game.
+	// Retain the actual rows, including both fields of interlaced video.
+	if (mode == FrameCapture::Preview && mpLastFrame->mbSoftScanlines)
+		px = VDPixmapExtractField(px, false);
 
 	if (pixelAspect) {
 		const auto& raw = mpLastFrame->mPixmap;
@@ -2040,6 +2052,7 @@ bool ATGTIAEmulator::BeginFrame(uint32 frameNumber, uint32 y, bool force, bool d
 		}
 
 		fb->mbDualFieldFrame = dualFieldFrame;
+		fb->mbSoftScanlines = mFrameProperties.mbSoftScanlines;
 
 		fb->mbLowerField = mFrameProperties.mbInterlaced && mbUseLowerField;
 		fb->mbDuplicateField = false;
