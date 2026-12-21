@@ -528,10 +528,16 @@ static const char *RelativeTimeStr(uint64_t timestamp) {
 	return buf;
 }
 
-VDStringA GameBrowser_CheckpointCaption(uint64 savedAt) {
-	if (!savedAt)
+VDStringA GameBrowser_CheckpointCaption(sint64 modifiedTime) {
+	SDL_DateTime date{};
+	if (!modifiedTime || !SDL_TimeToDateTime(modifiedTime, &date, true))
 		return {};
-	return VDStringA().sprintf("Checkpoint saved %s", RelativeTimeStr(savedAt));
+	static constexpr const char *months[] = {
+		"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+		"Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+	};
+	return VDStringA().sprintf("Saved %s %d, %d at %02d:%02d",
+		months[date.month - 1], date.day, date.year, date.hour, date.minute);
 }
 
 // Full-screen letter picker.  The old implementations (a combo on
@@ -1076,6 +1082,40 @@ void GameBrowser_ShowVariantPickerForSwap(int entryIdx,
 	s_variantPickerOpen = true;
 }
 
+static void RenderCheckpointPreview(const ATMobileCheckpointInfo &checkpoint,
+	float height)
+{
+#ifndef ALTIRRA_NO_SDL3_IMAGE
+	if (s_artCache) {
+		int w = 0, h = 0;
+		bool loading = false;
+		const auto texture = s_artCache->GetCheckpointTexture(checkpoint.path,
+			checkpoint.modifiedTime, w, h, loading);
+		const float width = std::min(dp(320.0f), ImGui::GetContentRegionAvail().x);
+		const ImVec2 origin = ImGui::GetCursorScreenPos();
+		ImGui::Dummy(ImVec2(width, height));
+		if (ImGui::IsItemVisible()) {
+			auto *draw = ImGui::GetWindowDrawList();
+			if (texture) {
+				const float scale = std::min(width / w, height / h);
+				const ImVec2 size(w * scale, h * scale);
+				const ImVec2 min(origin.x + (width - size.x) * .5f,
+					origin.y + (height - size.y) * .5f);
+				draw->AddImage(texture, min, ImVec2(min.x + size.x, min.y + size.y));
+			} else {
+				const char *message = loading ? "Loading screenshot..." : "Screenshot unavailable";
+				const auto size = ImGui::CalcTextSize(message);
+				draw->AddText(ImVec2(origin.x + std::max(0.0f, (width - size.x) * .5f),
+					origin.y + (height - size.y) * .5f),
+					ImGui::GetColorU32(ATMobileCol(ATMobileGetPalette().textMuted)), message);
+			}
+		}
+	}
+#endif
+	const auto caption = GameBrowser_CheckpointCaption(checkpoint.modifiedTime);
+	ATTouchMutedText(caption.empty() ? "Save time unavailable" : caption.c_str());
+}
+
 void GameBrowser_RenderOverlays(ATSimulator &, ATMobileUIState &mobileState) {
 	if (!s_variantPickerOpen || !s_gameLibrary
 		|| s_variantPickerRevision != s_gameLibrary->GetScanRevision()
@@ -1088,6 +1128,8 @@ void GameBrowser_RenderOverlays(ATSimulator &, ATMobileUIState &mobileState) {
 	const auto &entry = s_gameLibrary->GetEntries()[s_variantPickerEntry];
 	const auto title = VDTextWToU8(entry.mDisplayName);
 	const float buttonH = dp(48.0f);
+	if (s_artCache)
+		s_artCache->ProcessPending();
 	int selected = -1;
 	bool resume = false;
 	bool cancel = false;
@@ -1098,6 +1140,8 @@ void GameBrowser_RenderOverlays(ATSimulator &, ATMobileUIState &mobileState) {
 			ImVec2(0, -buttonH - ImGui::GetStyle().ItemSpacing.y),
 			ImGuiChildFlags_NavFlattened)) {
 			ATTouchDragScroll();
+			const float previewH = std::min(dp(176.0f),
+				ImGui::GetContentRegionAvail().y * 0.40f);
 			for (int i = 0; i < (int)entry.mVariants.size(); ++i) {
 				const auto &variant = entry.mVariants[i];
 				const auto label = VDTextWToU8(variant.mLabel);
@@ -1111,12 +1155,12 @@ void GameBrowser_RenderOverlays(ATSimulator &, ATMobileUIState &mobileState) {
 				else
 					snprintf(size, sizeof(size), "%llu B", (unsigned long long)variant.mFileSize);
 				ATTouchMutedText(size);
-				uint64 savedAt = 0;
+				ATMobileCheckpointInfo checkpoint;
 				const bool canContinue = !s_variantPickerSwapCb && !s_pickerMode
 					&& (s_variantPickerAsk || mobileState.gameLaunch == ATMobileUIState::GameLaunch::Ask)
-					&& ATMobileUI_HasCheckpoint(variant.mPath, &savedAt);
-				if (canContinue && savedAt)
-					ATTouchMutedText(GameBrowser_CheckpointCaption(savedAt).c_str());
+					&& ATMobileUI_HasCheckpoint(variant.mPath, &checkpoint);
+				if (canContinue)
+					RenderCheckpointPreview(checkpoint, previewH);
 				if (appearing && i == 0)
 					ImGui::SetKeyboardFocusHere();
 				if (canContinue) {
@@ -2400,15 +2444,16 @@ void RenderGameBrowser(ATSimulator &sim, ATUIState &uiState,
 			ImGui::Spacing();
 		} else if (!s_pickerMode) {
 			const VDStringW game = ATMobileUI_GetStartupGame();
-			uint64 savedAt = 0;
-			if (ATMobileUI_HasCheckpoint(game, &savedAt)) {
+			ATMobileCheckpointInfo checkpoint;
+			if (ATMobileUI_HasCheckpoint(game, &checkpoint)) {
 				const int entryIndex = GameBrowser_FindEntryForPath(game.c_str());
 				const VDStringW title = entryIndex >= 0
 					? s_gameLibrary->GetEntries()[entryIndex].mDisplayName
 					: VDFileSplitExtLeft(VDFileSplitPathRight(game));
 				ImGui::TextWrapped("%s", VDTextWToU8(title).c_str());
-				if (savedAt)
-					ATTouchMutedText(GameBrowser_CheckpointCaption(savedAt).c_str());
+				const auto caption = GameBrowser_CheckpointCaption(checkpoint.modifiedTime);
+				if (!caption.empty())
+					ATTouchMutedText(caption.c_str());
 				if (ATTouchButton("Continue last game", ImVec2(-1, dp(44.0f)),
 					ATTouchButtonStyle::Accent))
 					GameBrowser_ContinueVariant(game);
