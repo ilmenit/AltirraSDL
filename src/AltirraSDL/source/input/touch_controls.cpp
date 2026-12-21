@@ -5,6 +5,7 @@
 //	(console switches) — same paths as physical gamepads.
 
 #include <stdafx.h>
+#include <cfloat>
 #include <cmath>
 #include <imgui.h>
 #include <SDL3/SDL.h>
@@ -16,6 +17,7 @@
 #include "android_platform.h"
 #include "netplay/netplay_glue.h"
 #include "netplay/netplay_input.h"
+#include "ui_fonts.h"
 #include "ui/emotes/emote_picker.h"
 #include "ui/emotes/emote_netplay.h"
 
@@ -727,8 +729,23 @@ bool ATTouchControls_HandleEvent(const SDL_Event &ev, const ATTouchLayout &layou
 // -------------------------------------------------------------------------
 
 // Draw a rounded-rect button with label
+static void DrawControlLabel(ImDrawList *dl, ImVec2 center, float size,
+	const char *label, ImU32 color)
+{
+	if (!*label || size <= 0.0f)
+		return;
+
+	// Foreground controls have no ImGui window of their own. Size
+	// them from the touch layout, including on the first frame.
+	ImFont *font = ATUIGetFontUI();
+	const ImVec2 textSize = font->CalcTextSizeA(size, FLT_MAX, 0.0f, label);
+	dl->AddText(font, size,
+		ImVec2(center.x - textSize.x * 0.5f, center.y - textSize.y * 0.5f),
+		color, label);
+}
+
 static void DrawButton(ImDrawList *dl, const ATTouchRect &r, const char *label,
-	ImU32 color, ImU32 textColor, bool pressed)
+	float labelSize, ImU32 color, ImU32 textColor, bool pressed)
 {
 	ImU32 fillColor = pressed
 		? IM_COL32(
@@ -743,11 +760,8 @@ static void DrawButton(ImDrawList *dl, const ATTouchRect &r, const char *label,
 	dl->AddRect(ImVec2(r.x0, r.y0), ImVec2(r.x1, r.y1),
 		IM_COL32(255, 255, 255, 100), rounding, 0, 2.0f);
 
-	// Center label text
-	ImVec2 textSize = ImGui::CalcTextSize(label);
-	float tx = r.CenterX() - textSize.x * 0.5f;
-	float ty = r.CenterY() - textSize.y * 0.5f;
-	dl->AddText(ImVec2(tx, ty), textColor, label);
+	DrawControlLabel(dl, ImVec2(r.CenterX(), r.CenterY()), labelSize,
+		label, textColor);
 }
 
 // Wedge index → 4-bit direction mask (bit0=L,1=R,2=U,3=D).
@@ -836,12 +850,9 @@ static void DrawDPad(ImDrawList *dl, float cx, float cy, float radius,
 		{ "^",  0, -gr },
 		{ "v",  0,  gr },
 	};
-	for (int i = 0; i < 4; ++i) {
-		ImVec2 ts = ImGui::CalcTextSize(glyphs[i].s);
-		dl->AddText(ImVec2(cx + glyphs[i].dx - ts.x * 0.5f,
-			cy + glyphs[i].dy - ts.y * 0.5f),
-			glyphColor, glyphs[i].s);
-	}
+	for (const auto &glyph : glyphs)
+		DrawControlLabel(dl, ImVec2(cx + glyph.dx, cy + glyph.dy),
+			radius * 0.23f, glyph.s, glyphColor);
 }
 
 // Draw circular joystick base and knob
@@ -879,14 +890,19 @@ void ATTouchControls_Render(const ATTouchLayout &layout, const ATTouchLayoutConf
 
 	// Get foreground draw list (renders on top of everything)
 	ImDrawList *dl = ImGui::GetForegroundDrawList();
+	const float labelSize = (layout.btnStart.y1 - layout.btnStart.y0) * 0.32f;
 
 	if (showControls && s_consoleKeysVisible) {
 		// --- Console keys ---
-		DrawButton(dl, layout.btnStart, "START", btnConsole, textColor, s_startHeld);
-		DrawButton(dl, layout.btnSelect, "SELECT", btnConsole, textColor, s_selectHeld);
-		DrawButton(dl, layout.btnOption, "OPTION", btnConsole, textColor, s_optionHeld);
+		DrawButton(dl, layout.btnStart, "START", labelSize,
+			btnConsole, textColor, s_startHeld);
+		DrawButton(dl, layout.btnSelect, "SELECT", labelSize,
+			btnConsole, textColor, s_selectHeld);
+		DrawButton(dl, layout.btnOption, "OPTION", labelSize,
+			btnConsole, textColor, s_optionHeld);
 		// Warp/fast-forward — same action as F1 on desktop.
-		DrawButton(dl, layout.btnWarp, ">>", btnConsole, textColor, s_warpHeld);
+		DrawButton(dl, layout.btnWarp, ">>", labelSize,
+			btnConsole, textColor, s_warpHeld);
 	}
 
 	if (showMenu) {
@@ -912,7 +928,7 @@ void ATTouchControls_Render(const ATTouchLayout &layout, const ATTouchLayoutConf
 	// expectation that "controls off" means a clean emulator canvas.
 	if (showControls && ATNetplayGlue::IsLockstepping() && ATEmoteNetplay::GetSendEnabled()) {
 		const ATTouchRect &e = layout.btnEmote;
-		DrawButton(dl, e, "", btnConsole, textColor, false);
+		DrawButton(dl, e, "", labelSize, btnConsole, textColor, false);
 		// Speech-bubble glyph drawn procedurally so we don't depend on
 		// an emoji font being present.
 		float cx = e.CenterX();
@@ -945,10 +961,11 @@ void ATTouchControls_Render(const ATTouchLayout &layout, const ATTouchLayoutConf
 	// to make it unambiguous.
 	const bool fireBEnabled = FireBEnabled();
 	DrawButton(dl, layout.btnFireA,
-		fireBEnabled ? "A" : "FIRE",
+		fireBEnabled ? "A" : "FIRE", labelSize,
 		btnFireA, textColor, s_fireAHeld);
 	if (fireBEnabled)
-		DrawButton(dl, layout.btnFireB, "B", btnFireB, textColor, s_fireBHeld);
+		DrawButton(dl, layout.btnFireB, "B", labelSize,
+			btnFireB, textColor, s_fireBHeld);
 
 	// --- Joystick ---
 	const ATTouchJoystickStyle style = config.joystickStyle;

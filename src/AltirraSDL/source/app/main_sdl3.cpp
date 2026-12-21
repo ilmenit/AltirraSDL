@@ -1672,6 +1672,36 @@ static void RenderAndPresent() {
 	ATMacLeakDebugTick();
 }
 
+static void RenderIdleUI([[maybe_unused]] Uint64 tickStarted) {
+	RenderAndPresent();
+#ifndef __EMSCRIPTEN__
+	if (g_appSuspended) {
+		SDL_Delay(100);
+		return;
+	}
+#ifdef __ANDROID__
+	if (ATUIIsGamingMode()) {
+		float refresh = 30.0f;
+		if (!g_mobileState.UsesBatterySavingScroll()) {
+			const SDL_DisplayID displayID = SDL_GetDisplayForWindow(g_pWindow);
+			const auto *mode = SDL_GetCurrentDisplayMode(displayID);
+			refresh = mode && mode->refresh_rate > 0
+				? mode->refresh_rate : 60.0f;
+		}
+		// Present and input handling can already consume most of a refresh.
+		// Budget the whole UI tick so waiting for presentation and waiting
+		// here cannot each add a full frame.
+		const Uint64 period = static_cast<Uint64>(SDL_NS_PER_SECOND / refresh);
+		const Uint64 elapsed = SDL_GetTicksNS() - tickStarted;
+		if (elapsed < period)
+			SDL_DelayNS(period - elapsed);
+		return;
+	}
+#endif
+	SDL_Delay(16);
+#endif
+}
+
 // Same main-thread quit policy for native commands and automation.
 void ATUIRequestExitSDL3(bool forceNoConfirm) {
 	if (forceNoConfirm) g_uiState.exitConfirmed = true;
@@ -3146,6 +3176,11 @@ int main(int argc, char *argv[]) {
 	});
 #endif
 	auto tickBody = [finishStartup]() {
+#ifdef __ANDROID__
+		const Uint64 uiTickStarted = SDL_GetTicksNS();
+#else
+		constexpr Uint64 uiTickStarted = 0;
+#endif
 		ATMacAutoreleasePool tickAutoreleasePool;
 
 		static bool wasTrackingNativeMenu = false;
@@ -3197,10 +3232,7 @@ int main(int argc, char *argv[]) {
 				ATNightlyDeferStartup();
 #endif
 			if (ATNightlyStartupPending()) {
-				RenderAndPresent();
-#ifndef __EMSCRIPTEN__
-				SDL_Delay(g_appSuspended ? 100 : 16);
-#endif
+				RenderIdleUI(uiTickStarted);
 				return;
 			}
 			waitForStartup = false;
@@ -3327,10 +3359,7 @@ int main(int argc, char *argv[]) {
 					break;
 			}
 			g_sim.FlushDeferredEvents();
-			RenderAndPresent();
-#ifndef __EMSCRIPTEN__
-			SDL_Delay(16);
-#endif
+			RenderIdleUI(uiTickStarted);
 			return;
 		}
 
@@ -3365,10 +3394,7 @@ int main(int argc, char *argv[]) {
 		if (pauseInactive || pauseMenu || ATUIIsMediaConfirmationActive()) {
 			SuspendBrowserFrameSchedule();
 			// Window inactive — render for UI responsiveness, sleep.
-			RenderAndPresent();
-#ifndef __EMSCRIPTEN__
-			SDL_Delay(16);
-#endif
+			RenderIdleUI(uiTickStarted);
 			return;
 		}
 
@@ -3383,10 +3409,7 @@ int main(int argc, char *argv[]) {
 			g_macLeakNewFrame = g_pDisplay->IsFramePending();
 			g_pDisplay->PrepareFrame();
 			ATMacLeakDebugSetPaused(true);
-			RenderAndPresent();
-#ifndef __EMSCRIPTEN__
-			SDL_Delay(16);
-#endif
+			RenderIdleUI(uiTickStarted);
 			return;
 		}
 
@@ -3677,11 +3700,8 @@ int main(int argc, char *argv[]) {
 			// enqueues one from a UI command handler during pause would
 			// otherwise stall until the next Advance().
 			g_sim.FlushDeferredEvents();
-			RenderAndPresent();
+			RenderIdleUI(uiTickStarted);
 			didRender = true;
-#ifndef __EMSCRIPTEN__
-			SDL_Delay(16);
-#endif
 		}
 
 #ifdef __EMSCRIPTEN__

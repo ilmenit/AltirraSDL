@@ -1185,6 +1185,17 @@ void RenderSettings(ATSimulator &sim, ATUIState &uiState,
 				ATPersistMobileEdit();
 			}
 		}
+#ifdef __ANDROID__
+		ATTouchSection("Scrolling");
+		static const char *scrollingModes[] = { "Auto", "Battery saving", "Smooth" };
+		int scrolling = static_cast<int>(mobileState.scrolling);
+		if (ATTouchSegmented("Menu refresh", &scrolling, scrollingModes, 3)) {
+			mobileState.scrolling = static_cast<ATMobileUIState::Scrolling>(scrolling);
+			SaveMobileConfig(mobileState);
+		}
+		ATTouchMutedText("Auto saves power with Efficient and uses the display refresh rate "
+			"with the other presets. This setting applies to menus and the Game Library.");
+#endif
 		} // end Display page
 
 		// --- Sub-page: Audio ---

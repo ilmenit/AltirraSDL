@@ -330,6 +330,10 @@ def test_library_preview_scrolls_art_and_synopsis_together(emu):
     y = (art["y"] - 8) / height
     emu.send(f"physical_touch down 1 {x} {y} ui")
     emu.wait_frames(3)
+    emu.send(f"physical_touch move 1 {x} {y - 4 / height} ui")
+    emu.wait_frames(3)
+    assert emu.find_item("##previewBody_", "##artnext")["y"] == art["y"]
+
     emu.send(f"physical_touch move 1 {x} {(body['y'] + 4) / height} ui")
     emu.wait_frames(3)
     moved_art = emu.find_item("##previewBody_", "##artnext")
