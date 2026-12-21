@@ -754,6 +754,7 @@ def test_nightly_prompt_precedes_library_and_checkpoint_restore(suspend_environm
     monkeypatch.setenv("ALTIRRA_NIGHTLY_TEST_MANIFEST",
                        f"AltirraSDL-Nightly-1\n{'a' * 40} 2200000000 4.50.32 8192 {'3' * 64}\n")
     second = launch(executable)
+    process = second._proc
     try:
         second.wait_frames(5)
         assert second.find_item("##NightlyUpdateScreen", "Later")
@@ -771,3 +772,8 @@ def test_nightly_prompt_precedes_library_and_checkpoint_restore(suspend_environm
         assert not second.find_item("##NightlyUpdateScreen", "Later")
     finally:
         second.stop()
+    _, stderr = process.communicate()
+    decoded = stderr.index(b"using checkpoint decoded during update check")
+    restored = stderr.index(b"restored previous session from checkpoint")
+    presented = stderr.index(b"presented the first restored game frame and resumed audio")
+    assert decoded < restored < presented

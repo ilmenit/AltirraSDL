@@ -216,6 +216,18 @@ static ATPacingMode g_pacingMode = ATPacingMode::Auto;
 // simulator tick are both skipped so we do not touch a dead EGL surface
 // and do not burn battery while the user cannot see us.
 static bool g_appSuspended = false;
+static bool g_waitForStartup = false;
+
+enum class StartupGameHandoff { None, AwaitingFrame, FrameReady };
+static StartupGameHandoff g_startupGameHandoff = StartupGameHandoff::None;
+
+static void FinishStartupGameHandoff() {
+	if (g_startupGameHandoff == StartupGameHandoff::None)
+		return;
+	g_startupGameHandoff = StartupGameHandoff::None;
+	if (auto *audio = g_sim.GetAudioOutput())
+		audio->Resume();
+}
 
 bool ATIsAppSuspendedSDL3() {
 	return g_appSuspended;
@@ -1644,8 +1656,18 @@ static void RenderAndPresent() {
 	}
 	++s_diagFrameCount;
 
-	// Draw ImGui UI on top
-	ATUIRenderFrame(g_sim, *g_pDisplay, g_pBackend, g_uiState);
+	// Keep a startup screen visible until a restored game can actually
+	// be drawn. Selecting the checkpoint alone does not produce video.
+	const bool presentingStartupGame = g_startupGameHandoff == StartupGameHandoff::FrameReady
+		&& !dbgOpen && hasTex && observeGraphics
+		&& !ATNightlyOwnsInput() && !ATUIIsConfirmDialogActive()
+		&& !ATMobileUI_HasDialog();
+	const char *startupStatus = nullptr;
+	if (g_waitForStartup)
+		startupStatus = "Starting Altirra...";
+	else if (g_startupGameHandoff != StartupGameHandoff::None && !presentingStartupGame)
+		startupStatus = "Resuming game...";
+	ATUIRenderFrame(g_sim, *g_pDisplay, g_pBackend, g_uiState, startupStatus);
 	float accessibilityX = g_displayRect.x, accessibilityY = g_displayRect.y;
 	float accessibilityW = g_displayRect.w, accessibilityH = g_displayRect.h;
 	bool accessibilityFocused = (SDL_GetWindowFlags(g_pWindow) & SDL_WINDOW_INPUT_FOCUS) != 0;
@@ -1661,8 +1683,14 @@ static void RenderAndPresent() {
 	if (ATMacLeakDebugShouldPresent()) {
 		const Uint64 presentStart = observeAdvisor ? SDL_GetTicksNS() : 0;
 		g_pBackend->Present();
-		if (g_pBackend->IsPresentationHealthy())
+		if (g_pBackend->IsPresentationHealthy()) {
+			if (presentingStartupGame) {
+				FinishStartupGameHandoff();
+				SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+					"Altirra: presented the first restored game frame and resumed audio");
+			}
 			ATNightlyAcknowledgeRestart();
+		}
 		const Uint64 presentEnd = observeAdvisor ? SDL_GetTicksNS() : 0;
 		if (observeAdvisor && (newAdvisorFrame || !advisorEligible))
 			ATDisplayAdvisor::Observe(g_pWindow, g_pBackend,
@@ -3095,14 +3123,24 @@ int main(int argc, char *argv[]) {
 		ATUIFujiNetLaunchStartup(launchRequested);
 		if (gaming && !launchRequested
 			&& ATMobileUI_RestoreSuspendState(g_sim, g_mobileState, nightlyRestart)) {
+			// Restoring the profile can change video standard and vsync.
+			// Select the new timing before submitting the first frame.
+			UpdatePacerRate();
+			if (g_sim.IsRunning()) {
+				if (auto *audio = g_sim.GetAudioOutput())
+					audio->Pause();
+				g_startupGameHandoff = StartupGameHandoff::AwaitingFrame;
+			}
 			SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
 				"Altirra: restored previous session from checkpoint");
 		}
 	};
 	ATNightlyStart(g_testModeEnabled, gateNightlyStartup, androidLaunchShortcut);
-	static bool waitForStartup = ATNightlyStartupPending();
-	if (!waitForStartup)
+	g_waitForStartup = ATNightlyStartupPending();
+	if (!g_waitForStartup)
 		finishStartup();
+	else if (ATUIIsGamingMode() && !explicitLaunch)
+		ATMobileUI_PrepareStartupCheckpoint(g_mobileState, nightlyRestart);
 
 #ifdef __ANDROID__
 	if (androidLaunchShortcut) {
@@ -3243,7 +3281,7 @@ int main(int argc, char *argv[]) {
 		// Process test mode commands from external agent (no-op if not in test mode)
 		ATTestModePollCommands(g_sim, g_uiState);
 
-		if (waitForStartup) {
+		if (g_waitForStartup) {
 #ifdef __ANDROID__
 			if (ATAndroid_HasGameShortcut())
 				ATNightlyDeferStartup();
@@ -3252,9 +3290,10 @@ int main(int argc, char *argv[]) {
 				RenderIdleUI(uiTickStarted);
 				return;
 			}
-			waitForStartup = false;
+			g_waitForStartup = false;
 			finishStartup();
 		}
+		ATMobileUI_DiscardStartupPreparation(false);
 
 #ifdef ALTIRRA_BRIDGE_ENABLED
 		// Process AltirraBridge commands from external scripting clients
@@ -3338,6 +3377,10 @@ int main(int argc, char *argv[]) {
 
 		// Process deferred file dialog results on main thread
 		ATUIPollDeferredActions();
+		if (g_startupGameHandoff != StartupGameHandoff::None
+			&& (!g_mobileState.gameLoaded || g_mobileState.currentScreen != ATMobileUIScreen::None
+				|| !g_sim.IsRunning()))
+			FinishStartupGameHandoff();
 
 		// Surface any background I/O exceptions from active recording
 		// writers (video/audio/SAP/VGM). Parity with Windows main.cpp:3098
@@ -3440,6 +3483,20 @@ int main(int argc, char *argv[]) {
 		// visible frames for the duration of a short F1 warp press.
 		const bool turbo = g_sim.IsTurboModeEnabled();
 		const bool framePacingDisabled = ATIsFramePacingDisabled();
+#ifndef __EMSCRIPTEN__
+		// Changing present mode can recreate the Android swapchain.
+		// Apply it before emulation can produce audio for this frame.
+		const int wantInterval = (turbo || g_headless || framePacingDisabled)
+			? 0 : g_desiredSwapInterval;
+		static int s_lastInterval = 0;
+		if (wantInterval != s_lastInterval) {
+			s_lastInterval = wantInterval;
+			if (g_pRenderer)
+				SDL_SetRenderVSync(g_pRenderer, wantInterval);
+			else
+				SDL_GL_SetSwapInterval(wantInterval);
+		}
+#endif
 #ifndef __EMSCRIPTEN__
 		// Long frame periods must never sleep across event handling. Render
 		// and pump the ordinary loop while a sub-20Hz frame is not due.
@@ -3606,7 +3663,10 @@ int main(int argc, char *argv[]) {
 		}
 
 		g_macLeakNewFrame = hadFrame || g_pDisplay->IsFramePending();
-		g_pDisplay->PrepareFrame();
+		const bool videoReady = g_pDisplay->PrepareFrame();
+		if (g_startupGameHandoff == StartupGameHandoff::AwaitingFrame
+			&& g_macLeakNewFrame && videoReady)
+			g_startupGameHandoff = StartupGameHandoff::FrameReady;
 		if (ATSDLGetActiveVideoOutput())
 			g_macLeakNewFrame = true;
 		if (g_macLeakNewFrame)
@@ -3640,35 +3700,6 @@ int main(int argc, char *argv[]) {
 			ATNetplayGlue::OnFrameAdvanced();
 		}
 #endif
-#endif
-
-		// Turbo and pacing policy were computed before Advance().
-
-		// Update GL swap interval based on turbo mode and frame-rate match.
-		//
-		// Turbo/headless: always interval 0 so the GPU can swap as fast as
-		// possible.
-		//
-		// Normal: use g_desiredSwapInterval set by UpdatePacerRate().  When
-		// the display refresh matches the emulation rate (e.g. NTSC ~60 Hz
-		// on a 60 Hz display), interval 1 gives smooth VSync lock.  When
-		// they don't match (e.g. PAL 50 Hz on 60 Hz), interval 0 lets the
-		// frame pacer control timing while the desktop compositor prevents
-		// tearing — mirroring Windows Altirra's DXGI Present(0) + DWM
-		// behaviour in windowed mode.
-#ifndef __EMSCRIPTEN__
-		{
-			int wantInterval = (turbo || g_headless || framePacingDisabled)
-				? 0 : g_desiredSwapInterval;
-			static int s_lastInterval = 0;  // matches startup swap interval 0
-			if (wantInterval != s_lastInterval) {
-				s_lastInterval = wantInterval;
-				if (g_pRenderer)
-					SDL_SetRenderVSync(g_pRenderer, wantInterval);
-				else
-					SDL_GL_SetSwapInterval(wantInterval);
-			}
-		}
 #endif
 
 		bool didRender = false;
@@ -3801,6 +3832,7 @@ int main(int argc, char *argv[]) {
 	ATBridge::Shutdown(g_sim);
 #endif
 
+	ATMobileUI_DiscardStartupPreparation(true);
 	g_sim.GetGTIA().SetVideoOutput(nullptr);
 
 	// Release mouse capture before shutdown

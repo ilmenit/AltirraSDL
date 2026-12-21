@@ -125,6 +125,7 @@ bool BeginMobileDialogScreen(const ATMobileUIState &state, const char *id,
 	const char *title, bool popup = false);
 bool MobileDialogBackPressed();
 bool MobileDialogRenderedThisFrame();
+void ATMobileUI_RenderStartupStatus(const ATMobileUIState &state, const char *text);
 enum class MobileDialogChoice { None, Confirm, Alternate, Cancel };
 struct ATUIConfirmOptions;
 MobileDialogChoice RenderMobileDialogChoices(const ATUIConfirmOptions &options,

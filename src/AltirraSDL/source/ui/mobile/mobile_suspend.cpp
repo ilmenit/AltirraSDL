@@ -2,16 +2,22 @@
 
 #include <stdafx.h>
 #include <SDL3/SDL.h>
+#ifndef __EMSCRIPTEN__
+#include <chrono>
+#include <future>
+#endif
 #include <vd2/system/hash.h>
 #include <vd2/system/file.h>
 #include <vd2/system/filesys.h>
 #include <vd2/system/error.h>
 #include <vd2/system/text.h>
 #include <vd2/system/registry.h>
+#include <vd2/system/zip.h>
 #include <at/atcore/media.h>
 #include <at/atio/cartridgeimage.h>
 #include <at/atio/cartridgetypes.h>
 #include <at/atio/image.h>
+#include <at/atio/savestate.h>
 
 #include "cartridge.h"
 #include "cassette.h"
@@ -33,6 +39,32 @@ namespace {
 constexpr char kResumeKey[] = "Mobile\\Game Checkpoints";
 constexpr char kStartupGame[] = "Startup game";
 constexpr char kUpdateGame[] = "Update game";
+
+#ifndef __EMSCRIPTEN__
+ATMobileCheckpointInfo s_preparedCheckpoint;
+std::future<vdrefptr<IATSaveStateImage2>> s_checkpointJob;
+
+vdrefptr<IATSaveStateImage2> TakePreparedCheckpoint(const VDStringW &path) {
+	if (!s_checkpointJob.valid() || s_preparedCheckpoint.path != path)
+		return {};
+
+	try {
+		auto image = s_checkpointJob.get();
+		SDL_PathInfo info{};
+		if (image && SDL_GetPathInfo(VDTextWToU8(path).c_str(), &info)
+			&& info.type == SDL_PATHTYPE_FILE
+			&& info.modify_time == s_preparedCheckpoint.modifiedTime) {
+			SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+				"Altirra: using checkpoint decoded during update check");
+			return image;
+		}
+	} catch (...) {
+		// Preparation is optional. The normal load reports an error if
+		// the checkpoint still cannot be read.
+	}
+	return {};
+}
+#endif
 
 VDStringA CheckpointKeyName(const VDStringW &game) {
 	VDStringA name;
@@ -196,6 +228,52 @@ bool ATMobileUI_HasCheckpoint(const VDStringW &game,
 	return true;
 }
 
+void ATMobileUI_PrepareStartupCheckpoint(const ATMobileUIState &mobileState, bool force) {
+#ifndef __EMSCRIPTEN__
+	if ((!force && !mobileState.autoRestoreOnStart) || s_checkpointJob.valid())
+		return;
+
+	const auto game = ATMobileUI_GetStartupGame();
+	if (force) {
+		VDRegistryAppKey root(kResumeKey, false);
+		VDStringW updateGame;
+		if (!root.getString(kUpdateGame, updateGame) || updateGame != game)
+			return;
+	}
+	if (!ATMobileUI_HasCheckpoint(game, &s_preparedCheckpoint))
+		return;
+
+	try {
+		s_checkpointJob = std::async(std::launch::async,
+			[path = s_preparedCheckpoint.path] {
+				// Decode the archive into snapshot data only. Media mounts,
+				// profile changes and simulator restore stay on the main thread.
+				VDFileStream file(path.c_str(),
+					nsVDFile::kRead | nsVDFile::kDenyNone | nsVDFile::kOpenExisting);
+				VDZipArchive zip;
+				zip.Init(&file);
+				vdrefptr<IATSaveStateImage2> image;
+				ATReadSaveState2(zip, L"savestate.json", ~image);
+				return image;
+			});
+	} catch (...) {
+		// A failed worker launch leaves the regular restore path available.
+	}
+#else
+	(void)mobileState;
+	(void)force;
+#endif
+}
+
+void ATMobileUI_DiscardStartupPreparation([[maybe_unused]] bool wait) {
+#ifndef __EMSCRIPTEN__
+	if (!s_checkpointJob.valid())
+		return;
+	if (wait || s_checkpointJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+		s_checkpointJob = {};
+#endif
+}
+
 VDStringW ATMobileUI_GetSuspendStatePath() {
 	const auto &game = ATGetLastBootMediaPathSDL3();
 	if (game.empty())
@@ -320,7 +398,16 @@ bool ATMobileUI_ContinueGame(ATSimulator &sim, ATMobileUIState &mobileState,
 		ATStateLoadContext stateContext{};
 		ATImageLoadContext ctx{};
 		ctx.mpStateLoadContext = &stateContext;
-		if (!sim.Load(CheckpointPath(game, slot).c_str(), kATMediaWriteMode_RO, &ctx)) {
+		const VDStringW path = CheckpointPath(game, slot);
+		vdrefptr<IATSaveStateImage2> prepared;
+#ifndef __EMSCRIPTEN__
+		if (startup)
+			prepared = TakePreparedCheckpoint(path);
+#endif
+		const bool loaded = prepared
+			? sim.Load(path.c_str(), path.c_str(), prepared, kATMediaWriteMode_RO, &ctx)
+			: sim.Load(path.c_str(), kATMediaWriteMode_RO, &ctx);
+		if (!loaded) {
 			if (stateContext.mbKernelMismatchDetected)
 				throw MyError("The firmware required by this checkpoint is unavailable.");
 			throw MyError("Could not load the game checkpoint.");
