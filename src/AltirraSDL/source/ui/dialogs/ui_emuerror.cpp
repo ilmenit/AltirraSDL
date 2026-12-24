@@ -400,22 +400,12 @@ static void RenderEmuErrorGaming(ATSimulator &sim) {
 		ImVec2(0, 0), io.DisplaySize,
 		palette.backdropDim);
 
-	float sheetW = GamingDP(520.0f);
-	if (sheetW > io.DisplaySize.x - GamingDP(32.0f))
-		sheetW = io.DisplaySize.x - GamingDP(32.0f);
-	if (sheetW < GamingDP(300.0f))
-		sheetW = GamingDP(300.0f);
-
-	// Window height: 8 toggle rows (56dp each) + header + footer,
-	// capped to fit the screen.  Content is static so no per-frame
-	// measurement is needed.
-	float toggleAreaH  = GamingDP(56.0f) * 8.0f;
-	float headerAreaH  = GamingDP(130.0f);
-	float footerAreaH  = GamingDP(170.0f);
-	float desiredH = headerAreaH + toggleAreaH + footerAreaH;
-	float maxH = io.DisplaySize.y - GamingDP(48.0f);
-	float windowH = desiredH < maxH ? desiredH : maxH;
-	if (windowH < GamingDP(300.0f)) windowH = GamingDP(300.0f);
+	const float margin = GamingDP(16.0f);
+	const float sheetW = std::max(1.0f, std::min(GamingDP(520.0f),
+		io.DisplaySize.x - margin * 2.0f));
+	const float desiredH = GamingDP(56.0f * 8.0f + 130.0f + 170.0f);
+	const float windowH = std::max(1.0f, std::min(desiredH,
+		io.DisplaySize.y - margin * 2.0f));
 
 	ImGui::SetNextWindowPos(
 		ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f),
@@ -431,9 +421,7 @@ static void RenderEmuErrorGaming(ATSimulator &sim) {
 	ImGui::Begin("##GamingEmuError", nullptr,
 		ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize
 		| ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse
-		| ImGuiWindowFlags_NoSavedSettings
-		| ImGuiWindowFlags_NoScrollbar
-		| ImGuiWindowFlags_NoScrollWithMouse);
+		| ImGuiWindowFlags_NoSavedSettings);
 	if (!ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows))
 		ImGui::SetWindowFocus();
 
@@ -455,16 +443,11 @@ static void RenderEmuErrorGaming(ATSimulator &sim) {
 	ImGui::PopTextWrapPos();
 	ImGui::Dummy(ImVec2(0, GamingDP(8.0f)));
 
-	// Buttons are 2 rows × (56dp + 12dp gap) + 8dp pad = ~140dp.
-	// Reserve that space so buttons always stay visible at the bottom,
-	// and the toggle list gets the remaining height as a scroll area.
-	float btnAreaH = GamingDP(56.0f) * 2.0f + GamingDP(12.0f) * 2.0f
-		+ GamingDP(8.0f);
-	float separatorH = GamingDP(28.0f);
-	float childH = ImGui::GetContentRegionAvail().y
-		- btnAreaH - separatorH;
-	if (childH < GamingDP(100.0f))
-		childH = GamingDP(100.0f);
+	// Leave room for both action rows. On short windows the parent can
+	// also scroll so the compatibility list keeps a usable touch target.
+	const float btnAreaH = GamingDP(56.0f * 2.0f + 12.0f * 2.0f + 8.0f);
+	const float childH = std::max(GamingDP(56.0f),
+		ImGui::GetContentRegionAvail().y - btnAreaH - GamingDP(28.0f));
 
 	// Scrollable child for the 8 compatibility toggles
 	ImGui::BeginChild("##EmuErrorToggles", ImVec2(0, childH),

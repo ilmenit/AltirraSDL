@@ -427,11 +427,14 @@ bool ATUIConfirmUnavailableGame(const VDStringW& path) {
 	if (ATUIIsGamingMode())
 		options.buttonHeight = ATTouchDp(40.0f);
 	options.onConfirm = [path] {
-		if (auto *library = GetGameLibrary(); library && library->RemoveVariant(path)) {
-			if (ATMobileUI_GetStartupGame() == path)
-				ATMobileUI_ClearSuspendState();
-			GameBrowser_Invalidate();
+		if (ATMobileUI_GetStartupGame() == path && !ATMobileUI_ClearSuspendState()) {
+			ATTouchPushFeedback("Could not remove from Library",
+				"Altirra could not update the startup checkpoint selection.",
+				ATTouchToastSeverity::Warning);
+			return;
 		}
+		if (auto *library = GetGameLibrary(); library && library->RemoveVariant(path))
+			GameBrowser_Invalidate();
 	};
 	ShowMediaConfirmation(std::move(options));
 	return true;

@@ -16,6 +16,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 
 final class AndroidDocument {
     private static final String PREFIX = "androiddoc://";
@@ -54,11 +55,25 @@ final class AndroidDocument {
         } catch (RuntimeException exception) {
             // Some providers offer a stream without document metadata.
         }
-        if (name == null || name.isEmpty()) name = uri.getLastPathSegment();
+        String uriName = uri.getLastPathSegment();
+        if (name == null || name.isEmpty()) name = uriName;
         if (name == null || name.isEmpty() || name.equals(".") || name.equals("..")) {
             name = "Atari media";
         }
         name = name.replaceAll("[\\\\/:\\p{Cntrl}]", "_");
+        if (uriName != null) {
+            String lowerUriName = uriName.toLowerCase(Locale.ROOT);
+            if (lowerUriName.endsWith(".a52") || lowerUriName.endsWith(".hyb")) {
+                int dot = name.lastIndexOf('.');
+                String extension = dot > 0 ? name.substring(dot).toLowerCase(Locale.ROOT) : "";
+                // Some providers report a bare title or generic ROM name.
+                // Keep the 5200 hint for both probing and loading the stream.
+                if (extension.isEmpty() || ".bin".equals(extension) || ".rom".equals(extension)) {
+                    String suffix = uriName.substring(uriName.length() - 4);
+                    name = (dot > 0 ? name.substring(0, dot) : name) + suffix;
+                }
+            }
+        }
         if (name.getBytes(StandardCharsets.UTF_8).length > 240) {
             int dot = name.lastIndexOf('.');
             String suffix = dot >= 0 && name.length() - dot <= 16 ? name.substring(dot) : "";

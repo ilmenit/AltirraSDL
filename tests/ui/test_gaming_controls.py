@@ -155,8 +155,10 @@ def test_file_browser_lists_5200_cartridges(emu, tmp_path):
     assert "Unrelated.txt" not in names
 
 
-@pytest.mark.parametrize("emu", ["gaming", "desktop"], indirect=True)
-def test_gamepad_can_navigate_program_error(emu, tmp_path, request):
+@pytest.mark.parametrize("emu, compact", [
+    ("gaming", False), ("gaming", True), ("desktop", False),
+], indirect=["emu"])
+def test_gamepad_can_navigate_program_error(emu, tmp_path, request, compact):
     # Boot a program that jams the 6502, then use recovery to warm reset.
     image = tmp_path / "jam.xex"
     image.write_bytes(struct.pack("<HHHBHHH", 0xFFFF, 0x2000, 0x2000,
@@ -165,6 +167,8 @@ def test_gamepad_can_navigate_program_error(emu, tmp_path, request):
     gaming = request.node.callspec.params["emu"] == "gaming"
     if gaming:
         emu.send("mobile_screen none")
+    if compact:
+        emu.send("set_window_size 480 260")
     emu.send(f"boot_image {image}")
     emu.resume()
     dialog = "##GamingEmuError" if gaming else "Program Error"
@@ -181,6 +185,17 @@ def test_gamepad_can_navigate_program_error(emu, tmp_path, request):
         emu.wait_frames(3)
 
     wait_for(emu, lambda: focused("Pause"))
+    if compact:
+        def pause_is_visible():
+            item = emu.find_item(dialog, "Pause")
+            window = pane(emu, dialog)
+            return item and window and item["y"] + item["h"] <= window["y"] + window["h"]
+
+        wait_for(emu, pause_is_visible)
+        press("button", 0)
+        wait_for(emu, lambda: not emu.find_item(dialog, "Pause"))
+        return
+
     if gaming:
         press("button", 13)
         assert focused("Debug")
