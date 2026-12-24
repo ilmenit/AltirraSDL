@@ -659,6 +659,7 @@ static void HandleEvents() {
 		// here; allowing ATMobileGamepad_HandleEvent() to see them first would
 		// open the hamburger or toggle pause instead.
 		if (!ATUIIsGuidedJoystickSetupOpen() && g_uiState.showVirtualKeyboard
+			&& !ATUIVirtualKeyboard_IsOnSecondaryDisplay()
 			&& (!ATUIIsGamingMode()
 				|| g_mobileState.currentScreen == ATMobileUIScreen::None))
 		{
@@ -708,18 +709,19 @@ static void HandleEvents() {
 			}
 		}
 
-		// Virtual keyboard intercepts gamepad events when visible.
-		// Gamepad Y toggles visibility; D-pad/left stick/A navigate and
-		// press keys when the keyboard is showing.  Y was chosen over
-		// X because some USB2JOY adapters mirror the standard fire
-		// button onto X, which would spuriously toggle the keyboard.
+		// Gamepad Y toggles the virtual keyboard. The in-window keyboard
+		// consumes its navigation events above. The secondary display
+		// keyboard is touch-only, so the game retains controller input.
+		// Some USB2JOY adapters mirror fire onto X, so use Y to avoid
+		// toggling the keyboard during play.
 		// Skip when a mobile UI screen (hamburger, file browser, etc.)
 		// is open — ImGui needs gamepad events for dialog navigation.
 		{
 			bool mobileUIActive = ATUIIsGamingMode()
 				&& (g_mobileState.currentScreen != ATMobileUIScreen::None);
 			if (!mobileUIActive && !ATUIIsGuidedJoystickSetupOpen()) {
-				if (!g_uiState.showVirtualKeyboard
+				if ((!g_uiState.showVirtualKeyboard
+						|| ATUIVirtualKeyboard_IsOnSecondaryDisplay())
 					&& ev.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN
 					&& ev.gbutton.button == SDL_GAMEPAD_BUTTON_NORTH) {
 					g_uiState.showVirtualKeyboard = !g_uiState.showVirtualKeyboard;
@@ -3246,6 +3248,21 @@ int main(int argc, char *argv[]) {
 		if (!trackingNativeMenu)
 			HandleEvents();
 		if (!g_running) return;
+
+#ifdef __ANDROID__
+		const bool useSecondScreen = g_uiState.showVirtualKeyboard
+			&& g_uiState.oskPlacement == kOSKPlacement_SecondScreen
+			&& !g_appSuspended && g_winActive && !g_uiState.showGameLibrary
+			&& !ATUIIsMenuOpen() && !ATUIIsGuidedJoystickSetupOpen()
+			&& !ATUIIsEmuErrorDialogOpen() && !ATUIIsConfirmDialogActive()
+			&& !ATNightlyOwnsInput() && !ATDisplayRecovery::Active()
+			&& !ATDisplayAdvisor::Active()
+			&& (!ATUIIsGamingMode()
+				|| (g_mobileState.currentScreen == ATMobileUIScreen::None
+					&& !ATMobileUI_HasDialog()));
+		if (ATUIVirtualKeyboard_UpdateSecondaryDisplay(g_sim, useSecondScreen))
+			g_uiState.showVirtualKeyboard = false;
+#endif
 
 		// Requests are plain data until applied here on the emulation thread.
 		static std::deque<ATInstanceReuseRequest> instanceRequests;

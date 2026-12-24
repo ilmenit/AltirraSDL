@@ -54,6 +54,7 @@ public class AltirraActivity extends SDLActivity {
     private static final int PERM_REQUEST_STORAGE = 0x4154;  // "AT"
     private final ExecutorService mediaRequests = Executors.newSingleThreadExecutor();
 
+    private SecondaryKeyboard secondaryKeyboard;
     private boolean hasLaunchMedia;
     private GameShortcut launchShortcut;
     private static final String ACTION_GAME_SHORTCUT = "org.altirra.app.GAME_SHORTCUT";
@@ -97,6 +98,7 @@ public class AltirraActivity extends SDLActivity {
             setIntent(sdlLaunch);
         }
         super.onCreate(state);
+        if (!mBrokenLibraries) secondaryKeyboard = new SecondaryKeyboard(this);
         if (missingShortcut) {
             showMissingGameShortcut();
         }
@@ -185,6 +187,33 @@ public class AltirraActivity extends SDLActivity {
             }
             runOnUiThread(() -> Toast.makeText(this,
                     "Could not add a shortcut with this Android launcher.", Toast.LENGTH_LONG).show());
+        });
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (secondaryKeyboard != null) secondaryKeyboard.resume();
+    }
+
+    @Override
+    protected void onPause() {
+        if (secondaryKeyboard != null) secondaryKeyboard.pause();
+        super.onPause();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (secondaryKeyboard != null) secondaryKeyboard.refresh();
+    }
+
+    // Called by the emulator thread when keyboard placement or modifiers change.
+    public void setSecondaryKeyboard(boolean visible, int modifiers) {
+        runOnUiThread(() -> {
+            if (secondaryKeyboard != null && !isDestroyed()) {
+                secondaryKeyboard.update(visible, modifiers);
+            }
         });
     }
 

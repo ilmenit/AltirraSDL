@@ -21,6 +21,8 @@
 #include "netplay/netplay_input.h"
 
 #ifdef __ANDROID__
+#include <jni.h>
+#include <mutex>
 #include "android_platform.h"
 #endif
 
@@ -40,6 +42,56 @@ static void GetUIWindowSize(int& winW, int& winH) {
 // Native text input mode — when active, the mobile phone's soft keyboard
 // is shown and typed characters are translated to Atari scancodes.
 static bool s_nativeTextInputActive = false;
+
+#ifdef __ANDROID__
+struct SecondaryKeyEvent {
+	int page;
+	int index;
+	bool down;
+};
+
+static std::mutex s_secondaryMutex;
+static std::vector<SecondaryKeyEvent> s_secondaryEvents;
+static bool s_presentationVisible = false;
+static bool s_secondaryReset = false;
+static bool s_secondaryClose = false;
+
+// Emulator-thread state.
+static bool s_secondaryVisible = false;
+static bool s_secondaryRequested = false;
+static int s_secondaryModifiers = 0;
+struct SecondaryKeyHold {
+	int page;
+	int index;
+	int osk;
+};
+static std::vector<SecondaryKeyHold> s_secondaryHeld;
+
+static void SetSecondaryPresentation(bool visible, int modifiers) {
+	auto *env = static_cast<JNIEnv *>(SDL_GetAndroidJNIEnv());
+	if (!env)
+		return;
+	auto activity = static_cast<jobject>(SDL_GetAndroidActivity());
+	if (!activity)
+		return;
+	jclass cls = env->GetObjectClass(activity);
+	if (cls) {
+		jmethodID method = env->GetMethodID(cls, "setSecondaryKeyboard", "(ZI)V");
+		if (method)
+			env->CallVoidMethod(activity, method, (jboolean)visible, (jint)modifiers);
+		env->DeleteLocalRef(cls);
+	}
+	if (env->ExceptionCheck()) {
+		env->ExceptionClear();
+		SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Could not update second-screen keyboard");
+	}
+	env->DeleteLocalRef(activity);
+}
+
+bool ATUIVirtualKeyboard_IsOnSecondaryDisplay() {
+	return s_secondaryVisible;
+}
+#endif
 
 // ---------------------------------------------------------------------------
 // Texture state
@@ -163,6 +215,10 @@ static ImTextureID EnsureTexture() {
 }
 
 void ATUIVirtualKeyboard_Shutdown() {
+#ifdef __ANDROID__
+	if (s_secondaryRequested)
+		SetSecondaryPresentation(false, 0);
+#endif
 	if (s_sdlTexture) {
 		SDL_DestroyTexture(s_sdlTexture);
 		s_sdlTexture = nullptr;
@@ -345,6 +401,11 @@ static void ReleaseKey(ATSimulator &sim, int index) {
 }
 
 void ATUIVirtualKeyboard_ReleaseAll(ATSimulator &sim) {
+#ifdef __ANDROID__
+	for (const SecondaryKeyHold& hold : s_secondaryHeld)
+		ReleaseKey(sim, hold.osk);
+	s_secondaryHeld.clear();
+#endif
 	for (const MobileTouchHold& hold : s_mobileTouchHolds) {
 		if (hold.oskIndex >= 0)
 			ReleaseKey(sim, hold.oskIndex);
@@ -470,6 +531,12 @@ static float GetToolbarHeight() {
 static const float kKeyboardAspect = 1024.0f / 448.0f;  // reference aspect ratio
 
 static int ResolveAutoPlacement(int placement) {
+#ifdef __ANDROID__
+	// Use the original auto layout while waiting for a presentation or
+	// when there is no usable secondary display.
+	if (placement == kOSKPlacement_SecondScreen)
+		placement = kOSKPlacement_Auto;
+#endif
 	if (placement != kOSKPlacement_Auto)
 		return placement;
 
@@ -590,7 +657,7 @@ static void ComputeMobileKeyboardRect(int placement, ImVec2& pos, ImVec2& size);
 void ATUIVirtualKeyboard_GetDisplayInset(bool visible, int placement,
 	float *outBottom, float *outRight)
 {
-	if (!visible) {
+	if (!visible || ATUIVirtualKeyboard_IsOnSecondaryDisplay()) {
 		s_lastBottomInset = 0;
 		s_lastRightInset = 0;
 		*outBottom = 0;
@@ -873,7 +940,8 @@ static void MobileActivateAction(ATSimulator& sim, int hitIndex) {
 			break;
 		case MobileAction::Placement:
 			if (s_mobilePlacement)
-				*s_mobilePlacement = (*s_mobilePlacement + 1) % 3;
+				*s_mobilePlacement = (*s_mobilePlacement + 1)
+					% (kOSKPlacement_Last + 1);
 			break;
 		case MobileAction::NativeText:
 			s_nativeTextInputActive = !s_nativeTextInputActive;
@@ -949,13 +1017,259 @@ static void MobileDrawRow(const MobileKey* keys, const float* weights, int count
 #define MKS(lbl, osk) { lbl, osk, MobileAction::Key, 1 }
 #define MKC(lbl, osk) { lbl, osk, MobileAction::Key, 2 }
 
+template<class Visitor>
+static void VisitMobileKeyRows(int page, Visitor drawRow) {
+	static const MobileKey console[] = {
+		MK("HELP", "HELP"), MK("START", "START"), MK("SELECT", "SELECT"),
+		MK("OPTION", "OPTION"), MK("RESET", "RESET")
+	};
+	drawRow(console, nullptr, 5, 1.0f);
+
+	if (page == 0) {
+		static const MobileKey nums[] = {
+			MK("1", "1"), MK("2", "2"), MK("3", "3"), MK("4", "4"),
+			MK("5", "5"), MK("6", "6"), MK("7", "7"), MK("8", "8"),
+			MK("9", "9"), MK("0", "0")
+		};
+		static const MobileKey qwerty[] = {
+			MK("Q", "Q"), MK("W", "W"), MK("E", "E"), MK("R", "R"),
+			MK("T", "T"), MK("Y", "Y"), MK("U", "U"), MK("I", "I"),
+			MK("O", "O"), MK("P", "P")
+		};
+		static const MobileKey home[] = {
+			MK("A", "A"), MK("S", "S"), MK("D", "D"), MK("F", "F"),
+			MK("G", "G"), MK("H", "H"), MK("J", "J"), MK("K", "K"),
+			MK("L", "L"), MK("RETURN", "RETURN")
+		};
+		static const float homeW[] = {1,1,1,1,1,1,1,1,1,1.8f};
+		static const MobileKey lower[] = {
+			{"SHIFT", "LSHIFT", MobileAction::Shift, 0},
+			MK("Z", "Z"), MK("X", "X"), MK("C", "C"), MK("V", "V"),
+			MK("B", "B"), MK("N", "N"), MK("M", "M"),
+			MK("BK SP", "DELETE")
+		};
+		static const float lowerW[] = {1.3f,1,1,1,1,1,1,1,1.7f};
+		static const MobileKey footer[] = {
+			MK(".", "PERIOD"), MKS(":", "COLON"), MK("SPACE", "SPACE")
+		};
+		static const float footerW[] = {1,1,5};
+		drawRow(nums, nullptr, 10, 1.0f);
+		drawRow(qwerty, nullptr, 10, 1.0f);
+		drawRow(home, homeW, 10, 1.0f);
+		drawRow(lower, lowerW, 9, 1.0f);
+		drawRow(footer, footerW, 3, 1.0f);
+	} else if (page == 1) {
+		static const MobileKey r1[] = {
+			MKS("!", "1"), MKS("\"", "2"), MKS("#", "3"), MKS("$", "4"),
+			MKS("%", "5"), MKS("&", "6"), MKS("'", "7"), MKS("@", "8")
+		};
+		static const MobileKey r2[] = {
+			MKS("(", "9"), MKS(")", "0"), MKS("[", "COMMA"),
+			MKS("]", "PERIOD"), MKS("?", "SLASH"), MKS("\\", "LEFT"),
+			MKS("^", "RIGHT"), MKS("_", "UP")
+		};
+		static const MobileKey r3[] = {
+			MK("+", "LEFT"), MK("*", "RIGHT"), MK("-", "UP"),
+			MK("=", "DOWN"), MKS("|", "DOWN"), MK("/", "SLASH"),
+			MK(",", "COMMA"), MK(";", "COLON")
+		};
+		static const MobileKey r4[] = {
+			MK("<", "CLEAR"), MK(">", "INSERT"), MK(".", "PERIOD"),
+			MKS(":", "COLON")
+		};
+		drawRow(r1, nullptr, 8, 1.0f);
+		drawRow(r2, nullptr, 8, 1.0f);
+		drawRow(r3, nullptr, 8, 1.0f);
+		drawRow(r4, nullptr, 4, 1.0f);
+	} else {
+		static const MobileKey r1[] = {
+			MK("ESC", "ESC"), MK("TAB", "TAB"), MK("CAPS", "CAPS"),
+			MK("BREAK", "BREAK"), MK("FUJI", "INV")
+		};
+		static const MobileKey r2[] = {
+			MK("<\nSHIFT: CLEAR","CLEAR"),
+			MK(">\nSHIFT: INS LINE\nCTRL: INS CHAR","INSERT"),
+			MK("BK SP\nSHIFT: DEL LINE\nCTRL: DEL CHAR","DELETE")
+		};
+		static const MobileKey r3[] = {
+			{"SHIFT", "LSHIFT", MobileAction::Shift, 0},
+			{"CTRL", "CONTROL", MobileAction::Control, 0},
+			MK("SPACE", "SPACE"), MK("RETURN", "RETURN")
+		};
+		static const float r3w[] = {1.25f,1.25f,3.5f,1.6f};
+		drawRow(r1, nullptr, 5, 1.0f);
+		drawRow(r2, nullptr, 3, 1.35f);
+		drawRow(r3, r3w, 4, 1.0f);
+	}
+
+	static const MobileKey nav[] = {
+		{"PAGE",nullptr,MobileAction::Page,0}, MKC("LEFT","LEFT"),
+		MKC("UP","UP"), MKC("DOWN","DOWN"), MKC("RIGHT","RIGHT")
+	};
+	MobileKey navKeys[5];
+	memcpy(navKeys, nav, sizeof(navKeys));
+	navKeys[0].label = page == 0 ? "#+=" : page == 1 ? "ATARI" : "ABC";
+	drawRow(navKeys, nullptr, 5, 1.0f);
+}
+
+#undef MK
+#undef MKS
+#undef MKC
+
+#ifdef __ANDROID__
+extern "C" JNIEXPORT void JNICALL
+Java_org_altirra_app_SecondaryKeyboard_nativePopulatePage(
+	JNIEnv *env, jclass, jobject target, jint page)
+{
+	if (page < 0 || page > 2)
+		return;
+
+	jclass cls = env->GetObjectClass(target);
+	jclass stringClass = env->FindClass("java/lang/String");
+	if (!cls || !stringClass)
+		return;
+	jmethodID addRow = env->GetMethodID(cls, "addRow", "([Ljava/lang/String;[FFI)V");
+	if (!addRow)
+		return;
+
+	VisitMobileKeyRows(page, [&](const MobileKey *keys, const float *weights,
+		int count, float height) {
+		if (env->ExceptionCheck())
+			return;
+		jobjectArray labels = env->NewObjectArray(count, stringClass, nullptr);
+		jfloatArray widths = env->NewFloatArray(count);
+		if (!labels || !widths)
+			return;
+
+		int pageKey = -1;
+		for (int i = 0; i < count; ++i) {
+			jstring label = env->NewStringUTF(keys[i].label);
+			if (!label)
+				return;
+			env->SetObjectArrayElement(labels, i, label);
+			env->DeleteLocalRef(label);
+			const jfloat weight = weights ? weights[i] : 1.0f;
+			env->SetFloatArrayRegion(widths, i, 1, &weight);
+			if (keys[i].action == MobileAction::Page)
+				pageKey = i;
+		}
+		env->CallVoidMethod(target, addRow, labels, widths, height, pageKey);
+		env->DeleteLocalRef(labels);
+		env->DeleteLocalRef(widths);
+	});
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_altirra_app_SecondaryKeyboard_nativeSetVisible(
+	JNIEnv *, jclass, jboolean visible)
+{
+	std::lock_guard lock(s_secondaryMutex);
+	s_presentationVisible = visible;
+	s_secondaryEvents.clear();
+	s_secondaryReset = true;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_altirra_app_SecondaryKeyboard_nativeKey(
+	JNIEnv *, jclass, jint page, jint index, jboolean down)
+{
+	if (page < 0 || page > 2 || index < 0)
+		return;
+	std::lock_guard lock(s_secondaryMutex);
+	if (!s_presentationVisible)
+		return;
+	if (s_secondaryEvents.size() >= 256) {
+		// If the emulator stopped draining input, drop the stale gestures
+		// as a group and release any keys whose down edges were processed.
+		s_secondaryEvents.clear();
+		s_secondaryReset = true;
+	}
+	s_secondaryEvents.push_back({page, index, down != JNI_FALSE});
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_altirra_app_SecondaryKeyboard_nativeClose(JNIEnv *, jclass) {
+	std::lock_guard lock(s_secondaryMutex);
+	s_secondaryClose = s_presentationVisible;
+}
+
+static void ApplySecondaryKeyEvent(ATSimulator &sim,
+	const SecondaryKeyEvent& event)
+{
+	const auto held = std::find_if(s_secondaryHeld.begin(),
+		s_secondaryHeld.end(), [&](const SecondaryKeyHold& hold) {
+			return hold.page == event.page && hold.index == event.index;
+		});
+	if (!event.down) {
+		if (held != s_secondaryHeld.end()) {
+			ReleaseKey(sim, held->osk);
+			s_secondaryHeld.erase(held);
+		}
+		return;
+	}
+	if (held != s_secondaryHeld.end())
+		return;
+
+	int index = event.index;
+	VisitMobileKeyRows(event.page, [&](const MobileKey *keys, const float *,
+		int count, float) {
+		if (index >= 0 && index < count && keys[index].oskLabel) {
+			const auto& key = keys[index];
+			const int osk = FindOSKKey(key.oskLabel);
+			if (osk >= 0) {
+				MobileApplyForcedModifiers(sim, key.forcedModifiers);
+				PressKey(sim, osk);
+				s_secondaryHeld.push_back({event.page, event.index, osk});
+			}
+		}
+		index -= count;
+	});
+}
+
+bool ATUIVirtualKeyboard_UpdateSecondaryDisplay(ATSimulator &sim, bool requested) {
+	std::vector<SecondaryKeyEvent> events;
+	bool visible;
+	bool close;
+	bool reset;
+	{
+		std::lock_guard lock(s_secondaryMutex);
+		visible = requested && s_presentationVisible;
+		close = visible && s_secondaryClose;
+		reset = s_secondaryReset;
+		s_secondaryClose = false;
+		s_secondaryReset = false;
+		events.swap(s_secondaryEvents);
+	}
+
+	if (reset || visible != s_secondaryVisible || close)
+		ATUIVirtualKeyboard_ReleaseAll(sim);
+	s_secondaryVisible = visible && !close;
+
+	if (s_secondaryVisible) {
+		for (const auto& event : events)
+			ApplySecondaryKeyEvent(sim, event);
+	}
+
+	requested &= !close;
+	const int modifiers = s_secondaryVisible
+		? (IsShiftActive() ? 1 : 0) | (IsControlActive() ? 2 : 0)
+		: 0;
+	if (s_secondaryRequested != requested || s_secondaryModifiers != modifiers) {
+		s_secondaryRequested = requested;
+		s_secondaryModifiers = modifiers;
+		SetSecondaryPresentation(requested, modifiers);
+	}
+	return close;
+}
+#endif
+
 bool ATUIRenderVirtualKeyboard(ATSimulator &sim, bool visible, int& placement) {
 	s_mobilePlacement = &placement;
 	if (s_wasVisible && !visible)
 		ATUIVirtualKeyboard_ReleaseAll(sim);
 	s_wasVisible = visible;
-	s_lastVisible = visible;
-	if (!visible) return false;
+	s_lastVisible = visible && !ATUIVirtualKeyboard_IsOnSecondaryDisplay();
+	if (!s_lastVisible) return false;
 
 	ImVec2 panelPos, panelSize;
 	ComputeMobileKeyboardRect(placement, panelPos, panelSize);
@@ -1002,7 +1316,11 @@ bool ATUIRenderVirtualKeyboard(ATSimulator &sim, bool visible, int& placement) {
 	const char* caption = s_mobilePage == 0 ? "ABC"
 		: s_mobilePage == 1 ? "SYMBOLS" : "ATARI / EDIT";
 	ImGui::TextDisabled("%s", caption);
-	const char* placementLabel = placement == kOSKPlacement_Auto ? "AUTO"
+	const char* placementLabel =
+#ifdef __ANDROID__
+		placement == kOSKPlacement_SecondScreen ? "SECOND SCREEN" :
+#endif
+		placement == kOSKPlacement_Auto ? "AUTO"
 		: placement == kOSKPlacement_Bottom ? "BOTTOM" : "RIGHT";
 #ifdef __ANDROID__
 	const MobileKey toolbar[] = {
@@ -1019,98 +1337,12 @@ bool ATUIRenderVirtualKeyboard(ATSimulator &sim, bool visible, int& placement) {
 	MobileDrawRow(toolbar, nullptr, 2, width, toolbarH, gap);
 #endif
 
-	static const MobileKey console[] = {
-		MK("HELP", "HELP"), MK("START", "START"), MK("SELECT", "SELECT"),
-		MK("OPTION", "OPTION"), MK("RESET", "RESET")
-	};
 	s_mobileFirstConsole = (int)s_mobileHits.size();
-	MobileDrawRow(console, nullptr, 5, width, keyH, gap);
-
-	if (s_mobilePage == 0) {
-		static const MobileKey nums[] = {
-			MK("1", "1"), MK("2", "2"), MK("3", "3"), MK("4", "4"),
-			MK("5", "5"), MK("6", "6"), MK("7", "7"), MK("8", "8"),
-			MK("9", "9"), MK("0", "0")
-		};
-		static const MobileKey qwerty[] = {
-			MK("Q", "Q"), MK("W", "W"), MK("E", "E"), MK("R", "R"),
-			MK("T", "T"), MK("Y", "Y"), MK("U", "U"), MK("I", "I"),
-			MK("O", "O"), MK("P", "P")
-		};
-		static const MobileKey home[] = {
-			MK("A", "A"), MK("S", "S"), MK("D", "D"), MK("F", "F"),
-			MK("G", "G"), MK("H", "H"), MK("J", "J"), MK("K", "K"),
-			MK("L", "L"), MK("RETURN", "RETURN")
-		};
-		static const float homeW[] = {1,1,1,1,1,1,1,1,1,1.8f};
-		static const MobileKey lower[] = {
-			{"SHIFT", "LSHIFT", MobileAction::Shift, 0},
-			MK("Z", "Z"), MK("X", "X"), MK("C", "C"), MK("V", "V"),
-			MK("B", "B"), MK("N", "N"), MK("M", "M"),
-			MK("BK SP", "DELETE")
-		};
-		static const float lowerW[] = {1.3f,1,1,1,1,1,1,1,1.7f};
-		static const MobileKey footer[] = {
-			MK(".", "PERIOD"), MKS(":", "COLON"), MK("SPACE", "SPACE")
-		};
-		static const float footerW[] = {1,1,5};
-		MobileDrawRow(nums,nullptr,10,width,keyH,gap);
-		MobileDrawRow(qwerty,nullptr,10,width,keyH,gap);
-		MobileDrawRow(home,homeW,10,width,keyH,gap);
-		MobileDrawRow(lower,lowerW,9,width,keyH,gap);
-		MobileDrawRow(footer,footerW,3,width,keyH,gap);
-	} else if (s_mobilePage == 1) {
-		static const MobileKey r1[] = {
-			MKS("!", "1"), MKS("\"", "2"), MKS("#", "3"), MKS("$", "4"),
-			MKS("%", "5"), MKS("&", "6"), MKS("'", "7"), MKS("@", "8")
-		};
-		static const MobileKey r2[] = {
-			MKS("(", "9"), MKS(")", "0"), MKS("[", "COMMA"),
-			MKS("]", "PERIOD"), MKS("?", "SLASH"), MKS("\\", "LEFT"),
-			MKS("^", "RIGHT"), MKS("_", "UP")
-		};
-		static const MobileKey r3[] = {
-			MK("+", "LEFT"), MK("*", "RIGHT"), MK("-", "UP"),
-			MK("=", "DOWN"), MKS("|", "DOWN"), MK("/", "SLASH"),
-			MK(",", "COMMA"), MK(";", "COLON")
-		};
-		static const MobileKey r4[] = {
-			MK("<", "CLEAR"), MK(">", "INSERT"), MK(".", "PERIOD"),
-			MKS(":", "COLON")
-		};
-		MobileDrawRow(r1,nullptr,8,width,keyH,gap);
-		MobileDrawRow(r2,nullptr,8,width,keyH,gap);
-		MobileDrawRow(r3,nullptr,8,width,keyH,gap);
-		MobileDrawRow(r4,nullptr,4,width,keyH,gap);
-	} else {
-		static const MobileKey r1[] = {
-			MK("ESC", "ESC"), MK("TAB", "TAB"), MK("CAPS", "CAPS"),
-			MK("BREAK", "BREAK"), MK("FUJI", "INV")
-		};
-		static const MobileKey r2[] = {
-			MK("<\nSHIFT: CLEAR","CLEAR"),
-			MK(">\nSHIFT: INS LINE\nCTRL: INS CHAR","INSERT"),
-			MK("BK SP\nSHIFT: DEL LINE\nCTRL: DEL CHAR","DELETE")
-		};
-		static const MobileKey r3[] = {
-			{"SHIFT", "LSHIFT", MobileAction::Shift, 0},
-			{"CTRL", "CONTROL", MobileAction::Control, 0},
-			MK("SPACE", "SPACE"), MK("RETURN", "RETURN")
-		};
-		static const float r3w[] = {1.25f,1.25f,3.5f,1.6f};
-		MobileDrawRow(r1,nullptr,5,width,keyH,gap);
-		MobileDrawRow(r2,nullptr,3,width,keyH * 1.35f,gap);
-		MobileDrawRow(r3,r3w,4,width,keyH,gap);
-	}
-
-	static const MobileKey nav[] = {
-		{"PAGE",nullptr,MobileAction::Page,0}, MKC("LEFT","LEFT"),
-		MKC("UP","UP"), MKC("DOWN","DOWN"), MKC("RIGHT","RIGHT")
-	};
-	MobileKey navKeys[5];
-	memcpy(navKeys, nav, sizeof(navKeys));
-	navKeys[0].label = s_mobilePage == 0 ? "#+=" : s_mobilePage == 1 ? "ATARI" : "ABC";
-	MobileDrawRow(navKeys,nullptr,5,width,keyH,gap);
+	VisitMobileKeyRows(s_mobilePage,
+		[&](const MobileKey* keys, const float* weights, int count,
+			float heightWeight) {
+			MobileDrawRow(keys, weights, count, width, keyH * heightWeight, gap);
+		});
 
 	if (s_mobileFocus < 0 || s_mobileFocus >= (int)s_mobileHits.size())
 		s_mobileFocus = s_mobileFirstConsole;
@@ -1140,10 +1372,6 @@ bool ATUIRenderVirtualKeyboard(ATSimulator &sim, bool visible, int& placement) {
 	s_closeRequested = false;
 	return closeRequested;
 }
-
-#undef MK
-#undef MKS
-#undef MKC
 
 static bool ATUIRenderVirtualKeyboardLegacy(ATSimulator &sim, bool visible, int placement) {
 	// Release all keys when keyboard is hidden (e.g. via menu toggle)

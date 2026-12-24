@@ -20,6 +20,7 @@
 #include <settings.h>
 
 #include "ui_main.h"
+#include "ui_virtual_keyboard.h"
 #include "display_advisor.h"
 #include "netplay/netplay_glue.h"
 
@@ -44,8 +45,8 @@ void LoadCallback(uint32 /*profileId*/, ATSettingsCategory mask, VDRegistryKey& 
 
 	int placement = key.getInt("View: Virtual keyboard placement",
 		g_uiState.oskPlacement);
-	if (placement < 0 || placement > 2)
-		placement = 0;
+	if (placement < kOSKPlacement_Auto || placement > kOSKPlacement_Last)
+		placement = kOSKPlacement_Auto;
 	g_uiState.oskPlacement = placement;
 	const int rollback = key.getInt("View: Online play rollback window",
 		g_uiState.netplayRollbackWindow);

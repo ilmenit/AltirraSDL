@@ -27,6 +27,7 @@
 #include <at/ataudio/pokey.h>
 
 #include "ui_main.h"
+#include "ui_virtual_keyboard.h"
 #include "ui_main_internal.h"
 #include "../dialogs/ui_media_url.h"
 #include "../dialogs/ui_fujinet.h"
@@ -768,6 +769,11 @@ static void RenderInputMenu(ATSimulator &sim, ATUIState &state) {
 			state.oskPlacement = 1;
 		if (ImGui::MenuItem("Right", nullptr, state.oskPlacement == 2))
 			state.oskPlacement = 2;
+#ifdef __ANDROID__
+		if (ImGui::MenuItem("Second Screen", nullptr,
+				state.oskPlacement == kOSKPlacement_SecondScreen))
+			state.oskPlacement = kOSKPlacement_SecondScreen;
+#endif
 		ImGui::EndMenu();
 	}
 

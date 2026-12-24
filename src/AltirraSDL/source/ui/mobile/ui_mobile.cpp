@@ -1227,7 +1227,8 @@ bool ATMobileUI_HandleEvent(const SDL_Event &ev, ATMobileUIState &mobileState) {
 		if (!inGame)
 			return false;
 
-		if (g_uiState.showVirtualKeyboard) {
+		if (g_uiState.showVirtualKeyboard
+			&& !ATUIVirtualKeyboard_IsOnSecondaryDisplay()) {
 			ATUIVirtualKeyboard_HandleEvent(ev, g_sim, true);
 			return true;
 		}

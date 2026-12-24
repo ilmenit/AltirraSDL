@@ -117,6 +117,14 @@ toggled on desktop.
   clip-on controller and no touchscreen interaction at all.
 - **Virtual Atari XL/XE keyboard** overlay (virtual keyboard,
   clickable keys) for entering BASIC or DOS commands on touch devices. Navigable by touch, mouse, or gamepad d-pad.
+- **Dual-screen Android keyboard** — start Altirra on the top display,
+  turn on **Settings → Controls → Keyboard on Second Screen**, then open
+  **Keyboard** from the game menu or press the controller's Y button
+  (the top face button). The Atari keyboard fills Android's preferred
+  secondary presentation display while the controller plays the game.
+  The keyboard returns to the game display if Android cannot use a
+  second display. In Desktop Mode the setting is under
+  **Input → Keyboard Placement → Second Screen**.
 - **First-run firmware setup wizard** that walks new users through
   picking an OS/BASIC/game ROM once, instead of diving straight into
   the full Configure System dialog.

@@ -19,6 +19,7 @@
 #include <at/atcore/media.h>
 #include <at/atio/image.h>
 
+#include "ui_virtual_keyboard.h"
 #include "app/nightly_update.h"
 #ifdef __ANDROID__
 #include "app/ui_file_dialog_sdl3.h"
@@ -799,6 +800,18 @@ void RenderSettings(ATSimulator &sim, ATUIState &uiState,
 		// --- Sub-page: Controls ---
 		if (s_settingsPage == ATMobileSettingsPage::Controls) {
 		ATTouchSection("Controls");
+
+#ifdef __ANDROID__
+		bool secondScreen = uiState.oskPlacement == kOSKPlacement_SecondScreen;
+		if (ATTouchToggle("Keyboard on Second Screen", &secondScreen)) {
+			uiState.oskPlacement = secondScreen
+				? kOSKPlacement_SecondScreen : kOSKPlacement_Auto;
+			ATPersistMobileEdit();
+		}
+		if (secondScreen)
+			ATTouchMutedText("Open the Atari keyboard from the game menu. "
+				"It uses the game screen if Android has no second display.");
+#endif
 
 		// Show on-screen touch controls (joystick, fire, console keys)
 		if (ATTouchToggle("Show Touch Controls", &mobileState.showTouchControls)) {

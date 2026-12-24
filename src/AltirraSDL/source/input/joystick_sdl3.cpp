@@ -38,6 +38,7 @@
 #include <vd2/system/vdtypes.h>
 #include <vd2/system/VDString.h>
 #include "joystick_sdl3.h"
+#include "ui_virtual_keyboard.h"
 #include "inputmanager.h"
 #include "logging.h"
 #include "mobile_gamepad.h"
@@ -589,7 +590,8 @@ void ATJoystickManagerSDL3Impl::PollController(ATControllerSDL3& ctrl, bool& act
 			(1u << 6) |	// Back / Atari SELECT through direct switch path
 			(1u << 7);	// Start / Atari START through direct switch path
 
-		const bool vkbVisible = g_uiState.showVirtualKeyboard;
+		const bool vkbVisible = g_uiState.showVirtualKeyboard
+			&& !ATUIVirtualKeyboard_IsOnSecondaryDisplay();
 		if (vkbVisible) {
 			// The virtual keyboard owns gamepad navigation while visible.
 			// Clear the polled gameplay state so D-pad/left-stick/A used

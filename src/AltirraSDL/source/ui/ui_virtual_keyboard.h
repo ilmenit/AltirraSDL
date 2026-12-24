@@ -13,9 +13,25 @@ enum ATOSKPlacement {
 	kOSKPlacement_Auto   = 0,	// Pick bottom or right based on aspect ratio
 	kOSKPlacement_Bottom = 1,	// Below the emulator display
 	kOSKPlacement_Right  = 2,	// To the right of the emulator display
+#ifdef __ANDROID__
+	kOSKPlacement_SecondScreen = 3,
+	kOSKPlacement_Last = kOSKPlacement_SecondScreen,
+#else
+	kOSKPlacement_Last = kOSKPlacement_Right,
+#endif
 };
 
 void ATUIVirtualKeyboard_Shutdown();
+
+#ifdef __ANDROID__
+// Sync the Android presentation and consume its queued input on the emulator
+// thread. Returns true if its Close button was pressed.
+bool ATUIVirtualKeyboard_UpdateSecondaryDisplay(ATSimulator &sim,
+	bool requested);
+bool ATUIVirtualKeyboard_IsOnSecondaryDisplay();
+#else
+inline bool ATUIVirtualKeyboard_IsOnSecondaryDisplay() { return false; }
+#endif
 
 // Main render function — call from ATUIRenderFrame().
 // Returns true if the keyboard requested to be closed (close button pressed).
