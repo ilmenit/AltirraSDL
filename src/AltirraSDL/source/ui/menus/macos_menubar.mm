@@ -294,12 +294,12 @@ static void MacClearMRU() {
 // =========================================================================
 
 static const SDL_DialogFileFilter kMacImageFilters[] = {
-	{ "Atari Images", "atr;xfd;dcm;xex;obx;com;bin;rom;car;cas;wav;gz;zip;atz" },
+	{ "Atari Images", "atr;xfd;dcm;xex;obx;com;bin;rom;car;a52;hyb;cas;wav;gz;zip;atz" },
 	{ "All Files", "*" },
 };
 
 static const SDL_DialogFileFilter kMacCartFilters[] = {
-	{ "Cartridge Images", "car;rom;bin" },
+	{ "Cartridge Images", "car;a52;hyb;rom;bin" },
 	{ "All Files", "*" },
 };
 

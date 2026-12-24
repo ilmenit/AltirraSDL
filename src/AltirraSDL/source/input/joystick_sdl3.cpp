@@ -43,6 +43,7 @@
 #include "logging.h"
 #include "mobile_gamepad.h"
 #include "ui_main.h"
+#include "ui_emuerror.h"
 #include "ui_mode.h"
 
 extern ATUIState g_uiState;
@@ -517,6 +518,7 @@ IATJoystickManager::PollResult ATJoystickManagerSDL3Impl::Poll() {
 		return kPollResult_NoControllers;
 
 	const bool uiOwnsInput = ATDisplayRecovery::Active() || ATDisplayAdvisor::Active()
+		|| ATUIIsEmuErrorDialogOpen()
 		|| (ATUIIsGamingMode() && ATMobileGamepad_IsUIOwning());
 	if (uiOwnsInput && !mpInputManager->Is5200Mode()) {
 		for (auto *ctrl : mControllers) {

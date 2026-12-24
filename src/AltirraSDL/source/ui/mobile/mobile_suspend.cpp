@@ -312,8 +312,14 @@ static bool SaveCheckpoint(ATSimulator &sim, const ATMobileUIState &mobileState,
 		if (!previousGame.empty() && previousGame != game)
 			throw MyError("This game's checkpoint slot is already in use.");
 		VDStringW previousStartup;
-		if (selectForStartup)
+		if (selectForStartup) {
 			root.getString(kStartupGame, previousStartup);
+			// Keep the checkpoint even when the file is absent. Only
+			// select it for startup if the source is available or was
+			// already selected, so removal stays effective after save.
+			selectForStartup = previousStartup == game
+				|| ATGameMediaSourceAvailable(game.c_str());
+		}
 		const int previous = ActiveSlot(gameKey, game);
 		const int slot = previous == 0 ? 1 : 0;
 		const VDStringW path = CheckpointPath(game, slot);
@@ -377,7 +383,8 @@ bool ATMobileUI_ContinueGame(ATSimulator &sim, ATMobileUIState &mobileState,
 		return false;
 	}
 	if (!ATGameMediaSourceAvailable(game.c_str())) {
-		error = "The game file is unavailable. Reconnect it to continue.";
+		error = "The game file is unavailable. Reconnect it to continue.\n\n";
+		error += ATGameMediaSourceLabel(game).c_str();
 		return false;
 	}
 
@@ -482,6 +489,7 @@ bool ATMobileUI_RestoreSuspendState(ATSimulator &sim,
 	std::string error;
 	if (ATMobileUI_ContinueGame(sim, mobileState, game, true, error))
 		return true;
-	ATMobileUI_ShowInfoModal("Could not continue", error.c_str());
+	if (!ATUIConfirmUnavailableGame(game))
+		ATMobileUI_ShowInfoModal("Could not continue", error.c_str());
 	return false;
 }

@@ -513,7 +513,8 @@ def test_library_startup_even_when_profile_restores_disk(suspend_environment):
     finally:
         second.stop()
 
-def test_library_variant_offers_continue_and_start_fresh(suspend_environment):
+def test_library_variant_offers_continue_and_start_fresh(suspend_environment, monkeypatch):
+    monkeypatch.setenv("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1")
     executable, image = suspend_environment
     emu = launch(executable)
     try:
@@ -522,6 +523,21 @@ def test_library_variant_offers_continue_and_start_fresh(suspend_environment):
         saved = progress(emu)
         assert emu.send("suspend_state save")["ok"]
         checkpoint = Path(emu.send("suspend_state path")["path"])
+        pad = emu.send("virtual_controller attach gamepad")["index"]
+        emu.send("physical_focus gained")
+
+        def press(control, code, value=1):
+            emu.send(f"virtual_controller {control} {pad} {code} {value}")
+            emu.wait_frames(3)
+            emu.send(f"virtual_controller {control} {pad} {code} 0")
+            emu.wait_frames(3)
+
+        def assert_focused(label):
+            item = next(i for i in emu.list_items() if i.get("label") == label)
+            state = emu.query_state()["state"]["mobile"]
+            assert state["navFocusId"] == item["id"]
+            assert state["navCursorVisible"]
+
         for action in ("Back", "Start fresh", "Continue"):
             emu.send("set_window_size 1280 720")
             emu.send("mobile_screen browser")
@@ -545,7 +561,16 @@ def test_library_variant_offers_continue_and_start_fresh(suspend_environment):
                 assert not emu.find_item("##MobileVariantPicker", "Continue")
                 assert emu.query_state()["state"]["mobile"]["currentScreen"] == 7
             else:
-                emu.click(buttons[action], action)
+                assert_focused("Continue")
+                if action == "Start fresh":
+                    press("button", 14)
+                else:
+                    press("axis", 0, 32767)
+                assert_focused("Start fresh")
+                if action == "Continue":
+                    press("axis", 0, -32768)
+                    assert_focused("Continue")
+                press("button", 0)
                 emu.wait_frames(5)
                 assert emu.query_state()["state"]["mobile"]["currentScreen"] == 0
                 if action == "Start fresh":

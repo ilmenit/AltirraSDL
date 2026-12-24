@@ -2,6 +2,7 @@
 import json
 import struct
 import time
+from pathlib import Path
 
 import pytest
 
@@ -38,6 +39,8 @@ def emu(request, monkeypatch, tmp_path):
         '[User\\AltirraSDL]\n"ShownSetupWizard" = 1\n'
         '[User\\AltirraSDL\\Mobile]\n"FirstRunComplete" = 1\n'
         f'"ShowTouchControls" = 1\n{idle_pref}'
+        f'"FileBrowserDir" = "{games.as_posix()}"\n'
+        '"AutoRestoreOnStart" = 1\n'
         '[User\\AltirraSDL\\GameLibrary]\n'
         f'"SourceCount" = 1\n"Source0.Path" = "{games.as_posix()}"\n'
         '"ListSize" = 2\n'
@@ -45,12 +48,14 @@ def emu(request, monkeypatch, tmp_path):
     )
     monkeypatch.setenv("XDG_CONFIG_HOME", str(config))
     monkeypatch.setenv("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1")
+    mode = "desktop" if getattr(request, "param", None) == "desktop" else "gaming"
     with AltirraTestHarness(executable=request.config.getoption("--emu-path"),
                             startup_timeout=25, timeout=20,
-                            extra_args=["--ui-mode", "gaming"]) as harness:
+                            extra_args=["--ui-mode", mode]) as harness:
         harness.close_dialog("SetupWizard")
         harness.send("set_window_size 1280 720")
-        harness.send("mobile_screen browser")
+        if mode == "gaming":
+            harness.send("mobile_screen browser")
         harness.send("physical_focus gained")
         yield harness
 
@@ -138,6 +143,77 @@ def test_gamepad_screen_opens_with_visible_focus(emu, screen, window):
         emu.send(f"virtual_controller detach {controller}")
 
 
+def test_file_browser_lists_5200_cartridges(emu, tmp_path):
+    games = tmp_path / "games"
+    for name in ("Test Cartridge.A52", "Test Cartridge.hyb", "Unrelated.txt"):
+        (games / name).touch()
+
+    emu.send("mobile_screen files")
+    wait_for(emu, lambda: pane(emu, "##FileBrowser"))
+    names = {item["label"].strip() for item in emu.list_items() if item.get("label")}
+    assert {"Test Cartridge.A52", "Test Cartridge.hyb"} <= names
+    assert "Unrelated.txt" not in names
+
+
+@pytest.mark.parametrize("emu", ["gaming", "desktop"], indirect=True)
+def test_gamepad_can_navigate_program_error(emu, tmp_path, request):
+    # Boot a program that jams the 6502, then use recovery to warm reset.
+    image = tmp_path / "jam.xex"
+    image.write_bytes(struct.pack("<HHHBHHH", 0xFFFF, 0x2000, 0x2000,
+                                  0x02, 0x02E0, 0x02E1, 0x2000))
+    pad = emu.send("virtual_controller attach gamepad")["index"]
+    gaming = request.node.callspec.params["emu"] == "gaming"
+    if gaming:
+        emu.send("mobile_screen none")
+    emu.send(f"boot_image {image}")
+    emu.resume()
+    dialog = "##GamingEmuError" if gaming else "Program Error"
+
+    def focused(label):
+        item = emu.find_item(dialog, label)
+        state = mobile(emu)
+        return item and state["navFocusId"] == item["id"] and state["navCursorVisible"]
+
+    def press(control, code, value=1):
+        emu.send(f"virtual_controller {control} {pad} {code} {value}")
+        emu.wait_frames(1)
+        emu.send(f"virtual_controller {control} {pad} {code} 0")
+        emu.wait_frames(3)
+
+    wait_for(emu, lambda: focused("Pause"))
+    if gaming:
+        press("button", 13)
+        assert focused("Debug")
+        press("button", 14)
+        assert focused("Pause")
+        press("axis", 1, -32768)
+        assert focused("Warm Reset")
+    else:
+        press("axis", 0, -32768)
+        assert focused("Restart")
+        press("button", 13)
+        assert focused("Warm Reset")
+
+    press("button", 11)
+    focus_id = mobile(emu)["navFocusId"]
+    option = next((item for item in emu.list_items(dialog)
+                   if item["type"] == "checkbox" and item["id"] == focus_id), None)
+    assert option
+    press("button", 0)
+    assert emu.find_item(dialog, option["label"])["checked"] != option["checked"]
+    for _ in range(8):
+        if focused("Warm Reset") or focused("Restart"):
+            break
+        if focused("Debug"):
+            press("button", 14)
+        else:
+            press("button", 12)
+    assert focused("Warm Reset") or focused("Restart")
+    press("button", 0)
+    wait_for(emu, lambda: not emu.find_item(dialog, "Warm Reset"))
+
+
+
 def test_gamepad_can_cancel_confirmation_without_moving_focus(emu):
     controller = emu.send("virtual_controller attach gamepad")["index"]
     try:
@@ -217,21 +293,45 @@ def test_library_cache_loads_tagged_filename(request, monkeypatch, tmp_path, cac
         assert cache["games"][0]["meta"]["title"] == "Saved Game Title"
 
 
-def test_missing_library_game_can_be_kept_or_removed(emu, tmp_path):
+@pytest.mark.parametrize("continue_game", [False, True])
+def test_missing_library_game_can_be_kept_or_removed(emu, tmp_path, continue_game):
     profile = tmp_path / "config" / "altirra"
     game = tmp_path / "games" / "Test Game 00.xex"
     wait_for(emu, lambda: emu.find_item("##gamePreview_", "Play##preview"))
+    if continue_game:
+        emu.click("##gamePreview_", "Play##preview")
+        wait_for(emu, lambda: mobile(emu)["gameLoaded"])
+        assert emu.send("suspend_state save")["ok"]
+        checkpoint = Path(emu.send("suspend_state path")["path"])
+        emu.send("mobile_screen browser")
     game.unlink()
 
     for action in ("Keep in Library", "Remove from Library"):
-        emu.click("##gamePreview_", "Play##preview")
+        if continue_game and action == "Keep in Library":
+            wait_for(emu, lambda: emu.find_item("##gamePreview_", "Continue"))
+            emu.click("##gamePreview_", "Continue")
+        elif continue_game:
+            # Removing the entry should clear the startup selection while
+            # keeping the checkpoint.
+            assert not emu.send("suspend_state restore")["restored"]
+        else:
+            emu.click("##gamePreview_", "Play##preview")
         wait_for(emu, lambda: emu.find_item("Game file unavailable", action))
         emu.click("Game file unavailable", action)
         wait_for(emu, lambda: not emu.find_item("Game file unavailable", action))
         cache = json.loads((profile / "gamelibrary.json").read_text())
         paths = {v["path"] for e in cache["games"] for v in e["variants"]}
         assert (str(game) in paths) == (action == "Keep in Library")
-        assert not mobile(emu)["gameLoaded"]
+        if not continue_game:
+            assert not mobile(emu)["gameLoaded"]
+
+    if continue_game:
+        assert checkpoint.is_file()
+        assert emu.send("suspend_state save")["ok"]
+        assert not emu.send("suspend_state restore")["restored"]
+        emu.wait_frames(4)
+        assert not emu.find_item("Game file unavailable", "Remove from Library")
+        assert not emu.find_item("##MobileInfo", "OK")
 
 
 def test_failed_library_boot_does_not_count_as_played(emu, tmp_path):

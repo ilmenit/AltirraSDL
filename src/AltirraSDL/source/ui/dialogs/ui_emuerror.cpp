@@ -7,6 +7,7 @@
 
 #include <stdafx.h>
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <vd2/system/vdtypes.h>
 #include <vd2/system/VDString.h>
 #include <vd2/system/event.h>
@@ -354,12 +355,18 @@ static void RenderEmuErrorDesktop(ATSimulator &sim) {
 		}
 
 		ImGui::SameLine();
-		if (ImGui::Button("Pause", ImVec2(100, 0))) {
+		const bool pause = ImGui::Button("Pause", ImVec2(100, 0));
+		if (ImGui::IsWindowAppearing()) {
+			ImGui::FocusItem();
+			ImGui::SetNavCursorVisible(true);
+		}
+		if (pause) {
 			g_showEmuError = false;
 			ImGui::CloseCurrentPopup();
 		}
 
-		if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+		if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)
+			|| ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) {
 			g_showEmuError = false;
 			ImGui::CloseCurrentPopup();
 		}
@@ -413,7 +420,6 @@ static void RenderEmuErrorGaming(ATSimulator &sim) {
 		ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f),
 		ImGuiCond_Always, ImVec2(0.5f, 0.5f));
 	ImGui::SetNextWindowSize(ImVec2(sheetW, windowH));
-	ImGui::SetNextWindowFocus();
 
 	ImGuiStyle &style = ImGui::GetStyle();
 	float prevR = style.WindowRounding;
@@ -429,6 +435,8 @@ static void RenderEmuErrorGaming(ATSimulator &sim) {
 		| ImGuiWindowFlags_NoSavedSettings
 		| ImGuiWindowFlags_NoScrollbar
 		| ImGuiWindowFlags_NoScrollWithMouse);
+	if (!ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows))
+		ImGui::SetWindowFocus();
 
 	// Title (non-scrolling header)
 	ImGui::Dummy(ImVec2(0, GamingDP(8.0f)));
@@ -554,7 +562,12 @@ static void RenderEmuErrorGaming(ATSimulator &sim) {
 	ImGui::PushStyleColor(ImGuiCol_Button,        ImVec4(0.30f, 0.32f, 0.38f, 1));
 	ImGui::PushStyleColor(ImGuiCol_ButtonHovered,  ImVec4(0.38f, 0.40f, 0.48f, 1));
 	ImGui::PushStyleColor(ImGuiCol_ButtonActive,   ImVec4(0.22f, 0.24f, 0.30f, 1));
-	if (ImGui::Button("Pause", ImVec2(halfW, btnH))) {
+	const bool pause = ImGui::Button("Pause", ImVec2(halfW, btnH));
+	if (ImGui::IsWindowAppearing()) {
+		ImGui::FocusItem();
+		ImGui::SetNavCursorVisible(true);
+	}
+	if (pause) {
 		g_showEmuError = false;
 	}
 	ImGui::PopStyleColor(3);

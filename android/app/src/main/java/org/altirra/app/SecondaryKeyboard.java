@@ -28,11 +28,13 @@ final class SecondaryKeyboard implements DisplayManager.DisplayListener {
     private KeyboardPresentation presentation;
     private boolean resumed;
     private boolean requested;
+    private boolean displayAvailable;
     private boolean keypad5200;
     private int modifiers;
 
     private static native void nativePopulatePage(KeyboardPresentation target, int page,
                                                   boolean is5200);
+    private static native void nativeSetDisplayAvailable(boolean available);
     private static native void nativeSetVisible(boolean visible, boolean is5200);
     private static native void nativeKey(int page, int key, boolean down);
     private static native void nativeClose();
@@ -51,7 +53,7 @@ final class SecondaryKeyboard implements DisplayManager.DisplayListener {
     void pause() {
         resumed = false;
         displays.unregisterDisplayListener(this);
-        dismiss();
+        refresh();
     }
 
     void update(boolean visible, int modifiers, boolean is5200) {
@@ -78,8 +80,8 @@ final class SecondaryKeyboard implements DisplayManager.DisplayListener {
     }
 
     void refresh() {
-        if (!requested || !resumed || !activity.hasWindowFocus()
-                || activity.isFinishing()) {
+        if (!resumed || activity.isFinishing()) {
+            setDisplayAvailable(false);
             dismiss();
             return;
         }
@@ -87,11 +89,24 @@ final class SecondaryKeyboard implements DisplayManager.DisplayListener {
         Display gameDisplay = Build.VERSION.SDK_INT >= 30 ? activity.getDisplay()
                 : activity.getWindowManager().getDefaultDisplay();
         if (gameDisplay == null) {
+            setDisplayAvailable(false);
             dismiss();
             return;
         }
         int gameDisplayId = gameDisplay.getDisplayId();
         Display[] candidates = displays.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION);
+        boolean available = false;
+        for (Display display : candidates) {
+            if (isAvailable(display, gameDisplayId)) {
+                available = true;
+                break;
+            }
+        }
+        setDisplayAvailable(available);
+        if (!available || !requested || !activity.hasWindowFocus()) {
+            dismiss();
+            return;
+        }
         for (Display display : candidates) {
             if (isAvailable(display, gameDisplayId) && presentation != null
                     && presentation.getDisplay().getDisplayId() == display.getDisplayId()
@@ -121,6 +136,13 @@ final class SecondaryKeyboard implements DisplayManager.DisplayListener {
                     | WindowManager.BadTokenException | SecurityException ex) {
                 Log.w("AltirraSDL", "Cannot show Atari keyboard on " + display.getName(), ex);
             }
+        }
+    }
+
+    private void setDisplayAvailable(boolean available) {
+        if (displayAvailable != available) {
+            displayAvailable = available;
+            nativeSetDisplayAvailable(available);
         }
     }
 

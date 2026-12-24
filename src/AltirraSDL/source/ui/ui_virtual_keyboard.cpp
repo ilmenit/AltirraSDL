@@ -92,6 +92,7 @@ struct SecondaryKeyEvent {
 static std::mutex s_secondaryMutex;
 static std::vector<SecondaryKeyEvent> s_secondaryEvents;
 static bool s_presentationVisible = false;
+static bool s_secondaryDisplayAvailable = false;
 static bool s_presentation5200 = false;
 static bool s_secondaryReset = false;
 static bool s_secondaryClose = false;
@@ -132,6 +133,11 @@ static void SetSecondaryPresentation(bool visible, int modifiers, bool is5200) {
 
 bool ATUIVirtualKeyboard_IsOnSecondaryDisplay() {
 	return s_secondaryVisible;
+}
+
+static bool IsSecondaryDisplayAvailable() {
+	std::lock_guard lock(s_secondaryMutex);
+	return s_secondaryDisplayAvailable;
 }
 #endif
 
@@ -1019,9 +1025,14 @@ static void MobileActivateAction(ATSimulator& sim, int hitIndex) {
 			s_mobileFocus = -1;
 			break;
 		case MobileAction::Placement:
-			if (s_mobilePlacement)
-				*s_mobilePlacement = (*s_mobilePlacement + 1)
-					% (kOSKPlacement_Last + 1);
+			if (s_mobilePlacement) {
+				int next = (*s_mobilePlacement + 1) % (kOSKPlacement_Last + 1);
+#ifdef __ANDROID__
+				if (next == kOSKPlacement_SecondScreen && !IsSecondaryDisplayAvailable())
+					next = kOSKPlacement_Auto;
+#endif
+				*s_mobilePlacement = next;
+			}
 			break;
 		case MobileAction::NativeText:
 			s_nativeTextInputActive = !s_nativeTextInputActive;
@@ -1262,6 +1273,14 @@ Java_org_altirra_app_SecondaryKeyboard_nativePopulatePage(
 		env->DeleteLocalRef(labels);
 		env->DeleteLocalRef(widths);
 	});
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_altirra_app_SecondaryKeyboard_nativeSetDisplayAvailable(
+	JNIEnv *, jclass, jboolean available)
+{
+	std::lock_guard lock(s_secondaryMutex);
+	s_secondaryDisplayAvailable = available;
 }
 
 extern "C" JNIEXPORT void JNICALL

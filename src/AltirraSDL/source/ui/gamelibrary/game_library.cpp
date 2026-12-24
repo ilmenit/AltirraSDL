@@ -1169,6 +1169,35 @@ VDStringA ATGameLibrarySourceLabel(const GameSource& source) {
 	return VDTextWToU8(source.mPath);
 }
 
+VDStringA ATGameMediaSourceLabel(const VDStringW &path) {
+	VDStringW source;
+	if (!ATVFSExtractFilePath(path.c_str(), &source))
+		return VDTextWToU8(path);
+
+	VDStringW label = source;
+#ifdef __ANDROID__
+	if (VDIsAndroidDocumentPath(source.c_str())) {
+		const wchar_t *encodedUri = wcschr(source.c_str(), L':') + 3;
+		if (const wchar_t *name = wcschr(encodedUri, L'/')) {
+			VDStringW uri;
+			label = name + 1;
+			if (ATDecodeVFSString(uri, VDStringSpanW(encodedUri, name))) {
+				label += L"\n";
+				label += uri;
+			}
+		}
+	}
+#endif
+	if (!wcsncmp(path.c_str(), L"zip://", 6)) {
+		const auto archive = ATParseVFSPath(path.c_str());
+		if (!archive.mSubPath.empty()) {
+			label += L"\nArchive entry: ";
+			label += archive.mSubPath;
+		}
+	}
+	return VDTextWToU8(label);
+}
+
 bool ATGameMediaSourceAvailable(const wchar_t *path) {
 	if (!path || !*path)
 		return true;

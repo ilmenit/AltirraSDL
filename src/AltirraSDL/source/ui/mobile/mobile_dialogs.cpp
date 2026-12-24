@@ -37,7 +37,6 @@ bool BeginMobileDialogScreen(const ATMobileUIState &state, const char *id,
 	const auto &palette = ATMobileGetPalette();
 	ImGui::SetNextWindowPos(origin);
 	ImGui::SetNextWindowSize(size);
-	ImGui::SetNextWindowFocus();
 	ImGui::PushStyleColor(ImGuiCol_WindowBg, ATMobileCol(palette.windowBg));
 	ImGui::PushStyleColor(ImGuiCol_PopupBg, ATMobileCol(palette.windowBg));
 	ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
@@ -53,6 +52,8 @@ bool BeginMobileDialogScreen(const ATMobileUIState &state, const char *id,
 	ImGui::PopStyleVar(5);
 	ImGui::PopStyleColor(2);
 	if (visible) {
+		if (!ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows))
+			ImGui::SetWindowFocus();
 		s_dialogFrame = ImGui::GetFrameCount();
 		if (title) {
 			ImGui::PushStyleColor(ImGuiCol_Text, ATMobileCol(palette.textTitle));

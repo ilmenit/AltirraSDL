@@ -408,14 +408,18 @@ void ATUIBootAndroidMedia(const char *path) {
 
 bool ATUIConfirmUnavailableGame(const VDStringW& path) {
 	auto *library = GetGameLibrary();
-	if (!library || library->FindEntryByVariantPath(path) < 0
-		|| ATGameMediaSourceAvailable(path.c_str()))
+	const int entry = library ? library->FindEntryByVariantPath(path) : -1;
+	if (entry < 0 || ATGameMediaSourceAvailable(path.c_str()))
 		return false;
 
+	VDStringA message = VDTextWToU8(library->GetEntries()[entry].mDisplayName);
+	message += "\n\n";
+	message += ATGameMediaSourceLabel(path);
+	message += "\n\nThe game file is unavailable. "
+		"If it was moved or access changed, reopen it from its current location.";
 	ATUIConfirmOptions options;
 	options.title = "Game file unavailable";
-	options.message = "Altirra could not open the original game file. "
-		"If it was moved or access changed, reopen it from its current location.";
+	options.message = message.c_str();
 	options.confirmLabel = "Remove from Library";
 	options.cancelLabel = "Keep in Library";
 	options.destructive = true;
@@ -423,8 +427,11 @@ bool ATUIConfirmUnavailableGame(const VDStringW& path) {
 	if (ATUIIsGamingMode())
 		options.buttonHeight = ATTouchDp(40.0f);
 	options.onConfirm = [path] {
-		if (auto *library = GetGameLibrary(); library && library->RemoveVariant(path))
+		if (auto *library = GetGameLibrary(); library && library->RemoveVariant(path)) {
+			if (ATMobileUI_GetStartupGame() == path)
+				ATMobileUI_ClearSuspendState();
 			GameBrowser_Invalidate();
+		}
 	};
 	ShowMediaConfirmation(std::move(options));
 	return true;
@@ -645,8 +652,8 @@ void ATUIPollDeferredActions() {
 					a.type == kATDeferred_BootImage, a.mProfile);
 				continue;
 			}
-			if (a.type == kATDeferred_BootImage && !a.load
-				&& ATUIConfirmUnavailableGame(a.path))
+			if (((a.type == kATDeferred_BootImage && !a.load)
+				|| a.type == kATDeferred_ContinueGame) && ATUIConfirmUnavailableGame(a.path))
 				continue;
 			if (!CheckpointBeforeGameSwitch(a))
 				continue;
@@ -2841,9 +2848,12 @@ void ATUIRenderFrame(ATSimulator &sim, VDVideoDisplaySDL3 &display,
 	extern ATMobileUIState g_mobileState;
 	const bool gamingUpdate = ATUIIsGamingMode() && ATNightlyOwnsInput();
 	const bool gamingConfirm = ATUIIsGamingMode() && ATUIIsConfirmDialogActive();
-	ATImGuiSDL3NewFrame(ATUIIsGamingMode()
+	const bool programError = ATUIIsEmuErrorDialogOpen();
+	ATImGuiSDL3NewFrame(programError || (ATUIIsGamingMode()
 		&& (gamingUpdate || gamingConfirm || ATMobileUI_HasDialog()
-			|| g_mobileState.currentScreen != ATMobileUIScreen::None));
+			|| GameBrowser_IsVariantPickerOpen() || ATDisplayRecovery::Active()
+			|| ATDisplayAdvisor::Active()
+			|| g_mobileState.currentScreen != ATMobileUIScreen::None)));
 	if (ATUIIsGamingMode())
 		ATMobileUI_UpdateLayout(g_mobileState, backend->GetWindow());
 	ImGui::NewFrame();
@@ -2851,7 +2861,7 @@ void ATUIRenderFrame(ATSimulator &sim, VDVideoDisplaySDL3 &display,
 		const ImGuiContext& gui = *ImGui::GetCurrentContext();
 		// Update dialogs set a safe default before the first pad move.
 		if (ATUIIsGamingMode() || gui.NavInputSource == ImGuiInputSource_Gamepad
-			|| (ATNightlyOwnsInput()
+			|| ((ATNightlyOwnsInput() || programError)
 				&& (gui.IO.BackendFlags & ImGuiBackendFlags_HasGamepad)))
 			ATTouchRenderNavigationFocus();
 		ImGui::Render();
@@ -2875,6 +2885,12 @@ void ATUIRenderFrame(ATSimulator &sim, VDVideoDisplaySDL3 &display,
 	}
 	if (startupStatus && ATUIIsGamingMode() && !ATMobileUI_HasDialog()) {
 		ATMobileUI_RenderStartupStatus(g_mobileState, startupStatus);
+		submitUI();
+		return;
+	}
+
+	if (programError && ATUIIsGamingMode()) {
+		ATUIRenderEmuErrorDialog(sim);
 		submitUI();
 		return;
 	}

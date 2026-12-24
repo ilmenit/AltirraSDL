@@ -166,6 +166,7 @@ GameMediaType ClassifyExtension(const wchar_t *ext);
 bool IsSupportedGameExtension(const wchar_t *name);
 bool IsSupportedImageExtension(const wchar_t *name);
 bool IsArchiveExtension(const wchar_t *name);
+VDStringA ATGameMediaSourceLabel(const VDStringW &path);
 bool ATGameMediaSourceAvailable(const wchar_t *path);
 bool ATClassifyGameLibrarySource(const VDStringW& path, GameSource& source);
 VDStringA ATGameLibrarySourceLabel(const GameSource& source);

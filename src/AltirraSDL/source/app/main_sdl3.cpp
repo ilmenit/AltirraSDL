@@ -549,8 +549,9 @@ static void HandleEvents() {
 	ATUIVirtualKeyboard_UpdateHardwareMode(g_sim);
 	static bool recoveryOwnedInput = false;
 	const bool recoveryActive = ATDisplayRecovery::Active() || ATDisplayAdvisor::Active()
-		|| ATNightlyOwnsInput() || (ATUIIsGamingMode()
-			&& (ATMobileUI_HasDialog() || ATUIIsConfirmDialogActive()));
+		|| ATNightlyOwnsInput() || ATUIIsEmuErrorDialogOpen()
+		|| (ATUIIsGamingMode() && (ATMobileUI_HasDialog()
+			|| GameBrowser_IsVariantPickerOpen() || ATUIIsConfirmDialogActive()));
 	if (recoveryActive && !recoveryOwnedInput)
 		ReleaseEmulatorInputsForUI();
 	recoveryOwnedInput = recoveryActive;

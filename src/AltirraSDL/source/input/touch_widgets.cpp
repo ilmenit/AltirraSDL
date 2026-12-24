@@ -362,6 +362,9 @@ bool ATTouchToggle(const char *label, bool *value) {
 		thumbR, A(IM_COL32(0, 0, 0, 40)), 20);
 	dl->AddCircleFilled(ImVec2(thumbCx, thumbCy), thumbR, A(pal.thumb), 20);
 
+	ImGuiContext &g = *ImGui::GetCurrentContext();
+	IMGUI_TEST_ENGINE_ITEM_INFO(id, label, g.LastItemData.StatusFlags
+		| ImGuiItemStatusFlags_Checkable | (*value ? ImGuiItemStatusFlags_Checked : 0));
 	return pressed;
 }
 

@@ -526,7 +526,7 @@ static bool IsSupportedExtension(const wchar_t *name) {
 	static const wchar_t *kExtensions[] = {
 		L"xex", L"atr", L"car", L"bin", L"rom", L"cas",
 		L"dcm", L"atz", L"zip", L"gz", L"xfd", L"atx",
-		L"obx", L"com", L"exe", L"pro", L"wav",
+		L"obx", L"com", L"exe", L"pro", L"wav", L"a52", L"hyb",
 		nullptr
 	};
 
@@ -1047,7 +1047,7 @@ void ATMobileUI_Render(ATSimulator &sim, ATUIState &uiState,
 	// this frame.  Also factors in the modal sheet so dialogs that
 	// pop up over the emulator (e.g. confirm/error) capture the gamepad.
 	bool uiOwns = (mobileState.currentScreen != ATMobileUIScreen::None)
-		|| s_infoModalOpen || s_confirmActive
+		|| s_infoModalOpen || s_confirmActive || GameBrowser_IsVariantPickerOpen()
 		|| ATUIIsEmuErrorDialogOpen() || ATDisplayRecovery::Active() || ATDisplayAdvisor::Active();
 #ifdef ALTIRRA_NETPLAY_ENABLED
 	if (ATNetplayUI_IsActive()) uiOwns = true;

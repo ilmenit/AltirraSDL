@@ -1199,8 +1199,11 @@ void GameBrowser_RenderOverlays(ATSimulator &, ATMobileUIState &mobileState) {
 					&& ATMobileUI_HasCheckpoint(variant.mPath, &checkpoint);
 				if (canContinue)
 					RenderCheckpointPreview(checkpoint, previewH);
-				if (appearing && i == 0)
+				if (appearing && i == 0) {
 					ImGui::SetKeyboardFocusHere();
+					if (ImGui::GetIO().BackendFlags & ImGuiBackendFlags_HasGamepad)
+						ImGui::SetNavCursorVisible(true);
+				}
 				if (canContinue) {
 					const float width = (ImGui::GetContentRegionAvail().x
 						- ImGui::GetStyle().ItemSpacing.x) * .5f;

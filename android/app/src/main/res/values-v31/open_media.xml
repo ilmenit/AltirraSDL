@@ -1,0 +1,4 @@
+<resources>
+    <bool name="open_media_legacy">false</bool>
+    <bool name="open_media_by_path">true</bool>
+</resources>

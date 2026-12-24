@@ -247,7 +247,7 @@ bool ATUIHasQuickSaveState() {
 // =========================================================================
 
 static const SDL_DialogFileFilter kImageFilters[] = {
-	{ "Atari Images", "atr;xfd;dcm;xex;obx;com;bin;rom;car;cas;wav;gz;zip;atz" },
+	{ "Atari Images", "atr;xfd;dcm;xex;obx;com;bin;rom;car;a52;hyb;cas;wav;gz;zip;atz" },
 	{ "All Files", "*" },
 };
 
@@ -297,7 +297,7 @@ void ATUIPasteText() {
 }
 
 static const SDL_DialogFileFilter kCartFilters[] = {
-	{ "Cartridge Images", "car;rom;bin" },
+	{ "Cartridge Images", "car;a52;hyb;rom;bin" },
 	{ "All Files", "*" },
 };
 

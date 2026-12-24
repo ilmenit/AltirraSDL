@@ -79,7 +79,7 @@ void AddFileCallback(void *, const char * const *filelist, int) {
 // Extensions accepted by Add File/Archive — supported games + archives.
 const SDL_DialogFileFilter kAddFileFilters[] = {
 	{ "Games & Archives",
-	  "atr;xfd;dcm;pro;atx;xex;obx;com;bin;rom;car;cas;wav;zip;atz;gz;arc" },
+	  "atr;xfd;dcm;pro;atx;xex;obx;com;bin;rom;car;a52;hyb;cas;wav;zip;atz;gz;arc" },
 	{ "All Files", "*" },
 };
 
