@@ -393,11 +393,12 @@ static void RenderEmuErrorGaming(ATSimulator &sim) {
 	g_emuErrorNeedOpen = false;
 
 	ImGuiIO &io = ImGui::GetIO();
+	const auto &palette = ATMobileGetPalette();
 
 	// Dim backdrop
 	ImGui::GetBackgroundDrawList()->AddRectFilled(
 		ImVec2(0, 0), io.DisplaySize,
-		IM_COL32(0, 0, 0, 160));
+		palette.backdropDim);
 
 	float sheetW = GamingDP(520.0f);
 	if (sheetW > io.DisplaySize.x - GamingDP(32.0f))
@@ -421,13 +422,11 @@ static void RenderEmuErrorGaming(ATSimulator &sim) {
 		ImGuiCond_Always, ImVec2(0.5f, 0.5f));
 	ImGui::SetNextWindowSize(ImVec2(sheetW, windowH));
 
-	ImGuiStyle &style = ImGui::GetStyle();
-	float prevR = style.WindowRounding;
-	float prevB = style.WindowBorderSize;
-	style.WindowRounding = GamingDP(14.0f);
-	style.WindowBorderSize = GamingDP(1.0f);
-	ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.10f, 0.12f, 0.18f, 0.98f));
-	ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.27f, 0.51f, 0.82f, 1.0f));
+	ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, GamingDP(14.0f));
+	ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, GamingDP(1.0f));
+	ImGui::PushStyleColor(ImGuiCol_WindowBg, ATMobileCol(palette.modalBg));
+	ImGui::PushStyleColor(ImGuiCol_Border, ATMobileCol(palette.modalBorder));
+	ImGui::PushStyleColor(ImGuiCol_Text, ATMobileCol(palette.text));
 
 	ImGui::Begin("##GamingEmuError", nullptr,
 		ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize
@@ -441,7 +440,7 @@ static void RenderEmuErrorGaming(ATSimulator &sim) {
 	// Title (non-scrolling header)
 	ImGui::Dummy(ImVec2(0, GamingDP(8.0f)));
 	ImGui::SetWindowFontScale(1.25f);
-	ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.40f, 0.70f, 1.00f, 1.0f));
+	ImGui::PushStyleColor(ImGuiCol_Text, ATMobileCol(palette.textTitle));
 	ImGui::TextUnformatted("Program Error");
 	ImGui::PopStyleColor();
 	ImGui::SetWindowFontScale(1.0f);
@@ -450,11 +449,9 @@ static void RenderEmuErrorGaming(ATSimulator &sim) {
 	ImGui::Spacing();
 
 	ImGui::PushTextWrapPos(sheetW - GamingDP(24.0f));
-	ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.90f, 0.92f, 0.96f, 1));
 	ImGui::TextUnformatted(
 		"The emulated computer has stopped due to a program error.\n"
 		"You can try changing these options and restarting:");
-	ImGui::PopStyleColor();
 	ImGui::PopTextWrapPos();
 	ImGui::Dummy(ImVec2(0, GamingDP(8.0f)));
 
@@ -522,47 +519,32 @@ static void RenderEmuErrorGaming(ATSimulator &sim) {
 	float halfW = (rowW - gap) * 0.5f;
 
 	// Row 1: Restart (primary) | Warm Reset
-	ImGui::PushStyleColor(ImGuiCol_Button,        ImVec4(0.25f, 0.55f, 0.90f, 1));
-	ImGui::PushStyleColor(ImGuiCol_ButtonHovered,  ImVec4(0.30f, 0.62f, 0.95f, 1));
-	ImGui::PushStyleColor(ImGuiCol_ButtonActive,   ImVec4(0.20f, 0.48f, 0.85f, 1));
-	if (ImGui::Button("Restart", ImVec2(halfW, btnH))) {
+	if (ATTouchButton("Restart", ImVec2(halfW, btnH), ATTouchButtonStyle::Accent)) {
 		g_showEmuError = false;
 		ApplyChanges(sim);
 		sim.ColdReset();
 		sim.Resume();
 	}
-	ImGui::PopStyleColor(3);
 
 	ImGui::SameLine(0.0f, gap);
 
-	ImGui::PushStyleColor(ImGuiCol_Button,        ImVec4(0.30f, 0.32f, 0.38f, 1));
-	ImGui::PushStyleColor(ImGuiCol_ButtonHovered,  ImVec4(0.38f, 0.40f, 0.48f, 1));
-	ImGui::PushStyleColor(ImGuiCol_ButtonActive,   ImVec4(0.22f, 0.24f, 0.30f, 1));
-	if (ImGui::Button("Warm Reset", ImVec2(halfW, btnH))) {
+	if (ATTouchButton("Warm Reset", ImVec2(halfW, btnH))) {
 		g_showEmuError = false;
 		sim.WarmReset();
 		sim.Resume();
 	}
-	ImGui::PopStyleColor(3);
 
 	ImGui::Dummy(ImVec2(0, gap));
 
 	// Row 2: Debug | Pause
-	ImGui::PushStyleColor(ImGuiCol_Button,        ImVec4(0.30f, 0.32f, 0.38f, 1));
-	ImGui::PushStyleColor(ImGuiCol_ButtonHovered,  ImVec4(0.38f, 0.40f, 0.48f, 1));
-	ImGui::PushStyleColor(ImGuiCol_ButtonActive,   ImVec4(0.22f, 0.24f, 0.30f, 1));
-	if (ImGui::Button("Debug", ImVec2(halfW, btnH))) {
+	if (ATTouchButton("Debug", ImVec2(halfW, btnH))) {
 		g_showEmuError = false;
 		g_emuErrorRequestDebugger = true;
 	}
-	ImGui::PopStyleColor(3);
 
 	ImGui::SameLine(0.0f, gap);
 
-	ImGui::PushStyleColor(ImGuiCol_Button,        ImVec4(0.30f, 0.32f, 0.38f, 1));
-	ImGui::PushStyleColor(ImGuiCol_ButtonHovered,  ImVec4(0.38f, 0.40f, 0.48f, 1));
-	ImGui::PushStyleColor(ImGuiCol_ButtonActive,   ImVec4(0.22f, 0.24f, 0.30f, 1));
-	const bool pause = ImGui::Button("Pause", ImVec2(halfW, btnH));
+	const bool pause = ATTouchButton("Pause", ImVec2(halfW, btnH));
 	if (ImGui::IsWindowAppearing()) {
 		ImGui::FocusItem();
 		ImGui::SetNavCursorVisible(true);
@@ -570,7 +552,6 @@ static void RenderEmuErrorGaming(ATSimulator &sim) {
 	if (pause) {
 		g_showEmuError = false;
 	}
-	ImGui::PopStyleColor(3);
 
 	ImGui::Dummy(ImVec2(0, GamingDP(8.0f)));
 
@@ -587,9 +568,8 @@ static void RenderEmuErrorGaming(ATSimulator &sim) {
 	}
 
 	ImGui::End();
-	ImGui::PopStyleColor(2);
-	style.WindowRounding = prevR;
-	style.WindowBorderSize = prevB;
+	ImGui::PopStyleColor(3);
+	ImGui::PopStyleVar(2);
 }
 
 ///////////////////////////////////////////////////////////////////////////
