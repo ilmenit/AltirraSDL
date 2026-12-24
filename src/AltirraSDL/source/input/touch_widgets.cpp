@@ -8,6 +8,7 @@
 #include "touch_widgets.h"
 #include "options.h"
 #include "ui_fonts.h" // ATUIGetFontIcon() for leading-glyph buttons
+#include "ui_mode.h"
 
 // Forward declaration — provided by ui/mobile/mobile_dialogs.cpp via
 // mobile_internal.h.  We can't include the header here because it
@@ -196,6 +197,49 @@ const ATMobilePalette &ATMobileGetPalette() {
 	return ATUIIsDarkTheme() ? dark : light;
 }
 
+void ATTouchDrawFocusRing(ImDrawList *drawList, const ImVec2& min,
+	const ImVec2& max, float rounding)
+{
+	// Keep the full stroke inside the item so it still reads on tight
+	// rows and adjacent segments. The light line is legible on blue
+	// buttons and dark cards. Its dark edge defines it on light surfaces.
+	const float stroke = std::max(2.0f, std::round(ATTouchDp(2.0f)));
+	const float inset = stroke * 1.25f + 0.5f;
+	ImRect outline(min, max);
+	outline.Expand(-inset);
+	if (outline.IsInverted())
+		return;
+
+	drawList->AddRect(outline.Min, outline.Max, IM_COL32(18, 22, 35, 255),
+		rounding, 0, stroke * 2.5f);
+	outline.Expand(-stroke);
+	if (!outline.IsInverted()) {
+		drawList->AddRect(outline.Min, outline.Max, IM_COL32(255, 242, 171, 255),
+			std::max(0.0f, rounding - stroke), 0, stroke);
+	}
+}
+
+void ATTouchRenderNavigationFocus() {
+	ImGuiContext& context = *ImGui::GetCurrentContext();
+	ImGuiWindow *window = context.NavWindow;
+	if (!window || !window->Active || window->Hidden
+		|| window->DC.NavHideHighlightOneFrame || context.NavWindowingTarget
+		|| !context.NavCursorVisible || !context.NavId || !context.NavIdIsAlive
+		|| (context.NavIdItemFlags & ImGuiItemFlags_Disabled))
+		return;
+
+	const ImRect item = ImGui::WindowRectRelToAbs(window,
+		window->NavRectRel[context.NavLayer]);
+	if (!item.Overlaps(window->InnerClipRect))
+		return;
+
+	ImDrawList *drawList = window->DrawList;
+	drawList->PushClipRect(window->InnerClipRect.Min,
+		window->InnerClipRect.Max, false);
+	ATTouchDrawFocusRing(drawList, item.Min, item.Max, ATTouchDp(5.0f));
+	drawList->PopClipRect();
+}
+
 void ATMobileDrawGradientRect(const ImVec2 &p1, const ImVec2 &p2,
 	uint32 topCol, uint32 bottomCol, float rounding)
 {
@@ -276,7 +320,7 @@ bool ATTouchToggle(const char *label, bool *value) {
 
 	if (hovered || held || focused)
 		dl->AddRectFilled(rowMin, rowMax, A(pal.rowHover), dp(6.0f));
-	if (focused)
+	if (focused && !ATUIIsGamingMode())
 		dl->AddRect(rowMin, rowMax, A(pal.rowFocus), dp(6.0f), 0, dp(2.0f));
 
 	ImVec2 ts = ImGui::CalcTextSize(label);
@@ -440,7 +484,7 @@ bool ATTouchSegmented(const char *label, int *current,
 				A(pal.accentTop), dp(1.5f));
 		}
 
-		if (segFocused)
+		if (segFocused && !ATUIIsGamingMode())
 			dl->AddRect(segBB.Min, segBB.Max, A(pal.segFocus),
 				rounding, cornerFlags, dp(2.0f));
 
@@ -536,7 +580,7 @@ bool ATTouchSlider(const char *label, int *value, int minv, int maxv,
 
 	if (hovered || focused)
 		dl->AddRectFilled(rowMin, rowMax, A(pal.rowHover), dp(6.0f));
-	if (focused)
+	if (focused && !ATUIIsGamingMode())
 		dl->AddRect(rowMin, rowMax, A(pal.rowFocus),
 			dp(6.0f), 0, dp(2.0f));
 
@@ -1134,7 +1178,7 @@ bool ATTouchButton(const char *label, const ImVec2 &sizeArg,
 		              : 0;
 		if (tint)
 			dl->AddRectFilled(rowMin, rowMax, tint, rounding);
-		if (focused)
+		if (focused && !ATUIIsGamingMode())
 			dl->AddRect(rowMin, rowMax, A(pal.rowFocus),
 				rounding, 0, dp(2.0f));
 	} else {
@@ -1158,7 +1202,7 @@ bool ATTouchButton(const char *label, const ImVec2 &sizeArg,
 		if (c.border) {
 			dl->AddRect(rowMin, rowMax, c.border, rounding, 0, 1.0f);
 		}
-		if (focused) {
+		if (focused && !ATUIIsGamingMode()) {
 			dl->AddRect(rowMin, rowMax, A(pal.rowFocus),
 				rounding, 0, dp(2.0f));
 		}
@@ -1297,7 +1341,7 @@ bool ATTouchListItem(const char *title, const char *subtitle,
 	// rectangle into the outside-corner region.
 	ATMobileDrawGradientRect(rowMin, rowMax, bgTop, bgBot, rounding);
 	dl->AddRect(rowMin, rowMax, A(pal.cardBorder), rounding, 0, 1.0f);
-	if (focused) {
+	if (focused && !ATUIIsGamingMode()) {
 		dl->AddRect(rowMin, rowMax, A(pal.rowFocus),
 			rounding, 0, dp(2.0f));
 	}
@@ -1346,6 +1390,9 @@ bool ATTouchListItem(const char *title, const char *subtitle,
 		dl->AddText(chev, subCol, ">");
 	}
 
+	ImGuiContext& g = *GImGui;
+	IMGUI_TEST_ENGINE_ITEM_INFO(id, title ? title : "##item",
+		g.LastItemData.StatusFlags);
 	return pressed;
 }
 

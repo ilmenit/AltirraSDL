@@ -38,6 +38,10 @@
 #include "ui_main.h"
 #include "uidisplay.h"
 
+#if !defined(ALTIRRA_LIBRETRO) && !defined(ALTIRRA_BRIDGE_HEADLESS)
+#include "input_selection.h"
+#endif
+
 extern ATSimulator g_sim;
 #include <at/atui/uimanager.h>
 
@@ -391,13 +395,17 @@ ATUIRecordingStatus ATUIGetRecordingStatus() { return kATUIRecordingStatus_None;
 // Port menus — SDL3 ImGui port menus are rendered inline in ui_main.cpp.
 // These stubs satisfy the linker for code that calls the Win32 port menu
 // functions (e.g. settings.cpp after profile switch).  The SDL3 UI
-// re-queries ATInputManager directly each frame, so no-ops are fine.
+// re-queries ATInputManager directly each frame.
 // =========================================================================
 
 void ATInitPortMenus(ATInputManager *) {}
 void ATUpdatePortMenus() {}
 void ATShutdownPortMenus() {}
-void ATReloadPortMenus() {}
+void ATReloadPortMenus() {
+#if !defined(ALTIRRA_LIBRETRO) && !defined(ALTIRRA_BRIDGE_HEADLESS)
+	ATInputSelection::InvalidateHardwareDefaults();
+#endif
+}
 bool ATUIHandlePortMenuCommand(uint32) { return false; }
 
 // =========================================================================

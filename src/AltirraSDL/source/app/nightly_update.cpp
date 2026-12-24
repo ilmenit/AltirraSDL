@@ -475,6 +475,22 @@ bool Button(const char* label, bool primary = false, float width = -1) {
 		: ImGui::Button(label, size);
 }
 
+void FocusSafeUpdateAction(bool refreshed) {
+	const ImGuiContext& nav = *ImGui::GetCurrentContext();
+	const auto *root = ImGui::GetCurrentWindow()->RootWindowForNav;
+	const bool hasFocus = nav.NavWindow
+		&& nav.NavWindow->RootWindowForNav == root && nav.NavId
+		&& nav.NavIdIsAlive && !(nav.NavIdItemFlags & ImGuiItemFlags_Disabled);
+	// Keep an existing choice during a status refresh. If it disappears
+	// or becomes disabled, focus the non-destructive action. FocusItem
+	// never activates the button, and gamepad A requires a visible cursor.
+	const bool focusDefault = ImGui::IsWindowAppearing() || !hasFocus;
+	if (focusDefault)
+		ImGui::FocusItem();
+	if (focusDefault || refreshed)
+		ImGui::SetNavCursorVisible(true);
+}
+
 bool BeginGamingUpdateScreen(const char *id, float padding = 0.0f) {
 	const auto *viewport = ImGui::GetMainViewport();
 	const auto &insets = g_mobileState.layout.insets;
@@ -504,6 +520,8 @@ void RenderStartupCheck() {
 	const ImVec2 size = ImGui::GetWindowSize();
 	if (visible) {
 		const bool failed = g_startupCheckFailed;
+		static bool previousFailure = false;
+		const bool refreshed = std::exchange(previousFailure, failed) != failed;
 		const char *message = failed ? "Could not check for updates" : "Checking for updates...";
 		const float buttonH = ATTouchDp(48.0f);
 		const float progressH = ATTouchDp(4.0f);
@@ -533,14 +551,12 @@ void RenderStartupCheck() {
 			ImGui::ProgressBar(-(float)ImGui::GetTime(), ImVec2(width, progressH), "");
 		}
 		ImGui::SetCursorPos(ImVec2(left, buttonY));
-		if (ImGui::IsWindowAppearing()) {
+		if (ImGui::IsWindowAppearing())
 			ImGui::SetWindowFocus();
-			ImGui::SetKeyboardFocusHere();
-		}
 		// Keep the same ID when the status changes so controller focus stays on Continue.
 		const bool skip = ATTouchButton(failed ? "Continue without updating###continue"
 			: "Continue without checking###continue", ImVec2(width, buttonH));
-		ImGui::SetItemDefaultFocus();
+		FocusSafeUpdateAction(refreshed);
 		if (skip
 			|| ImGui::IsKeyPressed(ImGuiKey_Escape, false)
 			|| ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false))
@@ -647,16 +663,17 @@ void CloseUpdateScreen() {
 		g_cancel = true;
 }
 
-bool RenderUpdateFooter(bool canClose, bool focusFooter, float width = -1) {
-	if (focusFooter && canClose)
-		ImGui::SetKeyboardFocusHere();
+bool RenderUpdateFooter(bool canClose, float width = -1) {
+	static State previousState = State::Idle;
+	const bool refreshed = std::exchange(previousState, g_state) != g_state;
 	ImGui::BeginDisabled(!canClose);
 	const char *closeLabel = g_startup && g_state == State::Checking ? "Continue without checking"
 		: g_state == State::Current ? "Done"
 		: g_state == State::Error ? "Close" : "Later";
 	const bool later = Button(closeLabel, false, width);
-	ImGui::SetItemDefaultFocus();
 	ImGui::EndDisabled();
+	if (canClose)
+		FocusSafeUpdateAction(refreshed);
 	const bool back = ImGui::IsKeyPressed(ImGuiKey_Escape, false)
 		|| (ATUIIsGamingMode() && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false));
 	return canClose && (later || back);
@@ -664,12 +681,9 @@ bool RenderUpdateFooter(bool canClose, bool focusFooter, float width = -1) {
 
 void RenderGamingUpdateScreen(ATSimulator& sim, ATUIState& state, bool canClose) {
 	const bool visible = BeginGamingUpdateScreen("##NightlyUpdateScreen", ATTouchDp(16.0f));
-	static State previousState = State::Idle;
 	if (visible) {
-		const bool focusFooter = ImGui::IsWindowAppearing() || previousState != g_state;
 		if (ImGui::IsWindowAppearing())
 			ImGui::SetWindowFocus();
-		previousState = g_state;
 		const float width = std::min(ImGui::GetContentRegionAvail().x, ATTouchDp(440.0f));
 		const float left = ImGui::GetCursorPosX()
 			+ (ImGui::GetContentRegionAvail().x - width) * 0.5f;
@@ -696,7 +710,7 @@ void RenderGamingUpdateScreen(ATSimulator& sim, ATUIState& state, bool canClose)
 		}
 		ImGui::EndChild();
 		ImGui::SetCursorPosX(left);
-		if (close || (canClose && RenderUpdateFooter(true, focusFooter, width)))
+		if (close || (canClose && RenderUpdateFooter(true, width)))
 			CloseUpdateScreen();
 	}
 	ImGui::End();
@@ -968,7 +982,6 @@ void ATNightlyRender(ATSimulator& sim, ATUIState& state) {
 		return;
 	}
 
-	const bool focusFooter = ImGui::IsWindowAppearing();
 	const float footer = ImGui::GetFrameHeightWithSpacing();
 	bool close = false;
 	if (ImGui::BeginChild("##nightlyBody", ImVec2(0, -footer),
@@ -976,7 +989,7 @@ void ATNightlyRender(ATSimulator& sim, ATUIState& state) {
 		close = RenderUpdateBody(sim, state);
 	}
 	ImGui::EndChild();
-	if (close || RenderUpdateFooter(canClose, focusFooter)) {
+	if (close || RenderUpdateFooter(canClose)) {
 		ImGui::CloseCurrentPopup();
 		CloseUpdateScreen();
 	}

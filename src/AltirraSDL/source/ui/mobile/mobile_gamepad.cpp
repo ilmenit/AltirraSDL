@@ -70,14 +70,18 @@ bool ATMobileGamepad_HandleEvent(const SDL_Event &ev,
 	const int btn = ev.gbutton.button;
 	const bool down = ev.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
 
-	if (btn == SDL_GAMEPAD_BUTTON_START) {
-		ATUIVirtualKeyboard_SetGamepadConsoleSwitch(sim, 0x01, down);
-		return true;
-	}
+	// On the 5200, Start and Back reach the controller's Start and
+	// Reset keys through the normal gamepad input map.
+	if (sim.GetHardwareMode() != kATHardwareMode_5200) {
+		if (btn == SDL_GAMEPAD_BUTTON_START) {
+			ATUIVirtualKeyboard_SetGamepadConsoleSwitch(sim, 0x01, down);
+			return true;
+		}
 
-	if (btn == SDL_GAMEPAD_BUTTON_BACK) {
-		ATUIVirtualKeyboard_SetGamepadConsoleSwitch(sim, 0x02, down);
-		return true;
+		if (btn == SDL_GAMEPAD_BUTTON_BACK) {
+			ATUIVirtualKeyboard_SetGamepadConsoleSwitch(sim, 0x02, down);
+			return true;
+		}
 	}
 
 	if (btn == SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) {

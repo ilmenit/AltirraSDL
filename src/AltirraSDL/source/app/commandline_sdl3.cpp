@@ -209,15 +209,14 @@ bool DoLoadDirect(const char *utf8path,
 		}
 
 		if (ctx.mLoadType == kATImageType_Cartridge) {
-			if (cartCtx.mbReturnOnUnknownMapper && cartCtx.mFileSHA256) {
-				const int mapper = ATCompatFindCartridgeMapper(*cartCtx.mFileSHA256);
-				if (mapper >= 0) {
-					cartCtx.mbReturnOnUnknownMapper = false;
-					cartCtx.mCartMapper = mapper;
-					cartCtx.mpCaptureBuffer = nullptr;
-					mctx.mbStopAfterImageLoaded = true;
-					continue;
-				}
+			if (const int mapper = ATUIFindBootCartridgeMapper(cartCtx);
+				mapper >= 0)
+			{
+				cartCtx.mbReturnOnUnknownMapper = false;
+				cartCtx.mCartMapper = mapper;
+				cartCtx.mpCaptureBuffer = nullptr;
+				mctx.mbStopAfterImageLoaded = true;
+				continue;
 			}
 			// Unknown cart mapper — can't show dialog before main loop
 			LOG_INFO("CmdLine", "Unknown cartridge mapper for '%s' — " "use --cartmapper to specify", utf8path);

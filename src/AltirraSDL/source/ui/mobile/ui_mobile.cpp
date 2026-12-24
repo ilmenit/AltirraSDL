@@ -1053,6 +1053,21 @@ void ATMobileUI_Render(ATSimulator &sim, ATUIState &uiState,
 	if (ATNetplayUI_IsActive()) uiOwns = true;
 #endif
 	ATMobileGamepad_SetUIOwning(uiOwns);
+
+	// ImGui can assign a default item while leaving navigation hidden
+	// after touch input. A gamepad then cannot activate that item until
+	// the user moves the cursor. Reveal it on screen entry or connection.
+	static ATMobileUIScreen previousScreen = ATMobileUIScreen::None;
+	static bool previousUIOwns = false;
+	static bool previousHasGamepad = false;
+	const bool hasGamepad = (io.BackendFlags & ImGuiBackendFlags_HasGamepad) != 0;
+	if (uiOwns && hasGamepad && (!previousUIOwns || !previousHasGamepad
+		|| previousScreen != mobileState.currentScreen))
+		ImGui::SetNavCursorVisible(true);
+	previousScreen = mobileState.currentScreen;
+	previousUIOwns = uiOwns;
+	previousHasGamepad = hasGamepad;
+
 	if (ATMobileUI_HasDialog()) {
 		RenderMobileModalSheet(mobileState);
 		return;
@@ -1090,6 +1105,12 @@ void ATMobileUI_Render(ATSimulator &sim, ATUIState &uiState,
 	ATNetplayUI_RenderMobile(sim, uiState, mobileState, window);
 #endif
 
+	const bool touchOverlayAvailable =
+		mobileState.currentScreen == ATMobileUIScreen::None
+		&& mobileState.gameLoaded && TouchOverlayAvailable(uiState);
+	if (!touchOverlayAvailable)
+		ATTouchControls_SetConsoleKeysVisible(false);
+
 	switch (mobileState.currentScreen) {
 	case ATMobileUIScreen::None:
 		// In gaming mode, None means "emulation active". If somehow
@@ -1099,7 +1120,7 @@ void ATMobileUI_Render(ATSimulator &sim, ATUIState &uiState,
 			break;
 		}
 
-		if (TouchOverlayAvailable(uiState)) {
+		if (touchOverlayAvailable) {
 			const bool held = ATTouchControls_IsActive();
 			const bool holdTopBar = mobileState.autoHideTouchOverlay
 				? ATTouchControls_IsTopBarActive() : held;

@@ -9,16 +9,51 @@
 #include <vd2/system/vdtypes.h>
 #include <vd2/system/VDString.h>
 #include <vd2/system/text.h>
+#include <at/atio/cartridgeimage.h>
 #include <at/atio/cartridgetypes.h>
 
 #include "ui_main.h"
 #include "cartridge.h"
+#include "compatengine.h"
 #include "uitypes.h"
 
 #include <algorithm>
 
 // Forward declaration for cartridge autodetect (defined in cartdetect.cpp)
 uint32 ATCartridgeAutodetectMode(const void *data, uint32 size, vdfastvector<int>& cartModes);
+
+int ATUIFindBootCartridgeMapper(const ATCartLoadContext& load) {
+	if (!load.mbReturnOnUnknownMapper
+		|| load.mLoadStatus != kATCartLoadStatus_UnknownMapper)
+		return -1;
+
+	if (load.mFileSHA256) {
+		const int mapper = ATCompatFindCartridgeMapper(*load.mFileSHA256);
+		if (mapper >= 0)
+			return mapper;
+	}
+
+	if (!load.mbRawA52Name || !load.mpCaptureBuffer
+		|| load.mpCaptureBuffer->size() != load.mCartSize)
+		return -1;
+
+	// These raw sizes identify a single 5200 layout. Other sizes include
+	// mappers with different wiring, so require a unique recommendation.
+	for (const auto mode : {kATCartridgeMode_5200_4K,
+		kATCartridgeMode_5200_8K, kATCartridgeMode_5200_32K})
+	{
+		if (load.mCartSize == ATGetImageSizeForCartridgeType(mode))
+			return mode;
+	}
+
+	vdfastvector<int> modes;
+	if (ATCartridgeAutodetectMode(load.mpCaptureBuffer->data(), load.mCartSize,
+			modes) == 1
+		&& ATIsCartridge5200Mode(static_cast<ATCartridgeMode>(modes.front())))
+		return modes.front();
+
+	return -1;
+}
 
 // Deferred action support — defined in ui_main.cpp
 extern void ATUIPushDeferred(ATDeferredActionType type, const char *utf8path, int extra);

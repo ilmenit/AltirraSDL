@@ -281,6 +281,9 @@ public:
 	bool IsMouseActiveTarget() const { return mbMouseActiveTarget; }
 
 	void OnButtonChanged(int unit, int id, bool down);
+	// A virtual control follows the unit 0 mappings but holds them
+	// independently of the first physical controller.
+	void OnVirtualButtonChanged(int id, bool down);
 	void OnButtonDown(int unit, int id);
 	void OnButtonUp(int unit, int id);
 	void OnAxisInput(int unit, int axis, sint32 value, sint32 deadifiedValue);
@@ -313,6 +316,9 @@ public:
 	bool GetInputMapByIndex(uint32 index, ATInputMap **imap) const;
 	bool IsInputMapEnabled(ATInputMap *imap) const;
 	void AddInputMap(ATInputMap *imap);
+	// Frontend buttons participate in normal trigger aggregation without
+	// becoming a user map or being serialized into an input profile.
+	void SetVirtualInputMap(ATInputMap *imap);
 	void RemoveInputMap(ATInputMap *imap);
 	void RemoveAllInputMaps();
 	void ActivateInputMap(ATInputMap *imap, bool enable);
@@ -335,6 +341,7 @@ protected:
 	struct PresetMapDef;
 
 	void RebuildMappings();
+	void SetButtonSource(int unit, int id, bool down, bool isVirtual);
 	void ActivateMappings(uint32 id, bool state);
 	void ActivateAnalogMappings(uint32 id, int ds, int dsdead);
 	bool ActivateImpulseMappings(uint32 id, int ds);
@@ -391,7 +398,7 @@ protected:
 
 	uint8 mMultiMask = 0xFF;
 
-	typedef atfixedhash<int, uint32, 64> Buttons;
+	typedef atfixedhash<int, uint64, 64> Buttons;
 	Buttons mButtons;
 
 	struct Mapping {
@@ -427,6 +434,7 @@ protected:
 
 	typedef std::map<ATInputMap *, bool> InputMaps;
 	InputMaps mInputMaps;
+	vdrefptr<ATInputMap> mpVirtualInputMap;
 
 	struct ControllerInfo {
 		ATPortInputController *mpInputController;

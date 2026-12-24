@@ -28,10 +28,12 @@ final class SecondaryKeyboard implements DisplayManager.DisplayListener {
     private KeyboardPresentation presentation;
     private boolean resumed;
     private boolean requested;
+    private boolean keypad5200;
     private int modifiers;
 
-    private static native void nativePopulatePage(KeyboardPresentation target, int page);
-    private static native void nativeSetVisible(boolean visible);
+    private static native void nativePopulatePage(KeyboardPresentation target, int page,
+                                                  boolean is5200);
+    private static native void nativeSetVisible(boolean visible, boolean is5200);
     private static native void nativeKey(int page, int key, boolean down);
     private static native void nativeClose();
 
@@ -52,9 +54,12 @@ final class SecondaryKeyboard implements DisplayManager.DisplayListener {
         dismiss();
     }
 
-    void update(boolean visible, int modifiers) {
+    void update(boolean visible, int modifiers, boolean is5200) {
         this.modifiers = modifiers;
-        if (requested != visible) {
+        boolean layoutChanged = keypad5200 != is5200;
+        keypad5200 = is5200;
+        if (layoutChanged) dismiss();
+        if (requested != visible || layoutChanged) {
             requested = visible;
             refresh();
         }
@@ -103,12 +108,12 @@ final class SecondaryKeyboard implements DisplayManager.DisplayListener {
                 next.setOnDismissListener(dialog -> {
                     if (presentation == next) {
                         presentation = null;
-                        nativeSetVisible(false);
+                        nativeSetVisible(false, keypad5200);
                     }
                 });
                 next.show();
                 presentation = next;
-                nativeSetVisible(true);
+                nativeSetVisible(true, keypad5200);
                 Log.i("AltirraSDL", "Atari keyboard on display " + display.getDisplayId()
                         + " (" + display.getName() + ")");
                 return;
@@ -128,7 +133,7 @@ final class SecondaryKeyboard implements DisplayManager.DisplayListener {
         if (presentation == null) return;
         KeyboardPresentation previous = presentation;
         presentation = null;
-        nativeSetVisible(false);
+        nativeSetVisible(false, keypad5200);
         previous.dismiss();
     }
 
@@ -178,18 +183,18 @@ final class SecondaryKeyboard implements DisplayManager.DisplayListener {
             keyIndex = 0;
             shiftKey = null;
             ctrlKey = null;
-            nativePopulatePage(this, page);
+            nativePopulatePage(this, page, keypad5200);
+            if (keypad5200) {
+                LinearLayout row = addRow(0.75f);
+                addCloseButton(row);
+            }
             updateModifiers();
         }
 
         // Called by nativePopulatePage on the Android UI thread.
         @SuppressWarnings("unused")
         private void addRow(String[] labels, float[] weights, float height, int pageKey) {
-            LinearLayout row = new LinearLayout(getContext());
-            row.setMotionEventSplittingEnabled(true);
-            keyboard.addView(row, new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, 0, height));
-
+            LinearLayout row = addRow(height);
             for (int i = 0; i < labels.length; i++) {
                 final int index = keyIndex++;
                 TextView key;
@@ -204,11 +209,21 @@ final class SecondaryKeyboard implements DisplayManager.DisplayListener {
                 if (labels[i].equals("SHIFT")) shiftKey = key;
                 if (labels[i].equals("CTRL")) ctrlKey = key;
             }
-            if (pageKey >= 0) {
-                TextView close = new TextView(getContext());
-                close.setOnClickListener(v -> nativeClose());
-                addButton(row, close, "CLOSE", 1.15f);
-            }
+            if (pageKey >= 0) addCloseButton(row);
+        }
+
+        private LinearLayout addRow(float height) {
+            LinearLayout row = new LinearLayout(getContext());
+            row.setMotionEventSplittingEnabled(true);
+            keyboard.addView(row, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, 0, height));
+            return row;
+        }
+
+        private void addCloseButton(LinearLayout row) {
+            TextView close = new TextView(getContext());
+            close.setOnClickListener(v -> nativeClose());
+            addButton(row, close, "CLOSE", 1.15f);
         }
 
         private int dp(int value) {

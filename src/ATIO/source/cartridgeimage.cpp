@@ -314,13 +314,14 @@ bool ATCartridgeImage::Load(const wchar_t *path, const wchar_t *imageName, IVDRa
 	stream.Read(buf, 16);
 
 	bool validHeader = false;
+	const bool hasCartHeader = !memcmp(buf, "CART", 4);
 	uint32 size32 = (uint32)size;
 	// An exactly 512K .hyb file is raw, including any leading CART bytes.
 	const wchar_t *name = imageName && *imageName ? imageName : path;
 	const bool hybridImage = name && size32 == 512 * 1024
 		&& !vdwcsicmp(VDFileSplitExt(name), L".hyb");
 
-	if (!hybridImage && !memcmp(buf, "CART", 4)) {
+	if (!hybridImage && hasCartHeader) {
 		uint32 type = VDReadUnalignedBEU32(buf + 4);
 		uint32 checksum = VDReadUnalignedBEU32(buf + 8);
 
@@ -363,8 +364,11 @@ bool ATCartridgeImage::Load(const wchar_t *path, const wchar_t *imageName, IVDRa
 		}
 	}
 
-	if (loadCtx)
+	if (loadCtx) {
 		loadCtx->mCartSize = size32;
+		loadCtx->mbRawA52Name = !hasCartHeader && name
+			&& !vdwcsicmp(VDFileSplitExt(name), L".a52");
+	}
 
 	if (!validHeader) {
 		if (!hybridImage && loadCtx && loadCtx->mbReturnOnUnknownMapper) {

@@ -37,6 +37,9 @@ struct ATCartLoadContext {
 	bool mbIgnoreMapper = false;
 	bool mbIgnoreChecksum = false;
 	bool mbReturnOnUnknownMapper = false;
+	// Filename hint from the resolved cartridge resource (even inside an
+	// archive). A CART header, including an invalid one, is not a raw ROM.
+	bool mbRawA52Name = false;
 	int mCartMapper = -1;
 	uint32 mCartSize = 0;
 	std::optional<ATChecksumSHA256> mFileSHA256 {};

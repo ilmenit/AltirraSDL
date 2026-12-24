@@ -117,10 +117,19 @@ toggled on desktop.
   clip-on controller and no touchscreen interaction at all.
 - **Virtual Atari XL/XE keyboard** overlay (virtual keyboard,
   clickable keys) for entering BASIC or DOS commands on touch devices. Navigable by touch, mouse, or gamepad d-pad.
+- **Atari 5200 keypad** — boot a 5200 cartridge and open **5200 Keypad**
+  from the game menu or press the controller's left face button (X on
+  Xbox-style layouts). Use touch, or the D-pad and the bottom face button
+  to press a key. The 5200 touch bar provides START, PAUSE, and RESET.
+  With the default gamepad map, those three keys are also available on
+  Start, the top face button, and Back/Select. Both fire buttons work in
+  5200 games. Altirra shows the computer keyboard again when you boot an
+  XL/XE game.
 - **Dual-screen Android keyboard** — start Altirra on the top display,
   turn on **Settings → Controls → Keyboard on Second Screen**, then open
-  **Keyboard** from the game menu or press the controller's Y button
-  (the top face button). The Atari keyboard fills Android's preferred
+  **Keyboard** or **5200 Keypad** from the game menu. The top face button
+  opens the computer keyboard and the left face button opens the 5200
+  keypad. The keys fill Android's preferred
   secondary presentation display while the controller plays the game.
   The keyboard returns to the game display if Android cannot use a
   second display. In Desktop Mode the setting is under

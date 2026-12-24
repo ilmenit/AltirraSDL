@@ -165,6 +165,7 @@ void RenderFileBrowser(ATSimulator &sim, ATUIState &uiState,
 	// (navigate up/into a folder, shortcut jump, ZIP enter/exit).  Handled
 	// in one place here so every navigation path is covered, while sort /
 	// "All files" toggles keep the same location and thus keep the filter.
+	bool locationChanged = false;
 	{
 		static VDStringW s_lastBrowseLoc;
 		VDStringW loc = s_fileBrowserDir;
@@ -175,6 +176,7 @@ void RenderFileBrowser(ATSimulator &sim, ATUIState &uiState,
 		if (loc != s_lastBrowseLoc) {
 			ClearFileBrowserSearch();
 			s_lastBrowseLoc = loc;
+			locationChanged = true;
 		}
 	}
 
@@ -205,6 +207,8 @@ void RenderFileBrowser(ATSimulator &sim, ATUIState &uiState,
 		| ImGuiWindowFlags_NoBackground;
 
 	if (ImGui::Begin("##FileBrowser", nullptr, flags)) {
+		const bool focusDestination = locationChanged && !ImGui::IsWindowAppearing()
+			&& !s_confirmActive && !s_infoModalOpen;
 		// ESC / B-button / Backspace navigates back (same as "<" arrow).
 		if (!s_confirmActive && !s_infoModalOpen) {
 			bool back = ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false);
@@ -241,6 +245,8 @@ void RenderFileBrowser(ATSimulator &sim, ATUIState &uiState,
 		float headerH = dp(48.0f);
 		ImVec2 backBtnSize(dp(48.0f), headerH);
 
+		if (focusDestination && s_fileBrowserEntries.empty())
+			ImGui::SetKeyboardFocusHere();
 		if (ATTouchButton("<", backBtnSize, ATTouchButtonStyle::Subtle)) {
 			s_zipArchivePath.clear();
 			s_zipInternalDir.clear();
@@ -835,6 +841,8 @@ void RenderFileBrowser(ATSimulator &sim, ATUIState &uiState,
 		float itemH = dp(56.0f);
 		// NavFlattened lets gamepad nav cross into the list without an
 		// explicit "enter child" press — see mobile_hamburger.cpp.
+		if (locationChanged)
+			ImGui::SetNextWindowScroll(ImVec2(0, 0));
 		ImGui::BeginChild("FileList", ImVec2(0, 0),
 			ImGuiChildFlags_NavFlattened);
 
@@ -905,6 +913,9 @@ void RenderFileBrowser(ATSimulator &sim, ATUIState &uiState,
 			}
 
 			ImGui::PushID((int)i);
+			// The previously focused row belongs to the old directory.
+			if (focusDestination && visibleCount == 1)
+				ImGui::SetKeyboardFocusHere();
 			bool activated = ATTouchListItem(
 				label,
 				subtitle,

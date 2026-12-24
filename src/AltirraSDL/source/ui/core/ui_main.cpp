@@ -953,16 +953,15 @@ void ATUIPollDeferredActions() {
 
 					// Preserve this transaction, parsed bytes and profile on mapper selection.
 					if (ctx.mLoadType == kATImageType_Cartridge) {
-						if (cartCtx.mbReturnOnUnknownMapper && cartCtx.mFileSHA256) {
-							const int mapper = ATCompatFindCartridgeMapper(*cartCtx.mFileSHA256);
-							if (mapper >= 0) {
-								cartCtx.mbReturnOnUnknownMapper = false;
-								cartCtx.mCartMapper = mapper;
-								cartCtx.mpCaptureBuffer = nullptr;
-								a.load->mapperSelected = true;
-								mctx.mbStopAfterImageLoaded = true;
-								continue;
-							}
+						if (const int mapper = ATUIFindBootCartridgeMapper(cartCtx);
+							mapper >= 0)
+						{
+							cartCtx.mbReturnOnUnknownMapper = false;
+							cartCtx.mCartMapper = mapper;
+							cartCtx.mpCaptureBuffer = nullptr;
+							a.load->mapperSelected = true;
+							mctx.mbStopAfterImageLoaded = true;
+							continue;
 						}
 
 						auto lifetime = std::make_shared<MediaConfirmationLifetime>();
@@ -2849,6 +2848,12 @@ void ATUIRenderFrame(ATSimulator &sim, VDVideoDisplaySDL3 &display,
 		ATMobileUI_UpdateLayout(g_mobileState, backend->GetWindow());
 	ImGui::NewFrame();
 	const auto submitUI = [&] {
+		const ImGuiContext& gui = *ImGui::GetCurrentContext();
+		// Update dialogs set a safe default before the first pad move.
+		if (ATUIIsGamingMode() || gui.NavInputSource == ImGuiInputSource_Gamepad
+			|| (ATNightlyOwnsInput()
+				&& (gui.IO.BackendFlags & ImGuiBackendFlags_HasGamepad)))
+			ATTouchRenderNavigationFocus();
 		ImGui::Render();
 		if (s_usingGLBackend)
 			ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());

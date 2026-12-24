@@ -102,6 +102,15 @@ struct ATMobilePalette {
 // effect without an explicit invalidation pass.
 const ATMobilePalette &ATMobileGetPalette();
 
+// Draw a two-tone outline inside an item. Callers handling navigation
+// themselves decide when their cursor is visible.
+void ATTouchDrawFocusRing(ImDrawList *drawList, const ImVec2& min,
+	const ImVec2& max, float rounding);
+
+// Draw a high-contrast navigation cursor after the frame's widgets so
+// the same outline covers standard and custom-drawn controls.
+void ATTouchRenderNavigationFocus();
+
 // ImU32 → ImVec4 conversion for ImGui PushStyleColor / TextColored
 // sites that need a palette colour.  Inline so there is no link-time
 // duplication — each TU gets its own stamp.

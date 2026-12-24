@@ -178,6 +178,8 @@ void RenderSettings(ATSimulator &sim, ATUIState &uiState,
 		| ImGuiWindowFlags_NoBackground;
 
 	if (ImGui::Begin("##MobileSettings", nullptr, flags)) {
+		static ATMobileSettingsPage s_renderedPage = ATMobileSettingsPage::Home;
+		const ATMobileSettingsPage previousPage = s_renderedPage;
 		// ESC / B-button / Backspace navigates back, same as "<" arrow.
 		// Skip when a modal dialog is on top (see mobile_hamburger.cpp).
 		// The Metadata page's option pickers own Back while they are up.
@@ -216,6 +218,9 @@ void RenderSettings(ATSimulator &sim, ATUIState &uiState,
 
 		// Header — back arrow, title reflects current sub-page.
 		float headerH = dp(48.0f);
+		if (!ImGui::IsWindowAppearing() && s_settingsPage != previousPage
+			&& s_settingsPage != ATMobileSettingsPage::Home)
+			ImGui::SetKeyboardFocusHere();
 		if (ATTouchButton("<", ImVec2(dp(48.0f), headerH),
 			ATTouchButtonStyle::Subtle))
 		{
@@ -261,6 +266,10 @@ void RenderSettings(ATSimulator &sim, ATUIState &uiState,
 
 		// NavFlattened lets gamepad nav cross into the list without an
 		// explicit "enter child" press — see mobile_hamburger.cpp.
+		s_renderedPage = s_settingsPage;
+		// Each page has its own scroll position. A position from a long
+		// category list can put every item in a shorter page off-screen.
+		ImGui::PushID(static_cast<int>(s_renderedPage));
 		ImGui::BeginChild("SettingsScroll", ImVec2(0, 0),
 			ImGuiChildFlags_NavFlattened);
 		ATTouchDragScroll();
@@ -446,6 +455,8 @@ void RenderSettings(ATSimulator &sim, ATUIState &uiState,
 				ImGui::PushStyleColor(ImGuiCol_Header,        ImVec4(0, 0, 0, 0));
 				ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0, 0, 0, 0));
 				ImGui::PushStyleColor(ImGuiCol_HeaderActive,  ImVec4(0, 0, 0, 0));
+				if (cats[i].target == previousPage)
+					ImGui::SetKeyboardFocusHere();
 				if (ImGui::Selectable("##cat",  false,
 					ImGuiSelectableFlags_None,
 					ImVec2(availW, rowH)))
@@ -523,6 +534,7 @@ void RenderSettings(ATSimulator &sim, ATUIState &uiState,
 			ImGui::Dummy(ImVec2(0, dp(32.0f)));
 			ATTouchEndDragScroll();
 			ImGui::EndChild();
+			ImGui::PopID();
 			ImGui::End();
 			return;
 		}
@@ -1886,6 +1898,7 @@ void RenderSettings(ATSimulator &sim, ATUIState &uiState,
 
 		ATTouchEndDragScroll();
 		ImGui::EndChild();
+	ImGui::PopID();
 	}
 	ImGui::End();
 }

@@ -115,6 +115,51 @@ def test_library_back_keeps_exit_confirmation_open(emu, key):
             emu.send(f"virtual_controller detach {controller}")
 
 
+@pytest.mark.parametrize("screen,window", [
+    ("browser", "##GameBrowser"),
+    ("menu", "##MobileMenu"),
+    ("settings", "##MobileSettings"),
+    ("files", "##FileBrowser"),
+])
+def test_gamepad_screen_opens_with_visible_focus(emu, screen, window):
+    controller = emu.send("virtual_controller attach gamepad")["index"]
+    try:
+        emu.send(f"mobile_screen {screen}")
+
+        def focus_is_visible():
+            state = mobile(emu)
+            return state["navCursorVisible"] and any(
+                item["id"] == state["navFocusId"]
+                for item in emu.list_items(window) if not item.get("disabled")
+            )
+
+        wait_for(emu, focus_is_visible)
+    finally:
+        emu.send(f"virtual_controller detach {controller}")
+
+
+def test_gamepad_can_cancel_confirmation_without_moving_focus(emu):
+    controller = emu.send("virtual_controller attach gamepad")["index"]
+    try:
+        emu.wait_frames(4)
+        emu.send("mobile_exit_confirm")
+
+        def cancel_is_focused():
+            cancel = emu.find_item("##MobileConfirm", "Cancel")
+            state = mobile(emu)
+            return (cancel and state["navFocusId"] == cancel["id"]
+                    and state["navCursorVisible"])
+
+        wait_for(emu, cancel_is_focused)
+        emu.send(f"virtual_controller button {controller} 0 1")
+        emu.wait_frames(3)
+        emu.send(f"virtual_controller button {controller} 0 0")
+        wait_for(emu, lambda: not emu.find_item("##MobileConfirm", "Cancel"))
+        assert pane(emu, "##GameBrowser")
+    finally:
+        emu.send(f"virtual_controller detach {controller}")
+
+
 @pytest.mark.parametrize("paused", [True, False])
 def test_library_back_restores_game_pause_state(emu, paused):
     wait_for(emu, lambda: emu.find_item("##gamePreview_", "Play##preview"))

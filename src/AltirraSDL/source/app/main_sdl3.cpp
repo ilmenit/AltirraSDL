@@ -546,6 +546,7 @@ static bool SDLCALL QueueAndroidLifecycleEvent(void *, SDL_Event *event) {
 #endif
 
 static void HandleEvents() {
+	ATUIVirtualKeyboard_UpdateHardwareMode(g_sim);
 	static bool recoveryOwnedInput = false;
 	const bool recoveryActive = ATDisplayRecovery::Active() || ATDisplayAdvisor::Active()
 		|| ATNightlyOwnsInput() || (ATUIIsGamingMode()
@@ -654,6 +655,11 @@ static void HandleEvents() {
 			ATEmotePicker::Open();
 			continue;
 		}
+		const bool keyboardIs5200 =
+			g_sim.GetHardwareMode() == kATHardwareMode_5200;
+		const auto keyboardToggle = keyboardIs5200
+			? SDL_GAMEPAD_BUTTON_WEST : SDL_GAMEPAD_BUTTON_NORTH;
+
 		// A visible virtual keyboard owns its controller controls before the
 		// Gaming Mode global bindings. In particular, LB/RB are Shift/Control
 		// here; allowing ATMobileGamepad_HandleEvent() to see them first would
@@ -664,7 +670,7 @@ static void HandleEvents() {
 				|| g_mobileState.currentScreen == ATMobileUIScreen::None))
 		{
 			if (ev.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN
-				&& (ev.gbutton.button == SDL_GAMEPAD_BUTTON_NORTH
+				&& (ev.gbutton.button == keyboardToggle
 					|| ev.gbutton.button == SDL_GAMEPAD_BUTTON_EAST))
 			{
 				g_uiState.showVirtualKeyboard = false;
@@ -709,11 +715,9 @@ static void HandleEvents() {
 			}
 		}
 
-		// Gamepad Y toggles the virtual keyboard. The in-window keyboard
-		// consumes its navigation events above. The secondary display
-		// keyboard is touch-only, so the game retains controller input.
-		// Some USB2JOY adapters mirror fire onto X, so use Y to avoid
-		// toggling the keyboard during play.
+		// Computers use the north face button to avoid adapters that
+		// mirror fire onto West. The 5200 preset uses North for PAUSE,
+		// so West opens its keypad. The secondary display is touch-only.
 		// Skip when a mobile UI screen (hamburger, file browser, etc.)
 		// is open — ImGui needs gamepad events for dialog navigation.
 		{
@@ -723,18 +727,20 @@ static void HandleEvents() {
 				if ((!g_uiState.showVirtualKeyboard
 						|| ATUIVirtualKeyboard_IsOnSecondaryDisplay())
 					&& ev.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN
-					&& ev.gbutton.button == SDL_GAMEPAD_BUTTON_NORTH) {
+					&& ev.gbutton.button == keyboardToggle) {
 					g_uiState.showVirtualKeyboard = !g_uiState.showVirtualKeyboard;
 					if (!g_uiState.showVirtualKeyboard)
 						ATUIVirtualKeyboard_ReleaseAll(g_sim);
 					else {
+						// The 5200 poll owns its deltas in both UI modes.
+						bool releaseJoystick = !keyboardIs5200;
 #ifdef __ANDROID__
-						// The joystick poll will release controls if the
-						// keyboard falls back to the game display.
-						if (g_uiState.oskPlacement != kOSKPlacement_SecondScreen)
+						releaseJoystick &= g_uiState.oskPlacement != kOSKPlacement_SecondScreen;
 #endif
+						if (releaseJoystick) {
 							if (ATInputManager *im = g_sim.GetInputManager())
 								im->ReleaseButtons(kATInputCode_JoyClass, 0xFFFF);
+						}
 						ATTouchControls_ReleaseAll();  // hide touch controls cleanly
 					}
 					continue;
@@ -1076,6 +1082,9 @@ static void HandleEvents() {
 		case SDL_EVENT_GAMEPAD_REMOVED:
 		case SDL_EVENT_JOYSTICK_REMOVED:
 			ATMobileGamepad_ReleaseAll(g_sim);
+			if (g_uiState.showVirtualKeyboard
+				&& !ATUIVirtualKeyboard_IsOnSecondaryDisplay())
+				ATUIVirtualKeyboard_ReleaseAll(g_sim);
 			// RescanForDevices only adds new devices.  For removal,
 			// the SDL3-specific manager exposes CloseGamepad(), which
 			// despite its historical name handles both gamepads and
@@ -2546,6 +2555,7 @@ int main(int argc, char *argv[]) {
 	}
 
 	ATInputSDL3_Init(&g_sim.GetPokey(), g_sim.GetInputManager(), &g_sim.GetGTIA());
+	ATUIVirtualKeyboard_Init5200(*g_sim.GetInputManager());
 
 	// Initialize touch controls (active on Android, available for testing on desktop)
 	ATTouchControls_Init(g_sim.GetInputManager(), &g_sim.GetGTIA());
@@ -3253,6 +3263,8 @@ int main(int argc, char *argv[]) {
 		if (!trackingNativeMenu)
 			HandleEvents();
 		if (!g_running) return;
+
+		ATInputSelection::UpdateHardwareDefaults();
 
 #ifdef __ANDROID__
 		const bool useSecondScreen = g_uiState.showVirtualKeyboard

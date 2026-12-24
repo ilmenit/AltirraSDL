@@ -626,6 +626,10 @@ static void ATInputSDL3_TraceKeyEvent(const SDL_KeyboardEvent& ev, bool down) {
 	}
 }
 
+static bool ATInputSDL3_Is5200Mode() {
+	return g_inputState.mpInputManager && g_inputState.mpInputManager->Is5200Mode();
+}
+
 void ATInputSDL3_HandleKeyDown(const SDL_KeyboardEvent& ev) {
 	ATInputSDL3_TraceKeyEvent(ev, true);
 
@@ -716,7 +720,9 @@ void ATInputSDL3_HandleKeyDown(const SDL_KeyboardEvent& ev) {
 		}
 	}
 
-	if (consumedByInputMap)
+	// The 5200 reads its controller matrix. Computer POKEY modifiers,
+	// Break and special keys can interfere with the controller's top fire.
+	if (consumedByInputMap || ATInputSDL3_Is5200Mode())
 		return;
 
 	// -----------------------------------------------------------------
@@ -922,7 +928,7 @@ void ATInputSDL3_HandleKeyUp(const SDL_KeyboardEvent& ev) {
 	// next non-modifier key event re-sampled ev.mod.  Matches Windows
 	// uivideodisplaywindow.cpp:2316-2321 (UpdateCtrlShiftState on
 	// kATUIVK_Shift release).
-	if (g_inputState.mpPokey) {
+	if (g_inputState.mpPokey && !ATInputSDL3_Is5200Mode()) {
 		switch (ev.scancode) {
 		case SDL_SCANCODE_LSHIFT:
 		case SDL_SCANCODE_RSHIFT: {
@@ -1024,7 +1030,7 @@ void ATInputSDL3_HandleKeyUp(const SDL_KeyboardEvent& ev) {
 	}
 
 	// Release Break for the standard (Natural/Raw) PAUSE path.
-	if (ev.scancode == SDL_SCANCODE_PAUSE) {
+	if (ev.scancode == SDL_SCANCODE_PAUSE && !ATInputSDL3_Is5200Mode()) {
 		extern ATUIKeyboardOptions g_kbdOpts;
 #ifdef ALTIRRA_NETPLAY_ENABLED
 		if (!ATNetplayInput::ShouldSuppressBreak())
@@ -1049,7 +1055,7 @@ void ATInputSDL3_HandleTextInput(const char *text) {
 	// translations Windows uses also work on SDL3.  This path is active
 	// in ALL layout modes (Natural / Raw / Custom) — Windows allows the
 	// same: cooked character entries are merged into every keymap.
-	if (!g_inputState.mpPokey || !text || !text[0])
+	if (!g_inputState.mpPokey || !text || !text[0] || ATInputSDL3_Is5200Mode())
 		return;
 
 	// Iterate every UTF-8 codepoint in the buffer; SDL3 guarantees valid
@@ -1116,7 +1122,7 @@ void ATInputSDL3_ReleaseAllKeys() {
 	if (netplay) ATNetplayInput::ReleaseLocalInputs();
 	if (!netplay)
 #endif
-	if (g_inputState.mpPokey) {
+	if (g_inputState.mpPokey && !ATInputSDL3_Is5200Mode()) {
 		g_inputState.mpPokey->SetShiftKeyState(false, !g_kbdOpts.mbFullRawKeys);
 		g_inputState.mpPokey->SetControlKeyState(false);
 		g_inputState.mpPokey->ReleaseAllRawKeys(!g_kbdOpts.mbFullRawKeys);

@@ -75,6 +75,59 @@ def test_gaming_startup_check_fills_the_screen(start, update_available):
         wait_for_item(emu, "Boot Game", window="##GameBrowser")
 
 
+def press_gamepad(emu, controller, button):
+    emu.send(f"virtual_controller button {controller} {button} 1")
+    emu.wait_frames(3)
+    emu.send(f"virtual_controller button {controller} {button} 0")
+    emu.wait_frames(3)
+
+
+def test_startup_continue_activates_without_moving_focus(start):
+    launch, _ = start
+    with launch("gaming", COMMIT, delay=2500) as emu:
+        emu.send("physical_focus gained")
+        controller = emu.send("virtual_controller attach gamepad")["index"]
+        skip = wait_for_item(emu, "Continue without checking###continue", window=STARTUP_CHECK)
+        emu.wait_frames(3)
+        assert emu.query_state()["state"]["mobile"]["navFocusId"] == skip["id"]
+        press_gamepad(emu, controller, 0)
+        wait_for_item(emu, "Boot Game", window="##GameBrowser")
+        assert not emu.find_item(GAMING_UPDATE, "Later")
+        emu.send(f"virtual_controller detach {controller}")
+
+
+@pytest.mark.parametrize("mode", ["gaming", "desktop"])
+def test_update_safe_default_activates_without_moving_focus(start, mode):
+    launch, config = start
+    with launch(mode, COMMIT) as emu:
+        emu.send("physical_focus gained")
+        controller = emu.send("virtual_controller attach gamepad")["index"]
+        screen = GAMING_UPDATE if mode == "gaming" else "Nightly Updates"
+        later = wait_for_item(emu, "Later", window=screen)
+        emu.wait_frames(3)
+        assert emu.query_state()["state"]["mobile"]["navFocusId"] == later["id"]
+        press_gamepad(emu, controller, 0)
+        assert not emu.find_item(screen, "Later")
+        emu.send(f"virtual_controller detach {controller}")
+    assert '"Skipped commit"' not in config.read_text()
+
+
+@pytest.mark.parametrize("mode", ["gaming", "desktop"])
+def test_completed_download_preserves_a_still_visible_focus(start, mode):
+    launch, _ = start
+    with launch(mode, COMMIT, install=True) as emu:
+        screen = GAMING_UPDATE if mode == "gaming" else "Nightly Updates"
+        wait_for_item(emu, "Download update", window=screen)
+        emu.click(screen, "Download update")
+        wait_for_item(emu, "Cancel download", window=screen)
+        preference = wait_for_item(emu, "Ask always", window=screen)
+        emu.click(screen, "Ask always")
+        emu.wait_frames(3)
+        assert emu.query_state()["state"]["mobile"]["navFocusId"] == preference["id"]
+        wait_for_item(emu, "Install and restart", window=screen)
+        assert emu.query_state()["state"]["mobile"]["navFocusId"] == preference["id"]
+
+
 def test_startup_timeout_offers_retry_and_continue_with_the_gamepad(start):
     launch, _ = start
     with launch("gaming", COMMIT, delay=9000) as emu:
@@ -196,21 +249,31 @@ def test_gaming_download_and_install_stay_full_screen(start):
         assert not emu.find_item("##GameBrowser", "Boot Game")
 
 
-def test_gaming_manual_check_back_returns_to_settings(start):
+@pytest.mark.parametrize("dismiss_with_gamepad", [False, True])
+def test_gaming_manual_check_returns_to_settings(start, dismiss_with_gamepad):
     launch, _ = start
     with launch("gaming", COMMIT, epoch=1) as emu:
         emu.send("set_window_size 800 1600")
         wait_for_item(emu, "Boot Game", window="##GameBrowser")
+        if dismiss_with_gamepad:
+            emu.send("physical_focus gained")
+            controller = emu.send("virtual_controller attach gamepad")["index"]
         emu.send("mobile_screen settings")
         settings = "##MobileSettings"
         wait_for_item(emu, "Nightly Updates", window=settings)
         emu.click(settings, "Nightly Updates")
-        wait_for_item(emu, "Done", window=GAMING_UPDATE)
+        done = wait_for_item(emu, "Done", window=GAMING_UPDATE)
         assert_gaming_update_surface(emu, 800, 1600)
         assert not emu.find_item(settings, "Nightly Updates")
-        emu.send("physical_key down AC Back")
-        emu.wait_frames(3)
-        emu.send("physical_key up AC Back")
+        if dismiss_with_gamepad:
+            emu.wait_frames(3)
+            assert emu.query_state()["state"]["mobile"]["navFocusId"] == done["id"]
+            press_gamepad(emu, controller, 0)
+            emu.send(f"virtual_controller detach {controller}")
+        else:
+            emu.send("physical_key down AC Back")
+            emu.wait_frames(3)
+            emu.send("physical_key up AC Back")
         wait_for_item(emu, "Nightly Updates", window=settings)
         assert not emu.find_item(GAMING_UPDATE, "Done")
 
@@ -223,12 +286,6 @@ def test_gaming_update_with_controller(start):
         later = wait_for_item(emu, "Later", window=GAMING_UPDATE)
         controller = emu.send("virtual_controller attach gamepad")["index"]
 
-        def press(button):
-            emu.send(f"virtual_controller button {controller} {button} 1")
-            emu.wait_frames(3)
-            emu.send(f"virtual_controller button {controller} {button} 0")
-            emu.wait_frames(3)
-
         emu.wait_frames(5)
         assert emu.query_state()["state"]["mobile"]["navFocusId"] == later["id"]
         skip = wait_for_item(emu, "Skip this version", window=GAMING_UPDATE)
@@ -239,9 +296,9 @@ def test_gaming_update_with_controller(start):
                 break
             # Move into the scrollable choices, then down if focus
             # landed on the first action.
-            press(12 if focus == first["id"] else 11)
+            press_gamepad(emu, controller, 12 if focus == first["id"] else 11)
         assert emu.query_state()["state"]["mobile"]["navFocusId"] == skip["id"]
-        press(0)  # A confirms the selected action.
+        press_gamepad(emu, controller, 0)  # A confirms the selected action.
         assert not emu.find_item(GAMING_UPDATE, "Later")
         emu.send(f"virtual_controller detach {controller}")
 
@@ -251,7 +308,7 @@ def test_gaming_update_with_controller(start):
         emu.send("mobile_exit_confirm on_back")
         controller = emu.send("virtual_controller attach gamepad")["index"]
         emu.wait_frames(5)
-        press(1)  # B dismisses the modal without skipping the update.
+        press_gamepad(emu, controller, 1)  # B dismisses without skipping.
         assert not emu.find_item(GAMING_UPDATE, "Later")
         assert not emu.find_item("##MobileConfirm", "Confirm")
         emu.send(f"virtual_controller detach {controller}")

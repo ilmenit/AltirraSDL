@@ -211,7 +211,10 @@ void RenderHamburgerMenu(ATSimulator &sim, ATUIState &uiState,
 
 		// Virtual Keyboard toggle
 		{
-			const char *kbdLabel = uiState.showVirtualKeyboard ? "Keyboard: ON" : "Keyboard: OFF";
+			const bool is5200 = sim.GetHardwareMode() == kATHardwareMode_5200;
+			const char *kbdLabel = is5200
+				? (uiState.showVirtualKeyboard ? "5200 Keypad: ON" : "5200 Keypad: OFF")
+				: (uiState.showVirtualKeyboard ? "Keyboard: ON" : "Keyboard: OFF");
 			if (ATTouchButton(kbdLabel, btnSize,
 					ATTouchButtonStyle::Neutral, ICON_MD_KEYBOARD)) {
 				uiState.showVirtualKeyboard = !uiState.showVirtualKeyboard;

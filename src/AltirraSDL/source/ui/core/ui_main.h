@@ -266,6 +266,8 @@ struct ATTapeEditorRequest {
 extern ATTapeEditorRequest g_tapeEditorRequest;
 
 // Cartridge mapper dialog (ui_cartmapper.cpp)
+struct ATCartLoadContext;
+int ATUIFindBootCartridgeMapper(const ATCartLoadContext& load);
 extern bool g_cartMapperPending;
 void ATUIOpenCartridgeMapperDialog(ATDeferredActionType origAction,
 	const VDStringW &path, int slot, bool coldReset,

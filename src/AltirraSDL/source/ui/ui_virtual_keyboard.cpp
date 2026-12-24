@@ -8,6 +8,7 @@
 #include <SDL3/SDL.h>
 #include <imgui.h>
 
+#include <array>
 #include <vector>
 
 #include "ui_virtual_keyboard.h"
@@ -15,6 +16,10 @@
 #include "gl_helpers.h"
 #include "simulator.h"
 #include "gtia.h"
+#include "inputmanager.h"
+#include "inputmap.h"
+#include "mobile_gamepad.h"
+#include "touch_widgets.h"
 #include <at/ataudio/pokey.h>
 #include "uikeyboard.h"
 #include "keyboard_data.h"
@@ -39,6 +44,40 @@ static void GetUIWindowSize(int& winW, int& winH) {
 		SDL_GetWindowSize(g_pWindow, &winW, &winH);
 }
 
+namespace {
+
+// Internal synthetic input codes outside the host key/mouse/joystick ranges.
+constexpr int kKeypadInputBase = 0x3000;
+constexpr uint32_t kFirstKeypadTrigger = kATInputTrigger_5200_0;
+constexpr uint32_t kKeypadKeyCount =
+	kATInputTrigger_5200_Reset - kFirstKeypadTrigger + 1;
+std::array<unsigned, kKeypadKeyCount> s_keypadHolds {};
+bool s_keyboard5200 = false;
+
+}
+
+void ATUIVirtualKeyboard_Init5200(ATInputManager& input) {
+	vdrefptr<ATInputMap> keypad(new ATInputMap);
+	const uint32_t port = keypad->AddController(kATInputControllerType_5200Controller, 0);
+	for (uint32_t key = 0; key < kKeypadKeyCount; ++key) {
+		const uint32_t trigger = kFirstKeypadTrigger + key;
+		keypad->AddMapping(kKeypadInputBase + key, port, trigger);
+		keypad->AddMapping(kKeypadInputBase + kKeypadKeyCount + key, port, trigger);
+	}
+	input.SetVirtualInputMap(keypad);
+}
+
+void ATUISet5200Key(ATSimulator& sim, uint32_t trigger, bool down,
+	bool fromTouchBar)
+{
+	const uint32_t key = trigger - kFirstKeypadTrigger;
+	auto *input = sim.GetInputManager();
+	if (input && key < kKeypadKeyCount && (input->Is5200Mode() || !down)) {
+		const int source = fromTouchBar ? kKeypadKeyCount : 0;
+		input->OnButtonChanged(0, kKeypadInputBase + source + key, down);
+	}
+}
+
 // Native text input mode — when active, the mobile phone's soft keyboard
 // is shown and typed characters are translated to Atari scancodes.
 static bool s_nativeTextInputActive = false;
@@ -53,12 +92,14 @@ struct SecondaryKeyEvent {
 static std::mutex s_secondaryMutex;
 static std::vector<SecondaryKeyEvent> s_secondaryEvents;
 static bool s_presentationVisible = false;
+static bool s_presentation5200 = false;
 static bool s_secondaryReset = false;
 static bool s_secondaryClose = false;
 
 // Emulator-thread state.
 static bool s_secondaryVisible = false;
 static bool s_secondaryRequested = false;
+static bool s_secondaryRequested5200 = false;
 static int s_secondaryModifiers = 0;
 struct SecondaryKeyHold {
 	int page;
@@ -67,7 +108,7 @@ struct SecondaryKeyHold {
 };
 static std::vector<SecondaryKeyHold> s_secondaryHeld;
 
-static void SetSecondaryPresentation(bool visible, int modifiers) {
+static void SetSecondaryPresentation(bool visible, int modifiers, bool is5200) {
 	auto *env = static_cast<JNIEnv *>(SDL_GetAndroidJNIEnv());
 	if (!env)
 		return;
@@ -76,9 +117,10 @@ static void SetSecondaryPresentation(bool visible, int modifiers) {
 		return;
 	jclass cls = env->GetObjectClass(activity);
 	if (cls) {
-		jmethodID method = env->GetMethodID(cls, "setSecondaryKeyboard", "(ZI)V");
+		jmethodID method = env->GetMethodID(cls, "setSecondaryKeyboard", "(ZIZ)V");
 		if (method)
-			env->CallVoidMethod(activity, method, (jboolean)visible, (jint)modifiers);
+			env->CallVoidMethod(activity, method, (jboolean)visible,
+				(jint)modifiers, (jboolean)is5200);
 		env->DeleteLocalRef(cls);
 	}
 	if (env->ExceptionCheck()) {
@@ -135,6 +177,7 @@ struct MobileKey {
 	const char *oskLabel;
 	MobileAction action;
 	uint8_t forcedModifiers;       // bit 0=Shift, bit 1=Control
+	uint32_t keypadTrigger = 0;
 };
 struct MobileHit {
 	ImVec2 min;
@@ -216,7 +259,7 @@ static ImTextureID EnsureTexture() {
 void ATUIVirtualKeyboard_Shutdown() {
 #ifdef __ANDROID__
 	if (s_secondaryRequested)
-		SetSecondaryPresentation(false, 0);
+		SetSecondaryPresentation(false, 0, false);
 #endif
 	if (s_sdlTexture) {
 		SDL_DestroyTexture(s_sdlTexture);
@@ -328,8 +371,18 @@ static void ReleaseStickyModifiers(ATSimulator &sim) {
 // Key press/release (replicates uionscreenkeyboard.cpp lines 355-459)
 // ---------------------------------------------------------------------------
 static void PressKey(ATSimulator &sim, int index) {
-	if (index < 0 || index >= kOSKKeyCount)
+	if (index < 0)
 		return;
+	if (index >= kOSKKeyCount) {
+		const unsigned key = index - kOSKKeyCount;
+		if (key < s_keypadHolds.size() && s_keypadHolds[key]++ == 0) {
+			ATUISet5200Key(sim, kFirstKeypadTrigger + key, true);
+#ifdef __ANDROID__
+			ATAndroid_Vibrate(10);
+#endif
+		}
+		return;
+	}
 
 	const ATOSKKeyDef &key = kOSKKeys[index];
 	ATPokeyEmulator &pokey = sim.GetPokey();
@@ -373,8 +426,15 @@ static void PressKey(ATSimulator &sim, int index) {
 }
 
 static void ReleaseKey(ATSimulator &sim, int index) {
-	if (index < 0 || index >= kOSKKeyCount)
+	if (index < 0)
 		return;
+	if (index >= kOSKKeyCount) {
+		const unsigned key = index - kOSKKeyCount;
+		if (key < s_keypadHolds.size() && s_keypadHolds[key]
+			&& --s_keypadHolds[key] == 0)
+			ATUISet5200Key(sim, kFirstKeypadTrigger + key, false);
+		return;
+	}
 
 	const ATOSKKeyDef &key = kOSKKeys[index];
 	ATPokeyEmulator &pokey = sim.GetPokey();
@@ -399,6 +459,8 @@ static void ReleaseKey(ATSimulator &sim, int index) {
 }
 
 void ATUIVirtualKeyboard_ReleaseAll(ATSimulator &sim) {
+	if (s_mobilePressedOSK >= kOSKKeyCount)
+		ReleaseKey(sim, s_mobilePressedOSK);
 #ifdef __ANDROID__
 	for (const SecondaryKeyHold& hold : s_secondaryHeld)
 		ReleaseKey(sim, hold.osk);
@@ -816,11 +878,33 @@ static bool HitTestTextInputButton(ImVec2 point) {
 static bool s_wasVisible = false;
 
 static int FindOSKKey(const char *label) {
+	if (!label)
+		return -1;
 	for (int i = 0; i < kOSKKeyCount; ++i) {
 		if (!strcmp(kOSKKeys[i].label, label))
 			return i;
 	}
 	return -1;
+}
+
+static int GetMobileKeyIndex(const MobileKey& key) {
+	return key.keypadTrigger
+		? kOSKKeyCount + (int)(key.keypadTrigger - kFirstKeypadTrigger)
+		: FindOSKKey(key.oskLabel);
+}
+
+void ATUIVirtualKeyboard_UpdateHardwareMode(ATSimulator& sim) {
+	const bool is5200 = sim.GetHardwareMode() == kATHardwareMode_5200;
+	if (s_keyboard5200 == is5200)
+		return;
+
+	ATUIVirtualKeyboard_ReleaseAll(sim);
+	ATMobileGamepad_ReleaseAll(sim);
+	s_keyboard5200 = is5200;
+	s_mobileHits.clear();
+	s_mobileFocus = -1;
+	s_lastVisible = false;
+	s_closeRequested = false;
 }
 
 static void ComputeMobileKeyboardRect(int placement, ImVec2& pos, ImVec2& size) {
@@ -841,9 +925,11 @@ static void ComputeMobileKeyboardRect(int placement, ImVec2& pos, ImVec2& size) 
 	const float fontH = ImGui::GetFontSize();
 
 	if (resolved == kOSKPlacement_Right) {
-		size.x = availW * 0.48f;
-		const float minW = std::max(420.0f, fontH * 12.0f);
-		const float maxW = std::max(680.0f, fontH * 24.0f);
+		size.x = availW * (s_keyboard5200 ? 0.36f : 0.48f);
+		const float minW = s_keyboard5200 ? std::max(260.0f, fontH * 10.0f)
+			: std::max(420.0f, fontH * 12.0f);
+		const float maxW = s_keyboard5200 ? std::max(420.0f, fontH * 18.0f)
+			: std::max(680.0f, fontH * 24.0f);
 		if (size.x < minW) size.x = std::min(availW, minW);
 		if (size.x > maxW) size.x = maxW;
 		size.y = availH;
@@ -852,9 +938,8 @@ static void ComputeMobileKeyboardRect(int placement, ImVec2& pos, ImVec2& size) 
 	} else {
 		size.x = availW;
 
-		// Size from the widest (ABC) page rather than from a fixed pixel cap.
-		// Ten normal keys define the nominal square-key size; the remaining
-		// height is the title, toolbar, row gaps, and window padding.
+		// The 5200 needs fewer rows. Give the game more of the screen
+		// while keeping keys large enough for a handheld touchscreen.
 		const float pad = std::max(6.0f, fontH * 0.35f);
 		const float gap = std::max(4.0f, fontH * 0.25f);
 		const float contentW = std::max(1.0f, availW - pad * 2.0f);
@@ -863,9 +948,10 @@ static void ComputeMobileKeyboardRect(int placement, ImVec2& pos, ImVec2& size) 
 		const float keyH = std::max(keyW * 0.92f, fontH * 2.0f);
 		const float headerH = fontH * 1.35f;
 		const float toolbarH = std::max(fontH * 2.1f, keyH * 0.82f);
+		const int rows = s_keyboard5200 ? 5 : 7;
 		const float desiredH = pad * 2.0f + headerH + toolbarH
-			+ keyH * 7.0f + gap * 9.0f;
-		size.y = std::min(availH * 0.78f, desiredH);
+			+ keyH * rows + gap * (rows + 2);
+		size.y = std::min(availH * (s_keyboard5200 ? 0.60f : 0.78f), desiredH);
 		pos.x = insetL;
 		pos.y = (float)winH - insetB - size.y;
 	}
@@ -887,7 +973,7 @@ static void MobilePressKey(ATSimulator& sim, int hitIndex) {
 	const MobileKey& key = s_mobileHits[hitIndex].key;
 	if (key.action != MobileAction::Key)
 		return;
-	const int osk = FindOSKKey(key.oskLabel);
+	const int osk = GetMobileKeyIndex(key);
 	if (osk < 0)
 		return;
 
@@ -983,12 +1069,21 @@ static void MobileDrawKey(const MobileKey& key, float width, float height) {
 	const float rounding = std::min(fontH * 0.55f, height * 0.18f);
 	const float border = std::max(1.0f, fontH / 18.0f);
 	dl->AddRectFilled(min, max, MobileKeyColor(key, focused, pressed), rounding);
-	dl->AddRect(min, max, focused ? IM_COL32(0, 200, 255, 255)
-		: IM_COL32(74, 78, 91, 255), rounding, 0,
-		focused ? border * 2.0f : border);
-	const ImVec2 ts = ImGui::CalcTextSize(key.label);
-	dl->AddText(ImVec2(min.x + (width - ts.x) * 0.5f,
-		min.y + (height - ts.y) * 0.5f), IM_COL32_WHITE, key.label);
+	if (focused)
+		ATTouchDrawFocusRing(dl, min, max, rounding);
+	else
+		dl->AddRect(min, max, IM_COL32(74, 78, 91, 255), rounding, 0, border);
+	ImVec2 ts = ImGui::CalcTextSize(key.label);
+	float labelScale = 1.0f;
+	if (key.keypadTrigger && ts.x > 0 && ts.y > 0) {
+		labelScale = std::clamp(std::min((width - 4.0f) / ts.x,
+			(height - 4.0f) / ts.y), 0.5f, 1.5f);
+		ts.x *= labelScale;
+		ts.y *= labelScale;
+	}
+	dl->AddText(ImGui::GetFont(), fontH * labelScale,
+		ImVec2(min.x + (width - ts.x) * 0.5f,
+			min.y + (height - ts.y) * 0.5f), IM_COL32_WHITE, key.label);
 	ImGui::PushID(index);
 	ImGui::InvisibleButton("##osk", ImVec2(width, height));
 	ImGui::PopID();
@@ -1010,9 +1105,24 @@ static void MobileDrawRow(const MobileKey* keys, const float* weights, int count
 #define MK(lbl, osk) { lbl, osk, MobileAction::Key, 0 }
 #define MKS(lbl, osk) { lbl, osk, MobileAction::Key, 1 }
 #define MKC(lbl, osk) { lbl, osk, MobileAction::Key, 2 }
+#define MK5200(label, key) { label, nullptr, MobileAction::Key, 0, kATInputTrigger_5200_##key }
 
 template<class Visitor>
-static void VisitMobileKeyRows(int page, Visitor drawRow) {
+static void VisitMobileKeyRows(bool is5200, int page, Visitor drawRow) {
+	if (is5200) {
+		// Match the 5200 controller's console keys and phone-style keypad.
+		static constexpr MobileKey keypad[][3] = {
+			{MK5200("START", Start), MK5200("PAUSE", Pause), MK5200("RESET", Reset)},
+			{MK5200("1", 1), MK5200("2", 2), MK5200("3", 3)},
+			{MK5200("4", 4), MK5200("5", 5), MK5200("6", 6)},
+			{MK5200("7", 7), MK5200("8", 8), MK5200("9", 9)},
+			{MK5200("*", Star), MK5200("0", 0), MK5200("#", Pound)},
+		};
+		for (const auto& row : keypad)
+			drawRow(row, nullptr, 3, 1.0f);
+		return;
+	}
+
 	static const MobileKey console[] = {
 		MK("HELP", "HELP"), MK("START", "START"), MK("SELECT", "SELECT"),
 		MK("OPTION", "OPTION"), MK("RESET", "RESET")
@@ -1109,11 +1219,12 @@ static void VisitMobileKeyRows(int page, Visitor drawRow) {
 #undef MK
 #undef MKS
 #undef MKC
+#undef MK5200
 
 #ifdef __ANDROID__
 extern "C" JNIEXPORT void JNICALL
 Java_org_altirra_app_SecondaryKeyboard_nativePopulatePage(
-	JNIEnv *env, jclass, jobject target, jint page)
+	JNIEnv *env, jclass, jobject target, jint page, jboolean is5200)
 {
 	if (page < 0 || page > 2)
 		return;
@@ -1126,7 +1237,7 @@ Java_org_altirra_app_SecondaryKeyboard_nativePopulatePage(
 	if (!addRow)
 		return;
 
-	VisitMobileKeyRows(page, [&](const MobileKey *keys, const float *weights,
+	VisitMobileKeyRows(is5200, page, [&](const MobileKey *keys, const float *weights,
 		int count, float height) {
 		if (env->ExceptionCheck())
 			return;
@@ -1155,10 +1266,11 @@ Java_org_altirra_app_SecondaryKeyboard_nativePopulatePage(
 
 extern "C" JNIEXPORT void JNICALL
 Java_org_altirra_app_SecondaryKeyboard_nativeSetVisible(
-	JNIEnv *, jclass, jboolean visible)
+	JNIEnv *, jclass, jboolean visible, jboolean is5200)
 {
 	std::lock_guard lock(s_secondaryMutex);
 	s_presentationVisible = visible;
+	s_presentation5200 = is5200;
 	s_secondaryEvents.clear();
 	s_secondaryReset = true;
 }
@@ -1205,11 +1317,11 @@ static void ApplySecondaryKeyEvent(ATSimulator &sim,
 		return;
 
 	int index = event.index;
-	VisitMobileKeyRows(event.page, [&](const MobileKey *keys, const float *,
+	VisitMobileKeyRows(s_keyboard5200, event.page, [&](const MobileKey *keys, const float *,
 		int count, float) {
-		if (index >= 0 && index < count && keys[index].oskLabel) {
+		if (index >= 0 && index < count && keys[index].action != MobileAction::Page) {
 			const auto& key = keys[index];
-			const int osk = FindOSKKey(key.oskLabel);
+			const int osk = GetMobileKeyIndex(key);
 			if (osk >= 0) {
 				MobileApplyForcedModifiers(sim, key.forcedModifiers);
 				PressKey(sim, osk);
@@ -1221,13 +1333,14 @@ static void ApplySecondaryKeyEvent(ATSimulator &sim,
 }
 
 bool ATUIVirtualKeyboard_UpdateSecondaryDisplay(ATSimulator &sim, bool requested) {
+	ATUIVirtualKeyboard_UpdateHardwareMode(sim);
 	std::vector<SecondaryKeyEvent> events;
 	bool visible;
 	bool close;
 	bool reset;
 	{
 		std::lock_guard lock(s_secondaryMutex);
-		visible = requested && s_presentationVisible;
+		visible = requested && s_presentationVisible && s_presentation5200 == s_keyboard5200;
 		close = visible && s_secondaryClose;
 		reset = s_secondaryReset;
 		s_secondaryClose = false;
@@ -1248,16 +1361,20 @@ bool ATUIVirtualKeyboard_UpdateSecondaryDisplay(ATSimulator &sim, bool requested
 	const int modifiers = s_secondaryVisible
 		? (IsShiftActive() ? 1 : 0) | (IsControlActive() ? 2 : 0)
 		: 0;
-	if (s_secondaryRequested != requested || s_secondaryModifiers != modifiers) {
+	const bool request5200 = requested && s_keyboard5200;
+	if (s_secondaryRequested != requested || s_secondaryModifiers != modifiers
+		|| s_secondaryRequested5200 != request5200) {
 		s_secondaryRequested = requested;
 		s_secondaryModifiers = modifiers;
-		SetSecondaryPresentation(requested, modifiers);
+		s_secondaryRequested5200 = request5200;
+		SetSecondaryPresentation(requested, modifiers, request5200);
 	}
 	return close;
 }
 #endif
 
 bool ATUIRenderVirtualKeyboard(ATSimulator &sim, bool visible, int& placement) {
+	ATUIVirtualKeyboard_UpdateHardwareMode(sim);
 	s_mobilePlacement = &placement;
 	if (s_wasVisible && !visible)
 		ATUIVirtualKeyboard_ReleaseAll(sim);
@@ -1279,7 +1396,8 @@ bool ATUIRenderVirtualKeyboard(ATSimulator &sim, bool visible, int& placement) {
 	const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar
 		| ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove
 		| ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings
-		| ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
+		| ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse
+		| ImGuiWindowFlags_NoNavInputs;
 	if (!ImGui::Begin("##VirtualKeyboardMobile", nullptr, flags)) {
 		ImGui::End();
 		ImGui::PopStyleColor();
@@ -1291,23 +1409,26 @@ bool ATUIRenderVirtualKeyboard(ATSimulator &sim, bool visible, int& placement) {
 	const float width = ImGui::GetContentRegionAvail().x;
 	const float availableH = ImGui::GetContentRegionAvail().y;
 	const int bodyRows = s_mobilePage == 0 ? 5 : (s_mobilePage == 1 ? 4 : 3);
-	const int totalRows = bodyRows + 2; // console + persistent navigation
-	const float rowUnits = (float)totalRows + (s_mobilePage == 2 ? 0.35f : 0.0f);
+	const int totalRows = s_keyboard5200 ? 5 : bodyRows + 2;
+	const float rowUnits = (float)totalRows
+		+ (!s_keyboard5200 && s_mobilePage == 2 ? 0.35f : 0.0f);
 	const float nominalKeyW = std::max(1.0f,
 		(width - gap * 9.0f) / 10.0f);
-	const float toolbarH = std::max(fontH * 2.1f, nominalKeyW * 0.82f);
+	const float toolbarH = s_keyboard5200 ? fontH * 2.1f
+		: std::max(fontH * 2.1f, nominalKeyW * 0.82f);
 	const float verticalGaps = gap * (totalRows + 1);
 	const float keyBudget = std::max(1.0f,
 		(availableH - fontH - toolbarH - verticalGaps) / rowUnits);
 	const float desiredKeyH = std::max(nominalKeyW * 0.92f, fontH * 2.0f);
-	const float keyH = std::min(desiredKeyH, keyBudget);
+	const float keyH = s_keyboard5200 ? keyBudget : std::min(desiredKeyH, keyBudget);
 	const float contentH = fontH + toolbarH + keyH * rowUnits
 		+ verticalGaps;
 	if (availableH > contentH)
 		ImGui::SetCursorPosY(ImGui::GetCursorPosY()
 			+ (availableH - contentH) * 0.5f);
 
-	const char* caption = s_mobilePage == 0 ? "ABC"
+	const char* caption = s_keyboard5200 ? "5200 KEYPAD"
+		: s_mobilePage == 0 ? "ABC"
 		: s_mobilePage == 1 ? "SYMBOLS" : "ATARI / EDIT";
 	ImGui::TextDisabled("%s", caption);
 	const char* placementLabel =
@@ -1316,23 +1437,26 @@ bool ATUIRenderVirtualKeyboard(ATSimulator &sim, bool visible, int& placement) {
 #endif
 		placement == kOSKPlacement_Auto ? "AUTO"
 		: placement == kOSKPlacement_Bottom ? "BOTTOM" : "RIGHT";
+	MobileKey toolbar[] = {
+		{placementLabel, nullptr, MobileAction::Placement, 0},
+		{"CLOSE", nullptr, MobileAction::Close, 0},
 #ifdef __ANDROID__
-	const MobileKey toolbar[] = {
-		{placementLabel, nullptr, MobileAction::Placement, 0},
 		{"PHONE", nullptr, MobileAction::NativeText, 0},
-		{"CLOSE", nullptr, MobileAction::Close, 0}
-	};
-	MobileDrawRow(toolbar, nullptr, 3, width, toolbarH, gap);
-#else
-	const MobileKey toolbar[] = {
-		{placementLabel, nullptr, MobileAction::Placement, 0},
-		{"CLOSE", nullptr, MobileAction::Close, 0}
-	};
-	MobileDrawRow(toolbar, nullptr, 2, width, toolbarH, gap);
 #endif
+	};
+	int toolbarCount = 2;
+#ifdef __ANDROID__
+	if (!s_keyboard5200) {
+		std::swap(toolbar[1], toolbar[2]);
+		++toolbarCount;
+	}
+#endif
+	MobileDrawRow(toolbar, nullptr, toolbarCount, width, toolbarH, gap);
 
 	s_mobileFirstConsole = (int)s_mobileHits.size();
-	VisitMobileKeyRows(s_mobilePage,
+	if (s_mobileFocus < 0)
+		s_mobileFocus = s_mobileFirstConsole;
+	VisitMobileKeyRows(s_keyboard5200, s_mobilePage,
 		[&](const MobileKey* keys, const float* weights, int count,
 			float heightWeight) {
 			MobileDrawRow(keys, weights, count, width, keyH * heightWeight, gap);
@@ -1697,13 +1821,13 @@ bool ATUIVirtualKeyboard_HandleEvent(const SDL_Event &ev, ATSimulator &sim, bool
 					MobileActivateAction(sim, s_mobileFocus);
 				return true;
 			case SDLK_PAGEUP:
-				if (!ev.key.repeat) {
+				if (!s_keyboard5200 && !ev.key.repeat) {
 					s_mobilePage = (s_mobilePage + 2) % 3;
 					s_mobileFocus = -1;
 				}
 				return true;
 			case SDLK_PAGEDOWN:
-				if (!ev.key.repeat) {
+				if (!s_keyboard5200 && !ev.key.repeat) {
 					s_mobilePage = (s_mobilePage + 1) % 3;
 					s_mobileFocus = -1;
 				}
@@ -1745,14 +1869,20 @@ bool ATUIVirtualKeyboard_HandleEvent(const SDL_Event &ev, ATSimulator &sim, bool
 					MobileActivateAction(sim, s_mobileFocus);
 				return true;
 			case SDL_GAMEPAD_BUTTON_WEST:
-				s_mobilePage = (s_mobilePage + 1) % 3;
-				s_mobileFocus = -1;
+				if (!s_keyboard5200) {
+					s_mobilePage = (s_mobilePage + 1) % 3;
+					s_mobileFocus = -1;
+				}
 				return true;
 			case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:
+				if (s_keyboard5200)
+					return false;
 				s_shiftHeld = true;
 				ApplyModifierState(sim.GetPokey());
 				return true;
 			case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER:
+				if (s_keyboard5200)
+					return false;
 				s_controlHeld = true;
 				ApplyModifierState(sim.GetPokey());
 				return true;
@@ -1767,10 +1897,14 @@ bool ATUIVirtualKeyboard_HandleEvent(const SDL_Event &ev, ATSimulator &sim, bool
 			case SDL_GAMEPAD_BUTTON_WEST:
 				return true;
 			case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:
+				if (s_keyboard5200)
+					return false;
 				s_shiftHeld = false;
 				ApplyModifierState(sim.GetPokey());
 				return true;
 			case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER:
+				if (s_keyboard5200)
+					return false;
 				s_controlHeld = false;
 				ApplyModifierState(sim.GetPokey());
 				return true;
@@ -1796,6 +1930,17 @@ bool ATUIVirtualKeyboard_HandleEvent(const SDL_Event &ev, ATSimulator &sim, bool
 	}
 
 	if (ev.type == SDL_EVENT_FINGER_DOWN && s_lastVisible) {
+		// A canceled gesture can be followed by a reused finger ID even
+		// if the release never reached the old keyboard layout.
+		const auto previous = std::find_if(s_mobileTouchHolds.begin(),
+			s_mobileTouchHolds.end(), [&](const MobileTouchHold& hold) {
+				return hold.finger == ev.tfinger.fingerID;
+			});
+		if (previous != s_mobileTouchHolds.end()) {
+			ReleaseKey(sim, previous->oskIndex);
+			s_mobileTouchHolds.erase(previous);
+		}
+
 		int winW, winH;
 		GetUIWindowSize(winW, winH);
 		const int hit = MobileHitTest(ev.tfinger.x * winW, ev.tfinger.y * winH);
@@ -1803,7 +1948,7 @@ bool ATUIVirtualKeyboard_HandleEvent(const SDL_Event &ev, ATSimulator &sim, bool
 			s_mobileFocus = hit;
 			const MobileKey& key = s_mobileHits[hit].key;
 			if (key.action == MobileAction::Key) {
-				const int osk = FindOSKKey(key.oskLabel);
+				const int osk = GetMobileKeyIndex(key);
 				if (osk >= 0) {
 					MobileApplyForcedModifiers(sim, key.forcedModifiers);
 					PressKey(sim, osk);

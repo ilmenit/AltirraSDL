@@ -29,6 +29,9 @@
 #include "joystick.h"
 
 namespace {
+	// Bits 0–31 represent physical input units.
+	constexpr uint64 kVirtualButtonSource = uint64{1} << 32;
+
 	// digital - controls acceleration
 	// analog - controls speed multiplier
 	// impulse - controls impulse scale
@@ -101,6 +104,7 @@ void ATInputManager::Init(ATScheduler *fastSched, ATScheduler *slowSched, ATPoke
 }
 
 void ATInputManager::Shutdown() {
+	mpVirtualInputMap = nullptr;
 	RemoveAllInputMaps();
 }
 
@@ -378,43 +382,42 @@ bool ATInputManager::IsInputMapped(int unit, uint32 inputCode) const {
 }
 
 void ATInputManager::OnButtonChanged(int unit, int id, bool down) {
-	if (down)
-		OnButtonDown(unit, id);
-	else
-		OnButtonUp(unit, id);
+	SetButtonSource(unit, id, down, false);
+}
+
+void ATInputManager::OnVirtualButtonChanged(int id, bool down) {
+	SetButtonSource(0, id, down, true);
 }
 
 void ATInputManager::OnButtonDown(int unit, int id) {
-	Buttons::iterator it(mButtons.insert(Buttons::value_type(id, 0)).first);
-	uint32 oldVal = it->second;
-	
-	const uint32 bit = (1 << unit);
-
-	if (!(it->second & bit)) {
-		it->second |= bit;
-
-		ActivateMappings(id | kATInputCode_SpecificUnit | (unit << kATInputCode_UnitShift), true);
-
-		if (!oldVal)
-			ActivateMappings(id, true);
-	}
+	SetButtonSource(unit, id, true, false);
 }
 
 void ATInputManager::OnButtonUp(int unit, int id) {
-	Buttons::iterator it(mButtons.find(id));
-	if (it == mButtons.end())
+	SetButtonSource(unit, id, false, false);
+}
+
+void ATInputManager::SetButtonSource(int unit, int id, bool down, bool isVirtual) {
+	const auto button = down
+		? mButtons.insert(Buttons::value_type(id, 0)).first
+		: mButtons.find(id);
+	if (button == mButtons.end())
 		return;
 
-	const uint32 bit = (1 << unit);
+	const uint64 unitBit = uint64{1} << unit;
+	const uint64 source = isVirtual ? kVirtualButtonSource : unitBit;
+	const uint64 unitSources = unitBit | (unit == 0 ? kVirtualButtonSource : 0);
+	const uint64 previous = button->second;
+	const uint64 current = down ? previous | source : previous & ~source;
+	button->second = current;
 
-	if (it->second & bit) {
-		it->second &= ~bit;
+	const bool wasUnitHeld = (previous & unitSources) != 0;
+	const bool isUnitHeld = (current & unitSources) != 0;
+	if (wasUnitHeld != isUnitHeld)
+		ActivateMappings(id | kATInputCode_SpecificUnit | (unit << kATInputCode_UnitShift), down);
 
-		ActivateMappings(id | kATInputCode_SpecificUnit | (unit << kATInputCode_UnitShift), false);
-
-		if (!it->second) 
-			ActivateMappings(id, false);
-	}
+	if ((previous == 0) != (current == 0))
+		ActivateMappings(id, down);
 }
 
 void ATInputManager::ReleaseButtons(uint32 idmin, uint32 idmax) {
@@ -429,7 +432,9 @@ void ATInputManager::ReleaseButtons(uint32 idmin, uint32 idmax) {
 		auto it = mButtons.find(id);
 
 		if (it != mButtons.end()) {
-			uint32 unitMask = it->second;
+			uint32 unitMask = (uint32)it->second;
+			if (it->second & kVirtualButtonSource)
+				unitMask |= 1;	// Virtual controls also use unit 0 mappings.
 
 			while(unitMask) {
 				uint32 unit = VDFindLowestSetBit(unitMask);
@@ -1098,6 +1103,14 @@ void ATInputManager::AddInputMap(ATInputMap *imap) {
 		imap->AddRef();
 }
 
+void ATInputManager::SetVirtualInputMap(ATInputMap *imap) {
+	if (mpVirtualInputMap == imap)
+		return;
+
+	mpVirtualInputMap = imap;
+	RebuildMappings();
+}
+
 void ATInputManager::RemoveInputMap(ATInputMap *imap) {
 	InputMaps::iterator it = mInputMaps.find(imap);
 	if (it != mInputMaps.end()) {
@@ -1454,16 +1467,25 @@ void ATInputManager::RebuildMappings() {
 	vdfastvector<int> controllerTable;
 	typedef vdhashmap<uint32, int> ControllerMap;
 	ControllerMap controllerMap;
-	for(InputMaps::iterator it(mInputMaps.begin()), itEnd(mInputMaps.end()); it != itEnd; ++it) {
-		const bool enabled = it->second;
-		if (!enabled)
-			continue;
+	auto mapIt = mInputMaps.begin();
+	ATInputMap *virtualMap = mpVirtualInputMap;
+	while (mapIt != mInputMaps.end() || virtualMap) {
+		const bool isVirtual = mapIt == mInputMaps.end();
+		ATInputMap *imap;
+		if (isVirtual) {
+			imap = virtualMap;
+			virtualMap = nullptr;
+		} else {
+			const auto& [map, enabled] = *mapIt++;
+			if (!enabled)
+				continue;
+			imap = map;
+		}
 
 		uint32 flagIndex = (uint32)mFlags.size();
 		mFlags.push_back(false);
 		mFlags.push_back(false);
 
-		ATInputMap *imap = it->first;
 		const uint32 controllerCount = imap->GetControllerCount();
 		int specificUnit = imap->GetSpecificInputUnit();
 
@@ -1476,6 +1498,14 @@ void ATInputManager::RebuildMappings() {
 			// be instanced per input map.
 			const uint32 code = (c.mType << 16) + (c.mType == kATInputControllerType_InputState ? flagIndex : c.mIndex);
 			ControllerMap::iterator itC(controllerMap.find(code));
+			// A virtual keypad should share an existing 5200 trackball's
+			// keyboard matrix if there is no standard controller on its port.
+			if (itC == controllerMap.end() && isVirtual
+				&& c.mType == kATInputControllerType_5200Controller)
+			{
+				itC = controllerMap.find(
+					(kATInputControllerType_5200Trackball << 16) + c.mIndex);
+			}
 			ATPortInputController *pic = NULL;
 			if (itC != controllerMap.end()) {
 				controllerTable[i] = itC->second;

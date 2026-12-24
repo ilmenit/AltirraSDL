@@ -494,6 +494,8 @@ static std::string BuildStateJson(ATSimulator &sim, ATUIState &state) {
 	json += g_mobileState.gameLoaded ? "true" : "false";
 	json += ",\"currentScreen\":" + std::to_string((int)g_mobileState.currentScreen);
 	json += ",\"navFocusId\":" + std::to_string(ImGui::GetCurrentContext()->NavId);
+	json += ",\"navCursorVisible\":";
+	json += ImGui::GetCurrentContext()->NavCursorVisible ? "true" : "false";
 	const auto touch = ATMobileUI_GetTouchOverlayVisibility(state, g_mobileState);
 	json += ",\"touchOverlay\":{\"gameplay\":";
 	json += touch.gameplay ? "true" : "false";

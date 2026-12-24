@@ -1,8 +1,8 @@
 //	AltirraSDL - Virtual touch controls for Android
 //	Handles multi-touch finger tracking, joystick/dpad computation,
 //	button hit testing, and ImGui overlay rendering.
-//	Routes input through ATInputManager (joystick/fire) and GTIA
-//	(console switches) — same paths as physical gamepads.
+//	Routes gameplay through ATInputManager and dispatches the top bar
+//	to the computer's console switches or the 5200 controller keypad.
 
 #include <stdafx.h>
 #include <cfloat>
@@ -18,6 +18,7 @@
 #include "netplay/netplay_glue.h"
 #include "netplay/netplay_input.h"
 #include "ui_fonts.h"
+#include "ui_virtual_keyboard.h"
 #include "ui/emotes/emote_picker.h"
 #include "ui/emotes/emote_netplay.h"
 
@@ -42,10 +43,7 @@ static void HapticPulse(int ms) {
 	ATAndroid_Vibrate(ms);
 }
 
-// True iff the current hardware is an Atari 5200, which has two
-// joystick buttons.  All other hardware (400/800/XL/XE) has a single
-// trigger, so we hide Fire B to declutter the UI.
-static bool FireBEnabled() {
+static bool Is5200() {
 	return g_sim.GetHardwareMode() == kATHardwareMode_5200;
 }
 
@@ -94,17 +92,33 @@ static Uint64 s_autoFireNextFlip = 0;     // SDL_GetTicks() time of the next pha
 // but slow enough that every pulse spans several frames at 50/60 Hz.
 static const Uint64 kAutoFireHalfPeriodMs = 50;
 
-// Console button tracking (START/SELECT/OPTION/WARP each track independently)
+// Keep each position's label and input together. The same row geometry
+// represents the computer's console switches or the 5200's keypad keys.
+struct TouchConsoleButton {
+	ATTouchRect ATTouchLayout::* mpRect;
+	const char *mpComputerLabel;
+	const char *mp5200Label;
+	uint8 mConsoleSwitch;
+	uint32 m5200Trigger;
+};
+
+static constexpr TouchConsoleButton kConsoleButtons[] {
+	{ &ATTouchLayout::btnStart, "START", "START",
+		0x01, kATInputTrigger_5200_Start },
+	{ &ATTouchLayout::btnSelect, "SELECT", "PAUSE",
+		0x02, kATInputTrigger_5200_Pause },
+	{ &ATTouchLayout::btnOption, "OPTION", "RESET",
+		0x04, kATInputTrigger_5200_Reset },
+	{ &ATTouchLayout::btnWarp, ">>", ">>", 0, 0 }
+};
+
+static const TouchConsoleButton *s_consoleButton = nullptr;
 static SDL_FingerID s_consoleFinger = 0;
-static bool s_consoleActive = false;
-static bool s_startHeld = false;
-static bool s_selectHeld = false;
-static bool s_optionHeld = false;
-static bool s_warpHeld = false;
+static bool s_consoleButtonUses5200 = false;
 
 // Console-key row visibility (embedder hook — see touch_controls.h).
-// When false the START/SELECT/OPTION/>> buttons are neither drawn nor
-// hit-tested; the hamburger menu button is unaffected.  Default on so
+// When false the console and fast-forward buttons are neither drawn nor
+// hit-tested. The hamburger menu button is unaffected.  Default on so
 // nothing changes unless an embedder asks.
 static bool s_consoleKeysVisible = true;
 
@@ -174,18 +188,14 @@ static void ApplyDirectionMask(uint8 newMask, uint8 oldMask, bool is5200) {
 	};
 	for (const auto &d : kDirs) {
 		const uint32 code = is5200 ? d.povCode : d.stickCode;
-		bool wasDown = (oldMask & d.bit) != 0;
-		bool isDown  = (newMask & d.bit) != 0;
-		if (isDown && !wasDown)
-			s_pInputManager->OnButtonDown(0, code);
-		else if (!isDown && wasDown)
-			s_pInputManager->OnButtonUp(0, code);
+		if ((newMask ^ oldMask) & d.bit)
+			s_pInputManager->OnVirtualButtonChanged(code, (newMask & d.bit) != 0);
 	}
 }
 
 static void UpdateEffectiveJoystick() {
 	const uint8 newMask = (s_joyDirMask | s_extJoyDirMask) & 0x0F;
-	const bool is5200 = g_sim.GetHardwareMode() == kATHardwareMode_5200;
+	const bool is5200 = Is5200();
 	const bool hardwareChanged = is5200 != s_effectiveJoyUses5200Codes;
 	if (hardwareChanged) {
 		// A hardware switch can happen while a finger or embedder direction
@@ -207,7 +217,7 @@ static void UpdateEffectiveJoystick() {
 		// not replay already-held input codes. Cycle fire so the new mapping
 		// receives the held state too.
 		if (s_pInputManager)
-			s_pInputManager->OnButtonUp(0, kATInputCode_JoyButton0);
+			s_pInputManager->OnVirtualButtonChanged(kATInputCode_JoyButton0, false);
 		s_effectiveFireAHeld = false;
 	}
 
@@ -234,12 +244,8 @@ static void UpdateEffectiveJoystick() {
 	}
 
 	if (fireA != s_effectiveFireAHeld) {
-		if (s_pInputManager) {
-			if (fireA)
-				s_pInputManager->OnButtonDown(0, kATInputCode_JoyButton0);
-			else
-				s_pInputManager->OnButtonUp(0, kATInputCode_JoyButton0);
-		}
+		if (s_pInputManager)
+			s_pInputManager->OnVirtualButtonChanged(kATInputCode_JoyButton0, fireA);
 		s_effectiveFireAHeld = fireA;
 	}
 }
@@ -259,11 +265,31 @@ void ATTouchControls_SetExternalJoystick(uint8 dirMask, bool trigger) {
 // Console switch helpers
 // -------------------------------------------------------------------------
 
-static void SetConsoleSwitch(uint8 bit, bool down) {
-	// Route through netplay when a session is live so the peer sees the
-	// edge; otherwise drive GTIA directly.  RouteConsoleSwitch handles
-	// both cases and is a no-op-redirect to GTIA in the WASM build.
-	ATNetplayInput::RouteConsoleSwitch(s_pGTIA, bit, down);
+static void SetConsoleButton(bool down) {
+	if (!s_consoleButton->mConsoleSwitch) {
+		ATUISetTurboPulse(down);
+	} else if (s_consoleButtonUses5200) {
+		ATUISet5200Key(g_sim, s_consoleButton->m5200Trigger, down, true);
+	} else {
+		ATNetplayInput::RouteConsoleSwitch(s_pGTIA,
+			s_consoleButton->mConsoleSwitch, down);
+	}
+}
+
+static void ReleaseConsoleButton() {
+	if (s_consoleButton) {
+		SetConsoleButton(false);
+		s_consoleButton = nullptr;
+	}
+}
+
+static void SetFireB(bool down) {
+	if (s_fireBHeld != down) {
+		if (s_pInputManager)
+			s_pInputManager->OnVirtualButtonChanged(kATInputCode_JoyButton0 + 1,
+				down);
+		s_fireBHeld = down;
+	}
 }
 
 // -------------------------------------------------------------------------
@@ -292,18 +318,10 @@ void ATTouchControls_ReleaseAll() {
 	// Release fire buttons
 	if (s_fireAHeld)
 		s_fireAHeld = false;
-	if (s_fireBHeld && s_pInputManager) {
-		s_pInputManager->OnButtonUp(0, kATInputCode_JoyButton0 + 1);
-		s_fireBHeld = false;
-	}
+	SetFireB(false);
 	s_fireActive = false;
 
-	// Release console switches
-	if (s_startHeld)  { SetConsoleSwitch(0x01, false); s_startHeld = false; }
-	if (s_selectHeld) { SetConsoleSwitch(0x02, false); s_selectHeld = false; }
-	if (s_optionHeld) { SetConsoleSwitch(0x04, false); s_optionHeld = false; }
-	if (s_warpHeld)   { ATUISetTurboPulse(false); s_warpHeld = false; }
-	s_consoleActive = false;
+	ReleaseConsoleButton();
 
 	// Release external (embedder) joystick + trigger
 	if (s_extJoyDirMask)
@@ -319,6 +337,15 @@ void ATTouchControls_ReleaseAll() {
 }
 
 void ATTouchControls_Tick() {
+	const bool is5200 = Is5200();
+	if (s_consoleButton && s_consoleButton->mConsoleSwitch
+		&& s_consoleButtonUses5200 != is5200)
+		ReleaseConsoleButton();
+	if (!is5200 && s_fireBHeld) {
+		SetFireB(false);
+		s_fireActive = false;
+	}
+
 	// Also detects hardware-mode changes while a direction or fire button
 	// is held, independently of touch movement and autofire.
 	UpdateEffectiveJoystick();
@@ -331,13 +358,8 @@ void ATTouchControls_SetConsoleKeysVisible(bool visible) {
 		return;
 	s_consoleKeysVisible = visible;
 
-	if (!visible) {
-		if (s_startHeld)  { SetConsoleSwitch(0x01, false); s_startHeld = false; }
-		if (s_selectHeld) { SetConsoleSwitch(0x02, false); s_selectHeld = false; }
-		if (s_optionHeld) { SetConsoleSwitch(0x04, false); s_optionHeld = false; }
-		if (s_warpHeld)   { ATUISetTurboPulse(false); s_warpHeld = false; }
-		s_consoleActive = false;
-	}
+	if (!visible)
+		ReleaseConsoleButton();
 }
 
 bool ATTouchControls_GetConsoleKeysVisible() {
@@ -364,7 +386,7 @@ bool ATTouchControls_IsActive() {
 }
 
 bool ATTouchControls_IsTopBarActive() {
-	return s_consoleActive || s_menuFingerActive || s_menuMouseActive;
+	return s_consoleButton || s_menuFingerActive || s_menuMouseActive;
 }
 
 // -------------------------------------------------------------------------
@@ -401,7 +423,7 @@ static uint8 ComputeDirectionMask4(float dx, float dy, float deadZone) {
 
 static bool IsFireZone(const ATTouchLayout &layout, float px, float py) {
 	return layout.btnFireA.Contains(px, py)
-		|| (FireBEnabled() && layout.btnFireB.Contains(px, py))
+		|| (Is5200() && layout.btnFireB.Contains(px, py))
 		|| layout.fireZone.Contains(px / layout.screenW, py / layout.screenH);
 }
 
@@ -522,38 +544,19 @@ bool ATTouchControls_HandleEvent(const SDL_Event &ev, const ATTouchLayout &layou
 			return false;
 
 		// --- CONSOLE KEYS (top bar) ---
-		if (s_consoleKeysVisible && topBarPx.Contains(px, py) && !s_consoleActive) {
-			// Only claim the finger if it actually hits a console button
-			if (layout.btnStart.Contains(px, py)) {
+		if (s_consoleKeysVisible && topBarPx.Contains(px, py)
+			&& !s_consoleButton) {
+			for (const auto& button : kConsoleButtons) {
+				if (!(layout.*button.mpRect).Contains(px, py))
+					continue;
+
 				s_consoleFinger = fid;
-				s_consoleActive = true;
-				s_startHeld = true;
-				SetConsoleSwitch(0x01, true);
-				HapticPulse(10);
-				return true;
-			} else if (layout.btnSelect.Contains(px, py)) {
-				s_consoleFinger = fid;
-				s_consoleActive = true;
-				s_selectHeld = true;
-				SetConsoleSwitch(0x02, true);
-				HapticPulse(10);
-				return true;
-			} else if (layout.btnOption.Contains(px, py)) {
-				s_consoleFinger = fid;
-				s_consoleActive = true;
-				s_optionHeld = true;
-				SetConsoleSwitch(0x04, true);
-				HapticPulse(10);
-				return true;
-			} else if (layout.btnWarp.Contains(px, py)) {
-				s_consoleFinger = fid;
-				s_consoleActive = true;
-				s_warpHeld = true;
-				ATUISetTurboPulse(true);
+				s_consoleButton = &button;
+				s_consoleButtonUses5200 = Is5200();
+				SetConsoleButton(true);
 				HapticPulse(10);
 				return true;
 			}
-			// Touch in top bar but not on any button — don't consume
 		}
 
 		// --- JOYSTICK ZONE (left side) ---
@@ -592,13 +595,7 @@ bool ATTouchControls_HandleEvent(const SDL_Event &ev, const ATTouchLayout &layou
 			s_fireFinger = fid;
 			s_fireActive = true;
 
-			const bool fireBEnabled = FireBEnabled();
-
-			if (fireBEnabled && layout.btnFireB.Contains(px, py)) {
-				s_fireBHeld = true;
-				if (s_pInputManager)
-					s_pInputManager->OnButtonDown(0, kATInputCode_JoyButton0 + 1);
-			}
+			SetFireB(Is5200() && layout.btnFireB.Contains(px, py));
 			// If finger lands between buttons (or Fire B is disabled),
 			// default to Fire A for the whole zone.
 			s_fireAHeld = !s_fireBHeld;
@@ -647,7 +644,7 @@ bool ATTouchControls_HandleEvent(const SDL_Event &ev, const ATTouchLayout &layou
 
 		// Fire finger motion — allow sliding between fire A and fire B
 		if (s_fireActive && fid == s_fireFinger) {
-			const bool fireBEnabled = FireBEnabled();
+			const bool fireBEnabled = Is5200();
 			bool nowB = fireBEnabled && layout.btnFireB.Contains(px, py);
 			bool nowA = !nowB && IsFireZone(layout, px, py);
 
@@ -659,13 +656,7 @@ bool ATTouchControls_HandleEvent(const SDL_Event &ev, const ATTouchLayout &layou
 				UpdateEffectiveJoystick();
 			}
 
-			if (nowB && !s_fireBHeld) {
-				s_fireBHeld = true;
-				if (s_pInputManager) s_pInputManager->OnButtonDown(0, kATInputCode_JoyButton0 + 1);
-			} else if (!nowB && s_fireBHeld) {
-				s_fireBHeld = false;
-				if (s_pInputManager) s_pInputManager->OnButtonUp(0, kATInputCode_JoyButton0 + 1);
-			}
+			SetFireB(nowB);
 			return true;
 		}
 
@@ -687,10 +678,7 @@ bool ATTouchControls_HandleEvent(const SDL_Event &ev, const ATTouchLayout &layou
 				s_fireAHeld = false;
 				UpdateEffectiveJoystick();
 			}
-			if (s_fireBHeld && s_pInputManager) {
-				s_pInputManager->OnButtonUp(0, kATInputCode_JoyButton0 + 1);
-				s_fireBHeld = false;
-			}
+			SetFireB(false);
 			s_fireActive = false;
 			return true;
 		}
@@ -709,12 +697,8 @@ bool ATTouchControls_HandleEvent(const SDL_Event &ev, const ATTouchLayout &layou
 		}
 
 		// --- CONSOLE KEY RELEASE ---
-		if (s_consoleActive && fid == s_consoleFinger) {
-			if (s_startHeld)  { SetConsoleSwitch(0x01, false); s_startHeld = false; }
-			if (s_selectHeld) { SetConsoleSwitch(0x02, false); s_selectHeld = false; }
-			if (s_optionHeld) { SetConsoleSwitch(0x04, false); s_optionHeld = false; }
-			if (s_warpHeld)   { ATUISetTurboPulse(false); s_warpHeld = false; }
-			s_consoleActive = false;
+		if (s_consoleButton && fid == s_consoleFinger) {
+			ReleaseConsoleButton();
 			return true;
 		}
 
@@ -893,16 +877,12 @@ void ATTouchControls_Render(const ATTouchLayout &layout, const ATTouchLayoutConf
 	const float labelSize = (layout.btnStart.y1 - layout.btnStart.y0) * 0.32f;
 
 	if (showControls && s_consoleKeysVisible) {
-		// --- Console keys ---
-		DrawButton(dl, layout.btnStart, "START", labelSize,
-			btnConsole, textColor, s_startHeld);
-		DrawButton(dl, layout.btnSelect, "SELECT", labelSize,
-			btnConsole, textColor, s_selectHeld);
-		DrawButton(dl, layout.btnOption, "OPTION", labelSize,
-			btnConsole, textColor, s_optionHeld);
-		// Warp/fast-forward — same action as F1 on desktop.
-		DrawButton(dl, layout.btnWarp, ">>", labelSize,
-			btnConsole, textColor, s_warpHeld);
+		const bool is5200 = Is5200();
+		for (const auto& button : kConsoleButtons) {
+			DrawButton(dl, layout.*button.mpRect,
+				is5200 ? button.mp5200Label : button.mpComputerLabel,
+				labelSize, btnConsole, textColor, s_consoleButton == &button);
+		}
 	}
 
 	if (showMenu) {
@@ -956,10 +936,9 @@ void ATTouchControls_Render(const ATTouchLayout &layout, const ATTouchLayoutConf
 		return;
 
 	// --- Fire buttons ---
-	// On a 5200 the single-label "A" is unused but we still only have
-	// one primary button.  Label as "FIRE" in 8-bit mode (single button)
-	// to make it unambiguous.
-	const bool fireBEnabled = FireBEnabled();
+	// The 5200 has two fire buttons. The computer's single button is
+	// labeled "FIRE".
+	const bool fireBEnabled = Is5200();
 	DrawButton(dl, layout.btnFireA,
 		fireBEnabled ? "A" : "FIRE", labelSize,
 		btnFireA, textColor, s_fireAHeld);

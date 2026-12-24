@@ -87,6 +87,8 @@
 #include "../../romdata/kernel_rom.h"
 #include "../../romdata/kernelxl_rom.h"
 #include "../../romdata/nokernel_rom.h"
+#include "../../romdata/superkernel_rom.h"
+#include "../../romdata/nocartridge_rom.h"
 #include "../../romdata/atbasic_rom.h"
 
 // Embedded PCM audio samples for stock sounds
@@ -142,6 +144,8 @@ namespace {
 		{ IDR_KERNEL,   EmbeddedKind::Kernel, kernel_rom,   kernel_rom_len   },
 		{ IDR_KERNELXL, EmbeddedKind::Kernel, kernelxl_rom, kernelxl_rom_len },
 		{ IDR_NOKERNEL, EmbeddedKind::Kernel, nokernel_rom, nokernel_rom_len },
+		{ IDR_5200KERNEL, EmbeddedKind::Kernel, superkernel_rom, superkernel_rom_len },
+		{ IDR_NOCARTRIDGE, EmbeddedKind::Kernel, nocartridge_rom, nocartridge_rom_len },
 		{ IDR_BASIC,    EmbeddedKind::Kernel, atbasic_rom,  atbasic_rom_len  },
 		{ IDR_850RELOCATOR, EmbeddedKind::Kernel, rs232relocator_rom, rs232relocator_rom_len },
 		{ IDR_850HANDLER, EmbeddedKind::Kernel, rs232handler_rom, rs232handler_rom_len },

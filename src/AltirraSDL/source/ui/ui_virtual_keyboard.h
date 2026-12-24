@@ -7,6 +7,7 @@
 #include <cstdint>
 
 class ATSimulator;
+class ATInputManager;
 struct ATUIState;
 union SDL_Event;
 
@@ -23,7 +24,14 @@ enum ATOSKPlacement {
 #endif
 };
 
+void ATUIVirtualKeyboard_Init5200(ATInputManager& input);
+void ATUIVirtualKeyboard_UpdateHardwareMode(ATSimulator& sim);
 void ATUIVirtualKeyboard_Shutdown();
+
+// Route keypad keys to controller port 1 through the normal 5200 input
+// matrix. The touch bar and the keypad have independent hold states.
+void ATUISet5200Key(ATSimulator& sim, uint32_t trigger, bool down,
+	bool fromTouchBar = false);
 
 #ifdef __ANDROID__
 // Sync the Android presentation and consume its queued input on the emulator

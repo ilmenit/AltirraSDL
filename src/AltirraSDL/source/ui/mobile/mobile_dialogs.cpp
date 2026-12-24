@@ -89,6 +89,8 @@ MobileDialogChoice RenderMobileDialogChoices(const ATUIConfirmOptions &options,
 	bool allowBack) {
 	const float buttonH = dp(48.0f);
 	const bool appearing = ImGui::IsWindowAppearing();
+	if (appearing && (ImGui::GetIO().BackendFlags & ImGuiBackendFlags_HasGamepad))
+		ImGui::SetNavCursorVisible(true);
 	const bool canCancel = options.cancelLabel != nullptr;
 	auto choice = MobileDialogChoice::None;
 	if (ImGui::BeginChild("##message", ImVec2(0, -buttonH - ImGui::GetStyle().ItemSpacing.y),

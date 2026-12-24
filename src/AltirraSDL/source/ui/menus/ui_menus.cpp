@@ -757,7 +757,8 @@ static void RenderInputMenu(ATSimulator &sim, ATUIState &state) {
 
 	ImGui::Separator();
 
-	if (ImGui::MenuItem("Virtual Keyboard",
+	if (ImGui::MenuItem(sim.GetHardwareMode() == kATHardwareMode_5200
+		? "5200 Keypad" : "Virtual Keyboard",
 		ATUIGetShortcutStringForCommand("Input.VirtualKeyboard"),
 		state.showVirtualKeyboard))
 		state.showVirtualKeyboard = !state.showVirtualKeyboard;

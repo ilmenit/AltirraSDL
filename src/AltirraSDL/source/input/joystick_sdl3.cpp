@@ -172,10 +172,11 @@ private:
 	void OpenDevice(SDL_JoystickID id);
 	void OpenGamepad(SDL_JoystickID id);
 	void OpenRawJoystick(SDL_JoystickID id);
+	void DisconnectController(ATControllerSDL3 *ctrl);
 	void LogEnumerationStartup();
 	ATControllerSDL3 *FindController(SDL_JoystickID id);
 
-	void PollController(ATControllerSDL3& ctrl, bool& activity);
+	void PollController(ATControllerSDL3& ctrl, bool& activity, bool uiOwnsInput);
 	void ReadGamepadState(ATControllerSDL3& ctrl,
 		uint32& buttonStates, uint32& axisButtonStates,
 		sint32 axisVals[6], sint32 deadVals[6]);
@@ -279,16 +280,33 @@ void ATJoystickManagerSDL3Impl::LogEnumerationStartup() {
 	SDL_free(ids);
 }
 
-void ATJoystickManagerSDL3Impl::Shutdown() {
-	for (auto *ctrl : mControllers) {
-		if (ctrl->mUnit >= 0 && mpInputManager)
-			mpInputManager->UnregisterInputUnit(ctrl->mUnit);
-		if (ctrl->mpGamepad)
-			SDL_CloseGamepad(ctrl->mpGamepad);
-		if (ctrl->mpJoystick)
-			SDL_CloseJoystick(ctrl->mpJoystick);
-		delete ctrl;
+void ATJoystickManagerSDL3Impl::DisconnectController(ATControllerSDL3 *ctrl) {
+	if (ctrl->mUnit >= 0 && mpInputManager) {
+		// SDL can remove the device before we poll its neutral state. Clear
+		// this unit's inputs explicitly, including digital axes, so a held
+		// direction or trigger does not outlive the controller.
+		for (uint32 code = kATInputCode_JoyStick1Left;
+			code <= kATInputCode_JoyPOVDown; ++code)
+			mpInputManager->OnButtonUp(ctrl->mUnit, code);
+		for (int i = 0; i < kNumMappedButtons; ++i)
+			mpInputManager->OnButtonUp(ctrl->mUnit, kATInputCode_JoyButton0 + i);
+		for (size_t i = 0; i < std::size(ctrl->mLastAxisVals); ++i) {
+			if (ctrl->mLastAxisVals[i])
+				mpInputManager->OnAxisInput(ctrl->mUnit,
+					kATInputCode_JoyHoriz1 + (int)i, 0, 0);
+		}
+		mpInputManager->UnregisterInputUnit(ctrl->mUnit);
 	}
+	if (ctrl->mpGamepad)
+		SDL_CloseGamepad(ctrl->mpGamepad);
+	if (ctrl->mpJoystick)
+		SDL_CloseJoystick(ctrl->mpJoystick);
+	delete ctrl;
+}
+
+void ATJoystickManagerSDL3Impl::Shutdown() {
+	for (auto *ctrl : mControllers)
+		DisconnectController(ctrl);
 	mControllers.clear();
 	mpInputManager = nullptr;
 }
@@ -368,13 +386,7 @@ void ATJoystickManagerSDL3Impl::RescanForDevices() {
 			ctrl->mUnit, (unsigned)ctrl->mInstanceID,
 			ctrl->mbIsGamepad ? "gamepad" : "raw joystick");
 
-		if (ctrl->mUnit >= 0 && mpInputManager)
-			mpInputManager->UnregisterInputUnit(ctrl->mUnit);
-		if (ctrl->mpGamepad)
-			SDL_CloseGamepad(ctrl->mpGamepad);
-		if (ctrl->mpJoystick)
-			SDL_CloseJoystick(ctrl->mpJoystick);
-		delete ctrl;
+		DisconnectController(ctrl);
 		it = mControllers.erase(it);
 	}
 }
@@ -478,13 +490,7 @@ void ATJoystickManagerSDL3Impl::CloseGamepad(SDL_JoystickID id) {
 			LOG_INFO("Joystick", "Device disconnected: unit %d (%s)",
 				ctrl->mUnit, ctrl->mbIsGamepad ? "gamepad" : "raw joystick");
 
-			if (ctrl->mUnit >= 0 && mpInputManager)
-				mpInputManager->UnregisterInputUnit(ctrl->mUnit);
-			if (ctrl->mpGamepad)
-				SDL_CloseGamepad(ctrl->mpGamepad);
-			if (ctrl->mpJoystick)
-				SDL_CloseJoystick(ctrl->mpJoystick);
-			delete ctrl;
+			DisconnectController(ctrl);
 			mControllers.erase(it);
 			return;
 		}
@@ -510,8 +516,9 @@ IATJoystickManager::PollResult ATJoystickManagerSDL3Impl::Poll() {
 	if (mbCaptureMode || mbBindingCapture || mControllers.empty())
 		return kPollResult_NoControllers;
 
-	if (ATDisplayRecovery::Active() || ATDisplayAdvisor::Active()
-		|| (ATUIIsGamingMode() && ATMobileGamepad_IsUIOwning())) {
+	const bool uiOwnsInput = ATDisplayRecovery::Active() || ATDisplayAdvisor::Active()
+		|| (ATUIIsGamingMode() && ATMobileGamepad_IsUIOwning());
+	if (uiOwnsInput && !mpInputManager->Is5200Mode()) {
 		for (auto *ctrl : mControllers) {
 			if (ctrl->mUnit < 0)
 				continue;
@@ -539,7 +546,7 @@ IATJoystickManager::PollResult ATJoystickManagerSDL3Impl::Poll() {
 
 	bool activity = false;
 	for (auto *ctrl : mControllers)
-		PollController(*ctrl, activity);
+		PollController(*ctrl, activity, uiOwnsInput);
 
 	if (activity && mOnActivity)
 		mOnActivity();
@@ -547,7 +554,9 @@ IATJoystickManager::PollResult ATJoystickManagerSDL3Impl::Poll() {
 	return activity ? kPollResult_OK : kPollResult_NoActivity;
 }
 
-void ATJoystickManagerSDL3Impl::PollController(ATControllerSDL3& ctrl, bool& activity) {
+void ATJoystickManagerSDL3Impl::PollController(ATControllerSDL3& ctrl, bool& activity,
+	bool uiOwnsInput)
+{
 	if (ctrl.mUnit < 0)
 		return;
 	if (ctrl.mbIsGamepad && !ctrl.mpGamepad)
@@ -577,35 +586,35 @@ void ATJoystickManagerSDL3Impl::PollController(ATControllerSDL3& ctrl, bool& act
 		ctrl.mbBindingReleasePending = false;
 	}
 
-	if (ATUIIsGamingMode() && ctrl.mbIsGamepad) {
-		// Gaming Mode reserves B/X/Y and shoulder/system buttons for UI
-		// actions. Keep them out of the default "face buttons = fire"
-		// preset so they do not leak into the emulated joystick.
-		const uint32 reservedButtons =
-			(1u << 1) |	// B / cancel
-			(1u << 2) |	// X / UI reserve
-			(1u << 3) |	// Y / virtual keyboard
-			(1u << 4) |	// LB / hamburger
-			(1u << 5) |	// RB / pause
-			(1u << 6) |	// Back / Atari SELECT through direct switch path
-			(1u << 7);	// Start / Atari START through direct switch path
+	const bool gamingMode = ATUIIsGamingMode();
+	const bool is5200 = mpInputManager->Is5200Mode();
+	const bool vkbOwnsGamepad = ctrl.mbIsGamepad && (gamingMode || is5200)
+		&& g_uiState.showVirtualKeyboard && !ATUIVirtualKeyboard_IsOnSecondaryDisplay();
+	if (uiOwnsInput || vkbOwnsGamepad) {
+		// Send release deltas even when a menu opened while a key was
+		// held. Updating only the cache would strand a 5200 keypad key.
+		buttonStates = 0;
+		axisButtonStates = 0;
+		memset(axisVals, 0, sizeof(axisVals));
+		memset(deadVals, 0, sizeof(deadVals));
+	} else if (ctrl.mbIsGamepad && (gamingMode || is5200)) {
+		if (gamingMode && (axisButtonStates & ((1u << 5) | (1u << 11))))
+			buttonStates |= (1u << 0);	// L2/R2 also act as joystick fire
 
-		const bool vkbVisible = g_uiState.showVirtualKeyboard
-			&& !ATUIVirtualKeyboard_IsOnSecondaryDisplay();
-		if (vkbVisible) {
-			// The virtual keyboard owns gamepad navigation while visible.
-			// Clear the polled gameplay state so D-pad/left-stick/A used
-			// to move and press OSK keys do not also move/fire in-game.
-			buttonStates = 0;
-			axisButtonStates = 0;
-			memset(axisVals, 0, sizeof(axisVals));
-			memset(deadVals, 0, sizeof(deadVals));
-		} else {
-			if (axisButtonStates & ((1u << 5) | (1u << 11)))
-				buttonStates |= (1u << 0);	// L2/R2 also act as joystick fire
-
-			buttonStates &= ~reservedButtons;
+		// X opens the 5200 keypad. Preserve the stock pad mappings
+		// for B (top fire), Y (Pause), Back (Reset) and Start.
+		uint32 reservedButtons = 1u << 2;
+		if (gamingMode) {
+			reservedButtons |= (1u << 4) | (1u << 5);	// LB/RB UI
+			if (!is5200) {
+				// Computer Gaming Mode uses B/Y for the keyboard UI
+				// and routes Back/Start directly to the console switches.
+				reservedButtons |= (1u << 1) | (1u << 3)
+					| (1u << 6) | (1u << 7);
+			}
 		}
+
+		buttonStates &= ~reservedButtons;
 	}
 
 	// --- Report changes to ATInputManager ---

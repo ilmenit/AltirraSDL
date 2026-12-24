@@ -209,10 +209,10 @@ public class AltirraActivity extends SDLActivity {
     }
 
     // Called by the emulator thread when keyboard placement or modifiers change.
-    public void setSecondaryKeyboard(boolean visible, int modifiers) {
+    public void setSecondaryKeyboard(boolean visible, int modifiers, boolean is5200) {
         runOnUiThread(() -> {
             if (secondaryKeyboard != null && !isDestroyed()) {
-                secondaryKeyboard.update(visible, modifiers);
+                secondaryKeyboard.update(visible, modifiers, is5200);
             }
         });
     }

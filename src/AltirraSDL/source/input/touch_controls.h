@@ -1,6 +1,6 @@
 //	AltirraSDL - Virtual touch controls for Android
 //	Renders joystick/d-pad, fire buttons, and console keys as ImGui overlay.
-//	Routes touch input to ATInputManager and GTIA console switches.
+//	Routes touch input to the emulated controller and console switches.
 
 #pragma once
 
@@ -67,7 +67,7 @@ void ATTouchControls_SetHapticEnabled(bool enabled);
 // ATTouchControls_ReleaseAll() clears it too.
 void ATTouchControls_SetExternalJoystick(uint8 dirMask, bool trigger);
 
-// Show/hide the console-key row (START/SELECT/OPTION/>>) independently
+// Show/hide the console or 5200 keypad keys and fast-forward independently
 // of the rest of the touch controls.  Embedder hook (e.g. a JS shell
 // that auto-hides the row after a few seconds of inactivity, or shows
 // START only while a game is at its titlescreen).  The hamburger menu

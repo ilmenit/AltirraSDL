@@ -36,4 +36,8 @@ void NormalizeMapNames(ATInputManager& im);
 // them.  An explicitly saved empty value means "None" and is never seeded.
 void SeedDefaultsIfNoSelection();
 
+// Re-evaluate the menu/boot defaults after a profile or hardware change.
+void InvalidateHardwareDefaults();
+void UpdateHardwareDefaults();
+
 } // namespace ATInputSelection
