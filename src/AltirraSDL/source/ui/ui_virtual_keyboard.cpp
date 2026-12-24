@@ -120,10 +120,9 @@ static bool s_shiftSticky = false;
 static bool s_controlHeld = false;
 static bool s_controlSticky = false;
 
-// Track which console switches are held by the virtual keyboard
-static bool s_consoleStartHeld = false;
-static bool s_consoleSelectHeld = false;
-static bool s_consoleOptionHeld = false;
+// Two input sources can hold the same START or SELECT switch at once.
+static uint8_t s_keyboardConsoleSwitches = 0;
+static uint8_t s_gamepadConsoleSwitches = 0;
 
 // Mobile keyboard presentation state. Controller navigation is handled here
 // rather than by ImGui: gamepad events are intercepted before ImGui receives
@@ -244,13 +243,21 @@ static uint8_t GetConsoleBit(uint8_t scanCode) {
 	}
 }
 
-static bool* GetConsoleHeldFlag(uint8_t scanCode) {
-	switch (scanCode) {
-		case 0x48: return &s_consoleStartHeld;
-		case 0x49: return &s_consoleSelectHeld;
-		case 0x4A: return &s_consoleOptionHeld;
-		default:   return nullptr;
-	}
+static void SetHeldConsoleSwitches(ATSimulator& sim, uint8_t& held,
+	uint8_t bits, bool down)
+{
+	const uint8_t previous = s_keyboardConsoleSwitches | s_gamepadConsoleSwitches;
+	held = down ? held | bits : held & ~bits;
+	const uint8_t current = s_keyboardConsoleSwitches | s_gamepadConsoleSwitches;
+	const uint8_t changed = previous ^ current;
+	if (changed)
+		ATNetplayInput::RouteConsoleSwitch(&sim.GetGTIA(), changed, down);
+}
+
+void ATUIVirtualKeyboard_SetGamepadConsoleSwitch(ATSimulator& sim,
+	uint8_t bits, bool down)
+{
+	SetHeldConsoleSwitches(sim, s_gamepadConsoleSwitches, bits, down);
 }
 
 // ---------------------------------------------------------------------------
@@ -326,16 +333,10 @@ static void PressKey(ATSimulator &sim, int index) {
 
 	const ATOSKKeyDef &key = kOSKKeys[index];
 	ATPokeyEmulator &pokey = sim.GetPokey();
-	ATGTIAEmulator &gtia = sim.GetGTIA();
 
 	if (key.flags & kOSKFlag_Console) {
-		uint8_t bit = GetConsoleBit(key.scanCode);
-		// Route through netplay so the peer sees the same console-switch
-		// edge on the same lockstep frame; falls through to GTIA when
-		// no session is live.
-		ATNetplayInput::RouteConsoleSwitch(&gtia, bit, true);
-		bool *flag = GetConsoleHeldFlag(key.scanCode);
-		if (flag) *flag = true;
+		SetHeldConsoleSwitches(sim, s_keyboardConsoleSwitches,
+			GetConsoleBit(key.scanCode), true);
 	} else if (key.flags & kOSKFlag_Break) {
 		// Hardware Break has no lockstep encoding; silenced in-session
 		// so peers don't diverge on a one-sided POKEY break event.
@@ -377,13 +378,10 @@ static void ReleaseKey(ATSimulator &sim, int index) {
 
 	const ATOSKKeyDef &key = kOSKKeys[index];
 	ATPokeyEmulator &pokey = sim.GetPokey();
-	ATGTIAEmulator &gtia = sim.GetGTIA();
 
 	if (key.flags & kOSKFlag_Console) {
-		uint8_t bit = GetConsoleBit(key.scanCode);
-		ATNetplayInput::RouteConsoleSwitch(&gtia, bit, false);
-		bool *flag = GetConsoleHeldFlag(key.scanCode);
-		if (flag) *flag = false;
+		SetHeldConsoleSwitches(sim, s_keyboardConsoleSwitches,
+			GetConsoleBit(key.scanCode), false);
 	} else if (key.flags & kOSKFlag_Break) {
 		// No release action
 	} else if (key.flags & kOSKFlag_Reset) {
@@ -420,7 +418,6 @@ void ATUIVirtualKeyboard_ReleaseAll(ATSimulator &sim) {
 	}
 
 	ATPokeyEmulator &pokey = sim.GetPokey();
-	ATGTIAEmulator &gtia = sim.GetGTIA();
 
 	// Clear both modifier axes through the same netplay-aware route used to
 	// acquire them. Directly clearing POKEY here left the replicated modifier
@@ -433,9 +430,8 @@ void ATUIVirtualKeyboard_ReleaseAll(ATSimulator &sim) {
 	s_controlSticky = false;
 	if (hadModifier)
 		ApplyModifierState(pokey);
-	if (s_consoleStartHeld)  { ATNetplayInput::RouteConsoleSwitch(&gtia, 0x01, false); s_consoleStartHeld = false; }
-	if (s_consoleSelectHeld) { ATNetplayInput::RouteConsoleSwitch(&gtia, 0x02, false); s_consoleSelectHeld = false; }
-	if (s_consoleOptionHeld) { ATNetplayInput::RouteConsoleSwitch(&gtia, 0x04, false); s_consoleOptionHeld = false; }
+	SetHeldConsoleSwitches(sim, s_keyboardConsoleSwitches,
+		s_keyboardConsoleSwitches, false);
 
 	// Turn off native text input mode when keyboard is dismissed.
 	// SDL_StopTextInput hides the Android soft keyboard.  On desktop
@@ -741,11 +737,9 @@ static bool IsModifierActive(int index) {
 		if (key.scanCode == 0x41)
 			return IsControlActive();
 	}
-	// Console keys show as held while their switch is active
-	if (key.flags & kOSKFlag_Console) {
-		bool *flag = GetConsoleHeldFlag(key.scanCode);
-		return flag && *flag;
-	}
+	// Console keys show as held while their switch is active.
+	if (key.flags & kOSKFlag_Console)
+		return (s_keyboardConsoleSwitches & GetConsoleBit(key.scanCode)) != 0;
 	return false;
 }
 

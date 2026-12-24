@@ -728,8 +728,13 @@ static void HandleEvents() {
 					if (!g_uiState.showVirtualKeyboard)
 						ATUIVirtualKeyboard_ReleaseAll(g_sim);
 					else {
-						if (ATInputManager *im = g_sim.GetInputManager())
-							im->ReleaseButtons(kATInputCode_JoyClass, 0xFFFF);
+#ifdef __ANDROID__
+						// The joystick poll will release controls if the
+						// keyboard falls back to the game display.
+						if (g_uiState.oskPlacement != kOSKPlacement_SecondScreen)
+#endif
+							if (ATInputManager *im = g_sim.GetInputManager())
+								im->ReleaseButtons(kATInputCode_JoyClass, 0xFFFF);
 						ATTouchControls_ReleaseAll();  // hide touch controls cleanly
 					}
 					continue;

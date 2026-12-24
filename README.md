@@ -124,7 +124,9 @@ toggled on desktop.
   secondary presentation display while the controller plays the game.
   The keyboard returns to the game display if Android cannot use a
   second display. In Desktop Mode the setting is under
-  **Input → Keyboard Placement → Second Screen**.
+  **Input → Keyboard Placement → Second Screen**. If the AYN Thor
+  redirects its controller when you touch the lower panel, set the
+  handheld's focus mode to **Top Screen** in the AYN quick menu.
 - **First-run firmware setup wizard** that walks new users through
   picking an OS/BASIC/game ROM once, instead of diving straight into
   the full Configure System dialog.

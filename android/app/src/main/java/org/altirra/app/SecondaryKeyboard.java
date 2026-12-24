@@ -24,6 +24,7 @@ import android.widget.TextView;
 final class SecondaryKeyboard implements DisplayManager.DisplayListener {
     private final AltirraActivity activity;
     private final DisplayManager displays;
+    private final Handler uiHandler = new Handler(Looper.getMainLooper());
     private KeyboardPresentation presentation;
     private boolean resumed;
     private boolean requested;
@@ -41,7 +42,7 @@ final class SecondaryKeyboard implements DisplayManager.DisplayListener {
 
     void resume() {
         resumed = true;
-        displays.registerDisplayListener(this, new Handler(Looper.getMainLooper()));
+        displays.registerDisplayListener(this, uiHandler);
         refresh();
     }
 
@@ -140,6 +141,15 @@ final class SecondaryKeyboard implements DisplayManager.DisplayListener {
 
         KeyboardPresentation(Context context, Display display) {
             super(context, display, android.R.style.Theme_Material_NoActionBar);
+        }
+
+        @Override
+        public void onDisplayChanged() {
+            // Android 7–11 may cancel this dialog after this callback returns.
+            // Recheck after the framework has finished handling the change.
+            if (Build.VERSION.SDK_INT < 31) {
+                uiHandler.post(SecondaryKeyboard.this::refresh);
+            }
         }
 
         @Override
@@ -243,6 +253,7 @@ final class SecondaryKeyboard implements DisplayManager.DisplayListener {
             private final int keyPage;
             private final int index;
             private boolean held;
+            private final Runnable releaseClick = () -> setHeld(false);
 
             AtariKey(int keyPage, int index) {
                 super(KeyboardPresentation.this.getContext());
@@ -263,6 +274,7 @@ final class SecondaryKeyboard implements DisplayManager.DisplayListener {
             public boolean onTouchEvent(MotionEvent event) {
                 switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
+                        removeCallbacks(releaseClick);
                         setHeld(true);
                         break;
                     case MotionEvent.ACTION_UP:
@@ -280,14 +292,17 @@ final class SecondaryKeyboard implements DisplayManager.DisplayListener {
             public boolean performClick() {
                 super.performClick();
                 if (!held) {
+                    // An accessibility click has no hold duration. Keep the
+                    // key down long enough for the Atari to sample it.
                     setHeld(true);
-                    setHeld(false);
+                    postDelayed(releaseClick, 80);
                 }
                 return true;
             }
 
             @Override
             protected void onDetachedFromWindow() {
+                removeCallbacks(releaseClick);
                 setHeld(false);
                 super.onDetachedFromWindow();
             }

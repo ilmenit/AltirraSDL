@@ -810,7 +810,7 @@ void RenderSettings(ATSimulator &sim, ATUIState &uiState,
 		}
 		if (secondScreen)
 			ATTouchMutedText("Open the Atari keyboard from the game menu. "
-				"It uses the game screen if Android has no second display.");
+				"It uses the game screen if Android cannot use a second display.");
 #endif
 
 		// Show on-screen touch controls (joystick, fire, console keys)

@@ -8,29 +8,15 @@
 #include "ui_mobile.h"
 #include "simulator.h"
 #include "inputmanager.h"
-#include "netplay/netplay_input.h"
+#include "ui_virtual_keyboard.h"
 #include "mobile_gamepad.h"
 #include "mobile_internal.h"
 
 namespace {
 	bool s_inited      = false;
 	bool s_uiOwning    = false;
-	bool s_startHeld   = false;
-	bool s_selectHeld  = false;
 	bool s_l1Consumed  = false;
 	bool s_r1Consumed  = false;
-
-	void SetConsoleSwitch(ATSimulator& sim, uint8 bit, bool down) {
-		ATNetplayInput::RouteConsoleSwitch(&sim.GetGTIA(), bit, down);
-	}
-
-	void SetHeldConsoleSwitch(ATSimulator& sim, uint8 bit, bool down, bool& held) {
-		if (held == down)
-			return;
-
-		held = down;
-		SetConsoleSwitch(sim, bit, down);
-	}
 
 	void TogglePause(ATSimulator& sim) {
 		if (sim.IsPaused())
@@ -85,12 +71,12 @@ bool ATMobileGamepad_HandleEvent(const SDL_Event &ev,
 	const bool down = ev.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
 
 	if (btn == SDL_GAMEPAD_BUTTON_START) {
-		SetHeldConsoleSwitch(sim, 0x01, down, s_startHeld);
+		ATUIVirtualKeyboard_SetGamepadConsoleSwitch(sim, 0x01, down);
 		return true;
 	}
 
 	if (btn == SDL_GAMEPAD_BUTTON_BACK) {
-		SetHeldConsoleSwitch(sim, 0x02, down, s_selectHeld);
+		ATUIVirtualKeyboard_SetGamepadConsoleSwitch(sim, 0x02, down);
 		return true;
 	}
 
@@ -134,10 +120,7 @@ bool ATMobileGamepad_HandleEvent(const SDL_Event &ev,
 }
 
 void ATMobileGamepad_ReleaseAll(ATSimulator &sim) {
-	if (s_startHeld)
-		SetHeldConsoleSwitch(sim, 0x01, false, s_startHeld);
-	if (s_selectHeld)
-		SetHeldConsoleSwitch(sim, 0x02, false, s_selectHeld);
+	ATUIVirtualKeyboard_SetGamepadConsoleSwitch(sim, 0x01 | 0x02, false);
 	s_l1Consumed = false;
 	s_r1Consumed = false;
 }

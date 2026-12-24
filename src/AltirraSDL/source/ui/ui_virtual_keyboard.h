@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include <cstdint>
+
 class ATSimulator;
 struct ATUIState;
 union SDL_Event;
@@ -43,6 +45,10 @@ bool ATUIVirtualKeyboard_HandleEvent(const SDL_Event &ev, ATSimulator &sim, bool
 
 // Release all held keys and console switches (call on focus loss, pause, menu open).
 void ATUIVirtualKeyboard_ReleaseAll(ATSimulator &sim);
+
+// Combine the Atari keyboard and Gaming Mode gamepad console switch holds.
+void ATUIVirtualKeyboard_SetGamepadConsoleSwitch(ATSimulator& sim,
+	uint8_t bits, bool down);
 
 // Returns the pixel insets the keyboard panel needs from the emulator viewport.
 // outBottom and outRight are set based on current placement mode.
