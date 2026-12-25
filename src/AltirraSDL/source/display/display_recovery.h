@@ -5,6 +5,7 @@
 namespace ATDisplayRecovery {
 // Main-thread only. These calls never replace live graphics resources.
 void Begin(ATDisplayBackendPreference& preference, bool explicitOverride, bool gaming);
+bool PreferOpenGL(ATDisplayBackendPreference preference);
 void BeforeWindow();
 void AfterWindow(bool created);
 void Created(DisplayBackendType actual);

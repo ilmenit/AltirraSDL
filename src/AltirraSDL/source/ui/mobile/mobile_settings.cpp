@@ -26,6 +26,7 @@
 #endif
 #include "ui_mobile.h"
 #include "ui_main.h"
+#include "app/frame_timing.h"
 #include "touch_controls.h"
 #include "touch_widgets.h"
 #include "simulator.h"
@@ -1148,9 +1149,13 @@ void RenderSettings(ATSimulator &sim, ATUIState &uiState,
 				ATDisplayBackendPreferenceLoad();
 			int rendererIndex = (int)preference;
 			static const char *renderers[] = {
-				"SDL GPU", "OpenGL", "Compatible"
+				"SDL GPU", "OpenGL", "Compatible", "Auto"
 			};
-			if (ATTouchSegmented("Renderer", &rendererIndex, renderers, 3)) {
+			static const char *compact[] = { "GPU", "GL", "SDL", "Auto" };
+			const bool narrow = ImGui::GetContentRegionAvail().x
+				< (ImGui::CalcTextSize("Compatible").x + ImGui::GetFontSize()) * 4;
+			if (ATTouchSegmented("Renderer", &rendererIndex,
+				narrow ? compact : renderers, IM_ARRAYSIZE(renderers))) {
 				ATDisplayBackendPreferenceSave(
 					(ATDisplayBackendPreference)rendererIndex);
 			}
@@ -1158,8 +1163,8 @@ void RenderSettings(ATSimulator &sim, ATUIState &uiState,
 			IDisplayBackend *activeBackend = ATUIGetDisplayBackend();
 			char rendererStatus[160];
 			snprintf(rendererStatus, sizeof rendererStatus,
-				"Active: %s. Changes apply after restart. SDL GPU falls "
-				"back to OpenGL when unavailable.",
+				"Active: %s. Changes apply after restart. Auto checks GPU "
+				"and OpenGL before using SDL compatibility mode.",
 				activeBackend
 					? ATDisplayBackendTypeName(activeBackend->GetType())
 					: "Unknown");
@@ -1310,7 +1315,7 @@ void RenderSettings(ATSimulator &sim, ATUIState &uiState,
 
 		// --- Sub-page: Performance (bundled preset) ---
 		if (s_settingsPage == ATMobileSettingsPage::Performance) {
-		ATTouchSection("Performance Preset");
+		ATTouchSection("Visual preset");
 
 		ATTouchMutedText(
 			"Choose a preset that bundles visual effects and the "
@@ -1340,6 +1345,8 @@ void RenderSettings(ATSimulator &sim, ATUIState &uiState,
 				ImGui::PopStyleColor();
 			}
 		}
+
+		ATUIRenderFrameTiming(uiState, true);
 		} // end Performance page
 
 		// --- Sub-page: Firmware (extracted to mobile_settings_firmware.cpp) ---

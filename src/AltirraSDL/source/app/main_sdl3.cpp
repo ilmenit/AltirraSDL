@@ -172,6 +172,10 @@ extern "C" bool ATWasmBrokerIsActive();
 #include "logging.h"
 #include <at/atcore/logging.h>
 #include "app_internal.h"
+#include "frame_delay.h"
+#include "frame_timing.h"
+#include "presentation_skip.h"
+#include "run_ahead.h"
 #include "macos_menubar.h"
 
 #ifdef __ANDROID__
@@ -235,6 +239,7 @@ bool ATIsAppSuspendedSDL3() {
 // MACLEAK DEBUG: true only between PrepareFrame consuming a new emulator
 // frame and the next RenderAndPresent upload decision. See MAC_OS_LEAK_DEBUG.md.
 static bool g_macLeakNewFrame = false;
+uint64_t g_skippedPresentations = 0;
 ATUIState g_uiState;
 
 static bool ATParsePacingMode(const char *value, ATPacingMode& out) {
@@ -1590,7 +1595,12 @@ static void OpenAndroidGameShortcut() {
 }
 #endif
 
-static void RenderAndPresent() {
+struct PresentTiming {
+	Uint64 start = 0;
+	Uint64 end = 0;
+};
+
+static void RenderAndPresent(PresentTiming *timing = nullptr) {
 	// Lifecycle guard: on Android the EGL surface is destroyed while the
 	// app is backgrounded, and any GL/SDL_Renderer call against it will
 	// crash.  On desktop, a minimized window hits the same path harmlessly.
@@ -1700,8 +1710,10 @@ static void RenderAndPresent() {
 		accessibilityFocused, accessibilityX, accessibilityY, accessibilityW, accessibilityH);
 
 	if (ATMacLeakDebugShouldPresent()) {
-		const Uint64 presentStart = observeAdvisor ? SDL_GetTicksNS() : 0;
+		const Uint64 presentStart = (observeAdvisor || timing) ? SDL_GetTicksNS() : 0;
 		g_pBackend->Present();
+		if (timing && g_pBackend->IsPresentationHealthy())
+			*timing = {presentStart, SDL_GetTicksNS()};
 		if (g_pBackend->IsPresentationHealthy()) {
 			if (presentingStartupGame) {
 				FinishStartupGameHandoff();
@@ -2092,12 +2104,9 @@ int main(int argc, char *argv[]) {
 	const int kDefaultWidth = 1280;
 	const int kDefaultHeight = 720;
 
-	// Backend selection policy:
-	//   1. Prefer SDL_GPU (Metal on macOS, Vulkan or another native GPU API
-	//      where supported) on native systems.
-	//   2. Fall back to OpenGL/OpenGL ES if SDL_GPU or its required shader
-	//      format is unavailable.
-	//   3. SDL_Renderer remains the final compatibility fallback.
+	// Auto keeps the native GPU path first except on BSD, where the GL
+	// stack may work even when Vulkan initializes but cannot present.
+	// Both routes retain the SDL_Renderer compatibility fallback.
 	// The stored preference can be overridden with --renderer or the
 	// ALTIRRA_DISPLAY_BACKEND diagnostic environment variable. Capability
 	// queries gate built-in screen effects so a fallback session simply hides
@@ -2106,7 +2115,7 @@ int main(int argc, char *argv[]) {
 	bool useGPU = false;
 	bool useGL = false;
 	DisplayBackendSDLGPU *gpuBackend = nullptr;
-	SDL_GLContext glContext = nullptr;
+	DisplayBackendGL *glBackend = nullptr;
 	GLProfile glProfile = GLProfile::Desktop33;
 	ATDisplayBackendPreference backendPreference =
 		ATDisplayBackendPreferenceLoad();
@@ -2130,7 +2139,7 @@ int main(int argc, char *argv[]) {
 				ATDisplayBackendPreferenceName(parsed));
 		} else {
 			LOG_ERROR("Main", "Invalid --renderer value '%s'; expected "
-				"sdlgpu, opengl, or sdlrenderer", argv[i + 1]);
+				"auto, sdlgpu, opengl, or sdlrenderer", argv[i + 1]);
 		}
 		break;
 	}
@@ -2169,8 +2178,10 @@ int main(int argc, char *argv[]) {
 	ATDisplayRecovery::Begin(backendPreference,
 		commandLineRenderer || environmentRenderer, gamingStartup);
 
-	const bool tryGPU =
-		backendPreference == ATDisplayBackendPreference::SDLGPU;
+#ifndef __EMSCRIPTEN__
+	const bool automatic = backendPreference == ATDisplayBackendPreference::Auto;
+	const bool glFirst = automatic && ATDisplayRecovery::PreferOpenGL(backendPreference);
+#endif
 	const bool tryGL =
 		backendPreference != ATDisplayBackendPreference::SDLRenderer;
 	auto createGraphicsWindow = [](SDL_WindowFlags flags) {
@@ -2182,32 +2193,36 @@ int main(int argc, char *argv[]) {
 	};
 
 #if !defined(__EMSCRIPTEN__)
-	if (tryGPU)
+	auto tryGPU = [&]() {
 		g_pWindow = createGraphicsWindow(
 			SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
-	if (g_pWindow) {
+		if (!g_pWindow)
+			return;
+
 		LOG_INFO("GraphicsRecovery", "Creating SDL_GPU renderer");
-		// Passing a null device asks SDL to create and own the platform's
-		// preferred GPU device (Metal on Apple platforms, Vulkan on Linux
-		// and supported Android devices).
 		g_pRenderer = DisplayBackendSDLGPU::CreateRenderer(g_pWindow);
 		if (g_pRenderer) {
 			gpuBackend = DisplayBackendSDLGPU::Create(g_pWindow, g_pRenderer);
+			if (gpuBackend && automatic && !gpuBackend->ProbeDisplayShader()) {
+				LOG_ERROR("Main", "SDL_GPU display probe failed: %s", SDL_GetError());
+				delete gpuBackend;
+				gpuBackend = nullptr;
+			}
 			if (gpuBackend) {
 				useGPU = true;
 				SDL_SetRenderVSync(g_pRenderer, 0);
-			} else {
-				SDL_DestroyRenderer(g_pRenderer);
-				g_pRenderer = nullptr;
+				return;
 			}
+			SDL_DestroyRenderer(g_pRenderer);
+			g_pRenderer = nullptr;
 		} else {
 			LOG_ERROR("Main", "SDL_GPU renderer creation failed: %s", SDL_GetError());
 		}
-	}
-	if (!useGPU && g_pWindow) {
 		SDL_DestroyWindow(g_pWindow);
 		g_pWindow = nullptr;
-	}
+	};
+	if ((automatic && !glFirst) || backendPreference == ATDisplayBackendPreference::SDLGPU)
+		tryGPU();
 #endif
 
 	// Pick the preferred GL profile per platform.  Only ONE profile is
@@ -2234,26 +2249,37 @@ int main(int argc, char *argv[]) {
 			SDL_WINDOW_RESIZABLE | SDL_WINDOW_OPENGL);
 	if (!useGPU && tryGL && g_pWindow) {
 		LOG_INFO("GraphicsRecovery", "Creating GL context");
-		glContext = SDL_GL_CreateContext(g_pWindow);
-		if (glContext) {
-			SDL_GL_MakeCurrent(g_pWindow, glContext);
-			// GLLoadFunctions stores the active profile internally; all
-			// downstream code (shader compile and texture upload)
-			// reads it via GLGetActiveProfile().
-			if (GLLoadFunctions(glProfile)) {
+		SDL_GLContext glContext = SDL_GL_CreateContext(g_pWindow);
+		if (glContext && SDL_GL_MakeCurrent(g_pWindow, glContext)
+			&& GLLoadFunctions(glProfile))
+		{
+			// GL function availability doesn't guarantee that the driver's
+			// shader compiler can link our basic display program.
+			glBackend = new DisplayBackendGL(g_pWindow, glContext);
+			if (glBackend->IsReady()) {
 				useGL = true;
 				LOG_INFO("Main", "%s context created successfully",
 					glProfile == GLProfile::ES30
 						? "OpenGL ES 3.0" : "OpenGL 3.3 Core");
 			} else {
-				LOG_ERROR("Main", "GL function loading failed, falling back to SDL_Renderer");
-				SDL_GL_DestroyContext(glContext);
-				glContext = nullptr;
+				LOG_ERROR("Main", "OpenGL display shader initialization failed");
+				delete glBackend; // owns the context
+				glBackend = nullptr;
 			}
 		} else {
-			LOG_ERROR("Main", "GL context creation failed: %s", SDL_GetError());
+			LOG_ERROR("Main", "GL initialization failed: %s", SDL_GetError());
+			if (glContext)
+				SDL_GL_DestroyContext(glContext);
+		}
+		if (!useGL) {
+			SDL_DestroyWindow(g_pWindow);
+			g_pWindow = nullptr;
 		}
 	}
+#ifndef __EMSCRIPTEN__
+	if (glFirst && !useGL)
+		tryGPU();
+#endif
 
 	// If GL failed, recreate window without OPENGL flag for SDL_Renderer.
 	// SDL_Renderer is a true safety net: it picks the platform's best
@@ -2317,23 +2343,21 @@ int main(int argc, char *argv[]) {
 	ATRestoreWindowPlacement(g_pWindow);
 
 	// Create the display backend.
-	if (useGPU) {
-		g_pBackend = gpuBackend;
-		// The GPU backend is created before saved window placement is restored
-		// so initialization can still fall back to OpenGL. Refresh its output
+	if (useGPU || useGL) {
+		if (useGPU)
+			g_pBackend = gpuBackend;
+		else {
+			g_pBackend = glBackend;
+			SDL_GL_SetSwapInterval(0);
+		}
+		// Both backends are created before saved window placement is restored
+		// so initialization can still try another backend. Refresh output
 		// geometry now; relying only on a queued resize event leaves the first
 		// frames with the default 1280x720 scale on Retina/HiDPI displays.
 		int pixelW = 0;
 		int pixelH = 0;
 		SDL_GetWindowSizeInPixels(g_pWindow, &pixelW, &pixelH);
 		g_pBackend->OnResize(pixelW, pixelH);
-	} else if (useGL) {
-		g_pBackend = new DisplayBackendGL(g_pWindow, glContext);
-		// VSync swap interval is managed dynamically by the main loop based
-		// on g_desiredSwapInterval (set by UpdatePacerRate).  Start with
-		// interval 0; the first UpdatePacerRate call will set the correct
-		// value before any frame is presented.
-		SDL_GL_SetSwapInterval(0);
 	} else
 	{
 		LOG_INFO("GraphicsRecovery", "Creating compatibility renderer");
@@ -2854,27 +2878,19 @@ int main(int argc, char *argv[]) {
 	ATOptionsSave();
 
 	// =========================================================================
+	// Choosing a UI alone is an ordinary first launch. Keep explicit
+	// media and configuration launches free of setup prompts.
+	const bool setupAllowed = argc <= 1 || (argc == 3
+		&& !SDL_strcasecmp(argv[1], "--ui-mode")
+		&& (!SDL_strcasecmp(argv[2], "gaming") || !SDL_strcasecmp(argv[2], "desktop")));
+
 	// First-run silent defaults (WASM deep-link + Mobile Android)
 	// =========================================================================
 	//
-	// Two surfaces never see a wizard but still benefit from sensible
-	// defaults:
-	//
-	//   1. WASM deep-link / embed visitors — `Wiz_Open` is gated by
-	//      !cmdLineHadAnything (the deeplink JS pushes --hardware /
-	//      --run / --memsize / etc., so cmdLineHadAnything=true and the
-	//      wizard is suppressed).  Without this block, every Lobby
-	//      Play Solo / Play Together / third-party embed visitor lands
-	//      on a stock 800 XL with no VBXE/Covox/Stereo POKEY/1088 K
-	//      RAM — most modern Atari demos can't render correctly there.
-	//
-	//   2. Mobile Android first run — `Wiz_Open` is wrapped in
-	//      `#ifndef __ANDROID__` so it's never called on Android.  The
-	//      mobile FirstRunWizard's silent applyDefaults() in
-	//      mobile_about_wizard.cpp was meant to cover this, but that
-	//      lambda is dead code: ui_mobile.cpp:649 short-circuits
-	//      because main's first-run gate below sets ShownSetupWizard=1
-	//      before the first frame renders.
+	// Web deep links need usable defaults without an intervening wizard.
+	// Android needs the same baseline before incoming media is handled.
+	// A normal first launch on Android also offers the short setup below,
+	// after native launch intents and shortcuts have been checked.
 	//
 	// Both surfaces resolve here.  We pre-scan argv for `--experience`
 	// and `--addons` (defaults: convenient + on; matches what the
@@ -2922,13 +2938,11 @@ int main(int argc, char *argv[]) {
 		const bool addonsOn = !isFalsy(addonsChoice);
 		const bool authentic = (strcasecmp(expChoice, "authentic") == 0);
 
-		// `wizard-will-fire` mirrors the gate in the existing first-run
-		// branch further below — only the bare-URL Desktop path opens
-		// a wizard.  Android skips Wiz_Open via the #ifndef there.
-		const bool cmdLineHadAnything = (argc > 1);
+		// Android needs its disk and hardware defaults before processing
+		// launch intents, even if the short wizard opens afterwards.
 #  if defined(__EMSCRIPTEN__)
 		const bool brokerActive = ATWasmBrokerIsActive();
-		const bool wizardWillFire = !cmdLineHadAnything && !brokerActive;
+		const bool wizardWillFire = setupAllowed && !brokerActive;
 #  else  // __ANDROID__
 		const bool brokerActive = false;
 		const bool wizardWillFire = false;
@@ -2964,16 +2978,10 @@ int main(int argc, char *argv[]) {
 			}
 #  endif
 
-			// Mark the mobile FirstRunWizard "done" too — without this,
-			// a Gaming-Mode user who deep-linked to the page would see
-			// the shortened FirstRunWizard pop up on the very first
-			// frame (covering the running game), even though the
-			// silent-apply already gave them sensible defaults.  The
-			// shortened wizard's two action buttons mark the same
-			// flag, so this just signals "first-run handled" without
-			// requiring a UI step.
+#  if defined(__EMSCRIPTEN__)
 			extern void SetFirstRunComplete();
 			SetFirstRunComplete();
+#  endif
 
 			SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
 				"Altirra: first-run silent defaults applied "
@@ -2981,18 +2989,13 @@ int main(int argc, char *argv[]) {
 				authentic ? "authentic" : "convenient",
 				addonsOn ? "on" : "off");
 
-			// Surface the same data as a non-blocking toast on the
-			// first frame the main loop ticks.  Visitors who came in
-			// via a WASM deeplink or Android first-run never saw a
-			// wizard Finish page, so without this they have no way
-			// to discover what was applied without diving into the
-			// About dialog.  The toast auto-dismisses after a few
-			// seconds; users who want a permanent audit can open
-			// Settings > About > Current configuration.
+#  if defined(__EMSCRIPTEN__)
+			// Deep links bypass the wizard's summary.
 			char summary[256];
 			Wiz_FormatConfigSummaryLine(g_sim, summary, sizeof(summary));
 			ATTouchPushFeedback("Defaults applied", summary,
 				ATTouchToastSeverity::Info);
+#  endif
 		} else if (registryHadAnything) {
 			// Returning user — they have persisted settings from a
 			// previous run.  Even if Mobile/FirstRunComplete was never
@@ -3068,7 +3071,6 @@ int main(int argc, char *argv[]) {
 		if (!key.getBool("ShownSetupWizard")) {
 			key.setBool("ShownSetupWizard", true);
 
-			bool cmdLineHadAnything = (argc > 1);
 
 #if defined(__EMSCRIPTEN__)
 			// Broker mode (M3): the page broker has already taken the
@@ -3083,40 +3085,19 @@ int main(int argc, char *argv[]) {
 			constexpr bool brokerActive = false;
 #endif
 
-			if (!cmdLineHadAnything && !registryHadAnything
-			    && !brokerActive) {
-#ifndef __ANDROID__
-				// Bare-URL first-run wizard.  Gated by UI mode:
-				//
-				//   Desktop Mode → Wiz_Open opens the multi-page
-				//                  Desktop wizard (Welcome → Interface
-				//                  → Game Library → Appearance →
-				//                  Firmware → System → Experience →
-				//                  Hardware add-ons → Joystick → Done).
-				//
-				//   Gaming Mode  → Wiz_Open is SKIPPED.  Instead,
-				//                  ui_mobile.cpp's first-run gate (the
-				//                  branch around line 645 that checks
-				//                  !IsFirstRunComplete()) sets
-				//                  currentScreen=FirstRunWizard, and
-				//                  RenderFirstRunWizard in
-				//                  mobile_about_wizard.cpp draws the
-				//                  shortened single-screen wizard
-				//                  (Experience radio + Add-ons toggle +
-				//                  Select-Firmware-Folder / Skip /
-				//                  More-options links).  The shortened
-				//                  wizard's "More options..." link
-				//                  calls Wiz_Open itself for users who
-				//                  want the full multi-page flow.
-				//
-				// Without this UI-mode gate, every Gaming-Mode bare-URL
-				// visitor would land on the 11-page mobile wizard
-				// instead of the shortened one.
-				if (!ATUIIsGamingMode()) {
-					extern void Wiz_Open(ATUIState &);
-					Wiz_Open(g_uiState);
-				}
-#endif
+			const bool offerSetup = setupAllowed && !registryHadAnything
+				&& !brokerActive && !explicitLaunch && !nightlyRestart;
+			if (offerSetup && ATUIIsGamingMode()) {
+				// The initial GameBrowser screen would otherwise suppress
+				// the short wizard until the user booted their first game.
+				g_mobileState.currentScreen = ATMobileUIScreen::FirstRunWizard;
+			} else if (offerSetup) {
+				extern void Wiz_Open(ATUIState &);
+				Wiz_Open(g_uiState);
+			} else if (ATUIIsGamingMode() && ATMobileUI_IsFirstRun()) {
+				// Never interrupt a direct launch with setup on the first frame.
+				extern void SetFirstRunComplete();
+				SetFirstRunComplete();
 			}
 		}
 	}
@@ -3396,8 +3377,15 @@ int main(int argc, char *argv[]) {
 		// Transfer one request at a time to the regular boot handler.
 #ifdef __ANDROID__
 		if (!g_appSuspended) {
-			if (ATAndroid_TakeMediaIntent())
+			const bool openingMedia = ATAndroid_TakeMediaIntent();
+			if (openingMedia)
 				ATNightlyNoteInteraction();
+			if (g_mobileState.currentScreen == ATMobileUIScreen::FirstRunWizard
+				&& (openingMedia || ATAndroid_HasGameShortcut())) {
+				extern void SetFirstRunComplete();
+				SetFirstRunComplete();
+				g_mobileState.currentScreen = ATMobileUIScreen::GameBrowser;
+			}
 			std::string path;
 			OpenAndroidGameShortcut();
 			if (ATAndroid_PollOpenedMedia(path)) {
@@ -3446,6 +3434,12 @@ int main(int argc, char *argv[]) {
 			return;
 		}
 
+#ifndef __EMSCRIPTEN__
+		// Update even when paused, before starting the next render pass.
+		if (g_pBackend->GetFramesInFlight() && !ATDisplayRecovery::ContextLost()
+			&& !ATTimingOnline())
+			g_pBackend->SetFramesInFlight(g_uiState.framesInFlight);
+#endif
 		const bool mobileFileBrowserOpen = ATUIIsGamingMode()
 			&& (g_mobileState.currentScreen == ATMobileUIScreen::FileBrowser
 				|| g_mobileState.currentScreen == ATMobileUIScreen::GameBrowser);
@@ -3526,12 +3520,16 @@ int main(int argc, char *argv[]) {
 		const int wantInterval = (turbo || g_headless || framePacingDisabled)
 			? 0 : g_desiredSwapInterval;
 		static int s_lastInterval = 0;
+		static bool vsyncActive = false;
 		if (wantInterval != s_lastInterval) {
 			s_lastInterval = wantInterval;
-			if (g_pRenderer)
-				SDL_SetRenderVSync(g_pRenderer, wantInterval);
-			else
-				SDL_GL_SetSwapInterval(wantInterval);
+			const bool applied = g_pRenderer
+				? SDL_SetRenderVSync(g_pRenderer, wantInterval)
+				: SDL_GL_SetSwapInterval(wantInterval);
+			vsyncActive = applied && wantInterval == 1;
+			if (!applied)
+				LOG_INFO("Main", "Could not set VSync interval %d: %s",
+					wantInterval, SDL_GetError());
 		}
 #endif
 #ifndef __EMSCRIPTEN__
@@ -3641,12 +3639,43 @@ int main(int argc, char *argv[]) {
 		// execution budget so input/rendering remain responsive.
 		ATSimulator::AdvanceResult result = ATSimulator::kAdvanceResult_Running;
 		bool hadFrame = false;
+		bool skipPresent = false;
+		static ATPresentationSkip presentation;
+		// Evaluate at completion, never once per Advance() chunk. Keep the
+		// ordinary path for automation, lockstep, non-game UI and capture.
+		auto canOptimize = [&]() {
+			return !turbo && !framePacingDisabled && !ATTimingOnline()
+#ifdef ALTIRRA_BRIDGE_ENABLED
+				&& !ATBridge::IsEnabled() && !ATBridge::IsAutomationGateActive()
+#endif
+				&& g_sim.IsRunning() && ATUIGetSpeedModifier() == 0
+				&& !ATUIGetSlowMotion() && !ATUIDebuggerIsOpen()
+				&& !ATUIIsRecording() && !ATSDLGetActiveVideoOutput()
+				&& !ATDisplayRecovery::Active() && !ATDisplayRecovery::ContextLost()
+				&& !ATDisplayAdvisor::Active() && !g_waitForStartup
+				&& g_startupGameHandoff == StartupGameHandoff::None
+				&& !ATUIIsDialogVisible(g_uiState) && !ATUIIsMenuOpen()
+				&& !ATUIWantCaptureKeyboard() && !ATUIIsConfirmDialogActive()
+				&& !ATNightlyOwnsInput()
+				&& (!ATUIIsGamingMode() || (g_mobileState.currentScreen
+					== ATMobileUIScreen::None && !ATMobileUI_HasDialog()));
+		};
+		auto skipFrame = [&]() {
+			const int mode = g_uiState.presentationSkip && canOptimize()
+				? g_uiState.presentationSkip : 0;
+			const bool omit = presentation.ShouldSkip(mode, mode ? SDL_GetTicksNS() : 0,
+				g_pacer.targetSecsPerFrame);
+			if (omit)
+				++g_skippedPresentations;
+			return omit;
+		};
 #ifdef __EMSCRIPTEN__
 		UpdatePacerRate();
 		s_browserFrameScheduler.BeginTick(SDL_GetTicksNS() * 1e-9,
 			g_pacer.targetSecsPerFrame, turbo);
 		const uint64_t advStartNS = SDL_GetTicksNS();
 		constexpr uint64_t tickBudgetNS = 14000000;
+		const uint64_t workStart = advStartNS;
 		while (s_browserFrameScheduler.IsFrameDue()) {
 			if (SDL_GetTicksNS() - advStartNS >= tickBudgetNS) {
 				s_browserFrameScheduler.OnBudgetExhausted();
@@ -3670,10 +3699,14 @@ int main(int argc, char *argv[]) {
 			result = g_sim.Advance(browserDrop);
 			const bool completedThisAdvance = g_pDisplay->IsFramePending();
 			if (completedThisAdvance) {
+				const bool omit = skipFrame();
+				skipPresent = (!hadFrame || skipPresent) && omit;
 				hadFrame = true;
-				// Release the pending buffer before producing another frame.
-				// Upload/present the final prepared pixels once per rAF.
-				g_pDisplay->PrepareFrame();
+				// Keep the last visible frame in a browser catch-up tick.
+				if (omit)
+					g_pDisplay->DiscardPendingFrame();
+				else
+					g_pDisplay->PrepareFrame();
 				s_browserFrameScheduler.OnFrameCompleted();
 #ifdef ALTIRRA_NETPLAY_ENABLED
 				ATNetplayGlue::OnFrameAdvanced();
@@ -3688,8 +3721,17 @@ int main(int argc, char *argv[]) {
 				break;
 		}
 #else
+		// Native Advance may return many times during a single frame.
+		// Start at its first chunk, after the previous frame's waits.
+		static uint64_t workStart = 0;
+		if (g_uiState.runAheadFrames && !workStart)
+			workStart = SDL_GetTicksNS();
 		result = g_sim.Advance(dropFrame);
 		hadFrame = g_pDisplay->IsFramePending();
+		if (hadFrame && skipFrame()) {
+			skipPresent = true;
+			g_pDisplay->DiscardPendingFrame();
+		}
 #endif
 		// Drain deferred UI queue steps (custom-device VM commands,
 		// alert dialogs, etc.). Bounded to a handful per tick so a
@@ -3701,6 +3743,38 @@ int main(int argc, char *argv[]) {
 
 		g_macLeakNewFrame = hadFrame || g_pDisplay->IsFramePending();
 		const bool videoReady = g_pDisplay->PrepareFrame();
+		bool measureWork = false;
+		uint64_t predictionNS = 0;
+		if (hadFrame && videoReady && g_uiState.runAheadFrames && !skipPresent
+			// Keep the last gameplay measurement visible while navigating
+			// to settings, including the menu that opens Configure System.
+			&& !ATUIIsMenuOpen() && !ATUIIsDialogVisible(g_uiState)
+			&& !g_uiState.showSystemConfig && (!ATUIIsGamingMode()
+				|| g_mobileState.currentScreen == ATMobileUIScreen::None)) {
+			const auto begin = SDL_GetTicksNS();
+			auto period = (uint64_t)(g_pacer.targetSecsPerFrame * 1e9);
+#ifdef __EMSCRIPTEN__
+			period = std::min(period, tickBudgetNS);
+#endif
+			g_runAheadBudget.Configure(g_uiState.runAheadFrames,
+				g_sim.GetColdStartId(), period);
+			const int depth = g_runAheadBudget.Depth();
+			const bool eligible = !g_uiState.presentationSkip && canOptimize();
+#ifdef __EMSCRIPTEN__
+			// A browser tick may have already spent its budget on normal
+			// frames or stopped partway into a catch-up frame.
+			if (eligible && (s_browserFrameScheduler.IsFrameDue()
+				|| begin - workStart + g_runAheadBudget.PreviewNS() >= tickBudgetNS)) {
+				g_runAheadBudget.Observe(tickBudgetNS, 0);
+			} else
+#endif
+			if (!depth) {
+				measureWork = eligible;
+			} else if (ATSDLRunAhead(*g_pDisplay, eligible, depth)) {
+				predictionNS = SDL_GetTicksNS() - begin;
+				measureWork = true;
+			}
+		}
 		if (g_startupGameHandoff == StartupGameHandoff::AwaitingFrame
 			&& g_macLeakNewFrame && videoReady)
 			g_startupGameHandoff = StartupGameHandoff::FrameReady;
@@ -3747,8 +3821,22 @@ int main(int argc, char *argv[]) {
 			// No-op if no FRAME command is currently active.
 			ATBridge::OnFrameCompleted(g_sim);
 #endif
-			// A frame was uploaded — present it and pace.
-			RenderAndPresent();
+			// Skipping presentation never skips an emulation or audio tick.
+#ifndef __EMSCRIPTEN__
+			const int delayMs = g_uiState.frameDelayMs && vsyncActive
+				&& !g_uiState.presentationSkip && canOptimize()
+				? g_uiState.frameDelayMs : 0;
+#else
+			constexpr int delayMs = 0;
+#endif
+			PresentTiming timing;
+			if (!skipPresent)
+				RenderAndPresent(delayMs || measureWork ? &timing : nullptr);
+			if (measureWork && workStart && timing.start > workStart)
+				g_runAheadBudget.Observe(timing.start - workStart, predictionNS);
+#ifndef __EMSCRIPTEN__
+			workStart = 0;
+#endif
 			didRender = true;
 
 			// Sync pacer rate and audio rate with current speed settings.
@@ -3765,8 +3853,20 @@ int main(int argc, char *argv[]) {
 				if (now > nextSlowFrame + period) nextSlowFrame = now;
 				nextSlowFrame += period;
 				g_pacer.ComputeClockRecovery();
-			} else if (!turbo && !framePacingDisabled)
+			} else if (!turbo && !framePacingDisabled) {
 				g_pacer.WaitForNextFrame();
+				// Wait only for the remaining part of the post-vblank
+				// delay, then sample fresh input at the next HandleEvents.
+				static ATFrameDelay delay;
+				const Uint64 ns = delay.AfterPresent(delayMs,
+					(Uint64)(g_pacer.targetSecsPerFrame * 1e9),
+					timing.start, timing.end);
+				if (ns) {
+					const Uint64 now = SDL_GetTicksNS();
+					if (now < timing.end + ns)
+						SDL_DelayPrecise(timing.end + ns - now);
+				}
+			}
 #endif
 		} else if (result == ATSimulator::kAdvanceResult_WaitingForFrame) {
 			// GTIA is blocked but we had no frame to show.
@@ -3798,9 +3898,10 @@ int main(int argc, char *argv[]) {
 		// we must still present something, otherwise dialogs, file
 		// manager animation, touch controls, and the emulator HUD
 		// all freeze during the "gap" rAFs.
-		if (!didRender) {
+		// Avoid redrawing identical gameplay on high-refresh screens
+		// when reducing display work. Menus and overlays still update.
+		if (!didRender && !(g_uiState.presentationSkip && canOptimize()))
 			RenderAndPresent();
-		}
 #endif
 		(void)didRender;
 		// kAdvanceResult_Running with no frame: loop immediately.

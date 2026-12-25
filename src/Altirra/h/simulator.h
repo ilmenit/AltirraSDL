@@ -496,6 +496,10 @@ public:
 	void CreateSnapshot(IATSerializable **snapshot, IATSerializable **snapInfo,
 		SnapshotThumbnail thumbnail = SnapshotThumbnail::Raw);
 	bool ApplySnapshot(const IATSerializable& snapshot, ATStateLoadContext *context);
+#ifdef AT_SDL3_PORTABLE
+	// Requires the SDL frontend's device and media eligibility checks.
+	const char *PreviewFrames(int count, const vdfunction<void()>& discardIntermediate);
+#endif
 
 	void UpdateFloatingBus();
 	void UpdateXLCartridgeLine();
@@ -584,6 +588,11 @@ private:
 
 	bool mbRunning;
 	bool mbRunSingleCycle = false;
+#ifdef AT_SDL3_PORTABLE
+	bool mbPreviewFrame = false;
+#else
+	static constexpr bool mbPreviewFrame = false;
+#endif
 	bool mbPowered;
 	bool mbPaused;
 	bool mbBreak;

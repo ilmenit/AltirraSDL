@@ -31,6 +31,7 @@
 #include <at/atio/cassetteimage.h>
 #include <vd2/Dita/accel.h>
 #include "ui_main.h"
+#include "app/frame_timing.h"
 #include "ui_fonts.h"
 #include "display_backend.h"
 #include "accel_sdl3.h"
@@ -273,8 +274,10 @@ void Wiz_ApplyHardwareAddons(ATSimulator &sim, bool enable, bool deferReset) {
 	Wiz_FinishApply(sim, deferReset);
 }
 
-void Wiz_SeedHardwareAddonsPage(ATSimulator &sim) {
-	if (g_setupWiz.addonsPageSeeded)
+void Wiz_SeedHardwareAddonsPage(ATSimulator &sim, const ATUIState &state) {
+	// Never silently add devices that suspend the user's run-ahead choice.
+	// Keep any existing expansions and let the user change them below.
+	if (g_setupWiz.addonsPageSeeded || state.runAheadFrames)
 		return;
 
 	// Skip seeding for 5200 — the page is also gated out of the nav
@@ -491,7 +494,8 @@ void Wiz_DrawSummaryRow(const char *label, const char *value, int indent = 0) {
 
 } // namespace
 
-void Wiz_RenderConfigurationSummary(ATSimulator &sim) {
+void Wiz_RenderConfigurationSummary(ATSimulator &sim,
+	const ATUIState *setupState) {
 	const ATHardwareMode hw = sim.GetHardwareMode();
 	const bool is5200 = (hw == kATHardwareMode_5200);
 
@@ -509,6 +513,8 @@ void Wiz_RenderConfigurationSummary(ATSimulator &sim) {
 	// Interface mode
 	Wiz_DrawSummaryRow("Interface mode",
 		ATUIIsGamingMode() ? "Gaming Mode" : "Desktop Mode");
+	if (setupState)
+		Wiz_DrawSummaryRow("Timing preset", ATTimingPresetLabel(*setupState));
 
 	// Hardware
 	Wiz_DrawSummaryRow("Hardware", Wiz_HardwareModeLabel(hw));
@@ -915,6 +921,18 @@ void Wiz_GatherPortMaps(ATInputManager &im, int portIdx,
 		});
 }
 
+void Wiz_CommitSetup() {
+	// As in Gaming Mode settings, leave the current media and fullscreen
+	// state alone. SetFirstRunComplete flushes the registry immediately.
+	try {
+		ATSaveSettings((ATSettingsCategory)(kATSettingsCategory_AllCategories
+			& ~kATSettingsCategory_FullScreen & ~kATSettingsCategory_MountedImages));
+	} catch (...) {
+		// The next suspend or shutdown retries the save.
+	}
+	SetFirstRunComplete();
+}
+
 void Wiz_Finish(ATSimulator &sim, ATUIState &state, SDL_Window *window) {
 	(void)window;
 
@@ -956,17 +974,7 @@ void Wiz_Finish(ATSimulator &sim, ATUIState &state, SDL_Window *window) {
 	// switches to Gaming Mode would re-see the shortened FirstRunWizard
 	// — and any tap on its action buttons would overwrite the settings
 	// they just deliberately picked in the multi-page flow.
-	SetFirstRunComplete();
-
-	// Flush settings to disk so anything that was changed during the
-	// wizard but only stored in the in-memory registry (e.g. mode
-	// preference, options edits) survives a subsequent crash or
-	// process kill.  Each setter has already done its part; this is a
-	// catch-all that's cheap and idempotent.
-	try {
-		extern void ATRegistryFlushToDisk();
-		ATRegistryFlushToDisk();
-	} catch (...) {}
+	Wiz_CommitSetup();
 
 	g_setupWiz.Reset();
 	state.showSetupWizard = false;
@@ -978,7 +986,8 @@ void ATUIRenderSetupWizard(ATSimulator &sim, ATUIState &state, SDL_Window *windo
 	// the path under a mutex.
 	Wiz_PumpAsync();
 
-	ImGui::SetNextWindowSize(ImVec2(620, 480), ImGuiCond_Appearing);
+	ATUIConstrainDialogSize();
+	ImGui::SetNextWindowSize(ATUIFitDialogSize(ImVec2(680, 540)), ImGuiCond_Appearing);
 	ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
 
 	bool open = state.showSetupWizard;
@@ -996,7 +1005,8 @@ void ATUIRenderSetupWizard(ATSimulator &sim, ATUIState &state, SDL_Window *windo
 		return;
 	}
 
-	float sidebarW = 140;
+	ATUIClampDialogPosition();
+	float sidebarW = 160;
 
 	// Left sidebar: step list
 	{
@@ -1010,7 +1020,7 @@ void ATUIRenderSetupWizard(ATSimulator &sim, ATUIState &state, SDL_Window *windo
 			{ 1, 1, "Interface mode", false },
 			{ 3, 3, "Online metadata", false },
 			{ 2, 2, "Game Library", false },
-			{ 5, 5, "Appearance", false },
+			{ 5, 5, "Look and timing", false },
 			{ 6, 6, "Screen Effects", true },
 			{ 10, 19, "Setup firmware", false },
 			{ 20, 29, "Select system", false },
@@ -1021,7 +1031,7 @@ void ATUIRenderSetupWizard(ATSimulator &sim, ATUIState &state, SDL_Window *windo
 		};
 
 		for (auto &step : kSteps) {
-			if (step.desktopOnly && ATUIIsGamingMode())
+			if (step.desktopOnly && Wiz_SkipScreenFXPage())
 				continue;
 			bool active = (g_setupWiz.page >= step.pageMin && g_setupWiz.page <= step.pageMax);
 			if (active) {
@@ -1227,11 +1237,11 @@ void ATUIRenderSetupWizard(ATSimulator &sim, ATUIState &state, SDL_Window *windo
 			break;
 		}
 
-		case 5: { // Appearance — theme and transparency
-			ImGui::TextWrapped(
-				"Choose a visual theme for the user interface. Changes take effect "
-				"immediately so you can preview each option."
-			);
+		case 5: { // SDL extension: shared timing choices alongside appearance.
+			ATUIRenderTimingPreset(state, false);
+			ImGui::TextWrapped("Fine-tune later in Configure System > Speed.");
+			ImGui::Spacing();
+			ImGui::Separator();
 			ImGui::Spacing();
 
 			// Helper: settings.ini lives in user config; flush each
@@ -1484,17 +1494,13 @@ void ATUIRenderSetupWizard(ATSimulator &sim, ATUIState &state, SDL_Window *windo
 		}
 
 		case 32: { // Hardware Add-ons — recommended XL/XE expansions
-			Wiz_SeedHardwareAddonsPage(sim);
+			Wiz_SeedHardwareAddonsPage(sim, state);
 
-			ImGui::TextWrapped(
-				"Many modern Atari demos and games require expanded "
-				"hardware that isn't part of a stock 800XL.  Enable the "
-				"common expansions below for maximum compatibility.\n\n"
-				"All four are non-destructive: original-era software "
-				"that doesn't use them will run identically.  You can "
-				"adjust each expansion later from Configure System > "
-				"Memory and Configure System > Devices."
-			);
+			ImGui::TextWrapped("Some demos and games need these expansions. "
+				"You can change them later in Configure System > Memory or Devices.");
+			if (state.runAheadFrames)
+				ImGui::TextWrapped("For run-ahead, turn off Stereo POKEY, Covox "
+					"and VideoBoard XE.");
 			ImGui::Spacing();
 			ImGui::Separator();
 			ImGui::Spacing();
@@ -1576,7 +1582,7 @@ void ATUIRenderSetupWizard(ATSimulator &sim, ATUIState &state, SDL_Window *windo
 			ImGui::TextUnformatted("Setup is now complete.");
 			ImGui::Spacing();
 			ImGui::SeparatorText("Your configuration");
-			Wiz_RenderConfigurationSummary(sim);
+			Wiz_RenderConfigurationSummary(sim, &state);
 			ImGui::Spacing();
 			ImGui::Separator();
 			ImGui::Spacing();

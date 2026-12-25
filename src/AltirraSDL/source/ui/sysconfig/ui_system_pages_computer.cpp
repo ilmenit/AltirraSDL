@@ -11,6 +11,7 @@
 #include <vd2/system/file.h>
 
 #include "ui_main.h"
+#include "app/frame_timing.h"
 #include "ui_system_internal.h"
 #include "simulator.h"
 #include "mmu.h"
@@ -56,6 +57,7 @@
 #include "logging.h"
 
 extern ATSimulator g_sim;
+extern ATUIState g_uiState;
 extern ATUIManager g_ATUIManager;
 void ATUIUpdateSpeedTiming();
 void ATUIResizeDisplay();
@@ -844,7 +846,7 @@ void RenderSpeedCategory(ATSimulator &sim) {
 	if (ImGui::Checkbox("Run as fast as possible (warp)", &warp))
 		ATUISetTurbo(warp);
 	ImGui::EndDisabled();
-	ImGui::SetItemTooltip(netplayLocksSpeed
+	ImGui::SetItemTooltip("%s", netplayLocksSpeed
 		? "Disabled while Playing Online — both peers must run at 1x."
 		: "Disable the speed limiter and run the emulation as fast as possible.");
 
@@ -860,7 +862,7 @@ void RenderSpeedCategory(ATSimulator &sim) {
 		ATUISetSlowMotion(false);
 		ATUISetSpeedModifier(percent / 100.0f - 1.0f);
 	}
-	ImGui::SetItemTooltip(netplayLocksSpeed
+	ImGui::SetItemTooltip("%s", netplayLocksSpeed
 		? "Disabled while Playing Online — both peers must run at 1x."
 		: "Scale emulation from 1% to 800%. Ctrl+click to enter a percentage.");
 
@@ -889,6 +891,8 @@ void RenderSpeedCategory(ATSimulator &sim) {
 	if (ImGui::Checkbox("Lock speed to display refresh rate", &vsyncAdaptive))
 		ATUISetFrameRateVSyncAdaptive(vsyncAdaptive);
 	ImGui::SetItemTooltip("Lock emulation speed to the display's refresh rate.");
+
+	ATUIRenderFrameTiming(g_uiState, false);
 
 	ImGui::Separator();
 

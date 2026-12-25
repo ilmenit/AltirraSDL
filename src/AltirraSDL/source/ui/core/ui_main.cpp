@@ -2590,7 +2590,7 @@ static void ATUIQuickBarSameLine() {
 	ImGui::SameLine(0.0f, ImGui::GetStyle().ItemSpacing.x * 0.55f);
 }
 
-static bool ATUIQuickBarSuppressedByDialog(const ATUIState& state) {
+bool ATUIIsDialogVisible(const ATUIState& state) {
 	return ATUIIsGuidedJoystickSetupOpen() ||
 		ATUIIsFileDialogPaused() || state.fileDialogPending ||
 		state.showExitConfirm ||
@@ -2638,7 +2638,7 @@ static void RenderDesktopQuickBar(const ATUIState& state) {
 		s_viewPopupOpen = false;
 		return;
 	}
-	if (ATUIQuickBarSuppressedByDialog(state)) {
+	if (ATUIIsDialogVisible(state)) {
 		s_viewPopupOpen = false;
 		return;
 	}

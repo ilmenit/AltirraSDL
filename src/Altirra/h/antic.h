@@ -90,6 +90,26 @@ public:
 	uint32	GetRawFrameCounter() const { return mRawFrame; }
 	uint32	GetPresentedFrameCounter() const { return mPresentedFrame; }
 
+#ifdef AT_SDL3_PORTABLE
+	// These counters normally stay monotonic across save-state loads. A
+	// speculative frame must leave neither CPU cycle offsets nor frame IDs.
+	struct PreviewCounters {
+		uint32 raw, presented, halt, rdy, wsync;
+	};
+
+	PreviewCounters GetPreviewCounters() const {
+		return {mRawFrame, mPresentedFrame, mHALTCycles, mRDYCycleOffset, mWSYNCCycleOffset};
+	}
+
+	void RestorePreviewCounters(const PreviewCounters& c) {
+		mRawFrame = c.raw;
+		mPresentedFrame = c.presented;
+		mHALTCycles = c.halt;
+		mRDYCycleOffset = c.rdy;
+		mWSYNCCycleOffset = c.wsync;
+	}
+#endif
+
 	// Number of scanlines per frame (262 for NTSC/PAL60, 312 for PAL/SECAM/NTSC50).
 	uint32	GetScanlineCount() const { return mScanlineLimit; }
 

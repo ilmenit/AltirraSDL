@@ -129,7 +129,6 @@ bool GLLoadFunctions(GLProfile profile) {
 	GL_LOAD(glBindTexture);
 	GL_LOAD(glActiveTexture);
 	GL_LOAD(glTexImage2D);
-	GL_LOAD(glTexStorage2D);
 	GL_LOAD(glTexSubImage2D);
 	GL_LOAD(glTexParameteri);
 	GL_LOAD(glCreateShader);
@@ -167,10 +166,15 @@ bool GLLoadFunctions(GLProfile profile) {
 
 #undef GL_LOAD
 
-#ifdef __APPLE__
-	// glTexStorage2D is GL 4.2 — not in macOS gl3.h, must proc-load explicitly.
-	glTexStorage2D = (PFN_glTexStorage2D)SDL_GL_GetProcAddress("glTexStorage2D");
-	if (!glTexStorage2D) { LOG_ERROR("GL", "Failed to load: glTexStorage2D"); ok = false; }
+#if !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
+	// Desktop GL 3.3 doesn't guarantee immutable storage. A non-null GLX
+	// entry point alone is insufficient to establish driver support.
+	glTexStorage2D = nullptr;
+	if (profile == GLProfile::ES30
+		|| SDL_GL_ExtensionSupported("GL_ARB_texture_storage"))
+		glTexStorage2D = (PFN_glTexStorage2D)SDL_GL_GetProcAddress("glTexStorage2D");
+	if (!glTexStorage2D)
+		LOG_INFO("GL", "Using mutable texture storage");
 #endif
 
 	return ok;

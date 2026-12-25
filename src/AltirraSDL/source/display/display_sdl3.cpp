@@ -79,18 +79,6 @@ vdrect32 VDVideoDisplaySDL3::GetMonitorRect() {
 void VDVideoDisplaySDL3::PostBuffer(VDVideoDisplayFrame *frame) {
 	if (!frame) return;
 
-	// Capture screen FX from the frame buffer.  GTIA sets mpScreenFX on
-	// the frame during SetFrameProperties() when hardware-accelerated
-	// post-processing is enabled (bloom, scanlines, distortion, etc.).
-	// SetSourcePersistent only handles the immediate/mid-frame path;
-	// normal end-of-frame goes through PostBuffer, so we must capture here.
-	if (frame->mpScreenFX) {
-		mLastScreenFX = *frame->mpScreenFX;
-		mHasScreenFX = true;
-	} else {
-		mHasScreenFX = false;
-	}
-
 	if (mPendingFrame) {
 		if (mPrevFrame)
 			mPrevFrame->Release();
@@ -127,13 +115,15 @@ bool VDVideoDisplaySDL3::PrepareFrame() {
 
 	const VDPixmap& px = mPendingFrame->mPixmap;
 	if (!px.data || !px.w || !px.h) {
-		// Bad frame — move to mPrevFrame so RevokeBuffer can return it.
-		if (mPrevFrame)
-			mPrevFrame->Release();
-		mPrevFrame = mPendingFrame;
-		mPendingFrame = nullptr;
+		DiscardPendingFrame();
 		return mHasFramePixels;
 	}
+
+	// Keep effects paired with the last converted pixels, even if a
+	// later frame in the same browser tick is skipped.
+	mHasScreenFX = mPendingFrame->mpScreenFX != nullptr;
+	if (mHasScreenFX)
+		mLastScreenFX = *mPendingFrame->mpScreenFX;
 
 	mFrameW = px.w;
 	mFrameH = px.h;
@@ -164,14 +154,18 @@ bool VDVideoDisplaySDL3::PrepareFrame() {
 
 	mHasFramePixels = true;
 
-	// Move the consumed frame to mPrevFrame so GTIA can reclaim it via
-	// RevokeBuffer().  GTIA's BeginFrame() calls RevokeBuffer() to get
-	// a reusable frame buffer — if both mPendingFrame and mPrevFrame
-	// are null, RevokeBuffer returns false and the pipeline deadlocks
-	// once mActiveFrames reaches 3.
+	DiscardPendingFrame();
+	return true;
+}
+
+void VDVideoDisplaySDL3::DiscardPendingFrame() {
+	if (!mPendingFrame)
+		return;
+
+	// GTIA reclaims the consumed buffer through RevokeBuffer() on the
+	// next BeginFrame(). Never lose the reference on a skipped frame.
 	if (mPrevFrame)
 		mPrevFrame->Release();
 	mPrevFrame = mPendingFrame;
 	mPendingFrame = nullptr;
-	return true;
 }

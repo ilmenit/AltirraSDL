@@ -1015,8 +1015,8 @@ void ATMobileUI_Render(ATSimulator &sim, ATUIState &uiState,
 	//   ShownSetupWizard          → Desktop multi-page Wiz_Open path
 	//   Mobile/FirstRunComplete   → Gaming-Mode shortened FirstRunWizard
 	//
-	// Deep-link / Android visitors don't need the wizard at all — the
-	// silent first-run apply in main_sdl3.cpp covers their defaults
+	// Explicit media launches skip the wizard. The
+	// startup gate in main_sdl3.cpp covers their defaults
 	// before any frame renders, AND those visitors mark
 	// FirstRunComplete via the silent-apply path so this branch
 	// stays dormant.  See main_sdl3.cpp's first-run silent-defaults

@@ -22,6 +22,7 @@
 
 #include "ui_mobile.h"
 #include "ui_main.h"
+#include "app/frame_timing.h"
 #include "touch_widgets.h"
 #include "simulator.h"
 #include "gtia.h"
@@ -61,7 +62,7 @@ static const char *WizStepLabel(int page) {
 	if (page == 1)                  return "Interface mode";
 	if (page == 3)                  return "Online metadata";
 	if (page == 2)                  return "Game Library";
-	if (page == 5)                  return "Appearance";
+	if (page == 5)                  return "Look and timing";
 	if (page == 6)                  return "Screen Effects";
 	if (page >= 10 && page <= 19)   return "Firmware";
 	if (page >= 20 && page <= 29)   return "System";
@@ -300,11 +301,9 @@ static void WizMobile_OnlineMetadata() {
 			"Download on demand is selected. Choose Next to confirm.");
 }
 
-static void WizMobile_Appearance() {
-	ImGui::TextWrapped(
-		"Customize the look of Gaming Mode.  Changes apply immediately "
-		"and are saved to disk so a process kill won't lose them.");
-	ImGui::Dummy(ImVec2(0, dp(8.0f)));
+static void WizMobile_Appearance(ATUIState &state) {
+	// SDL extension: same profile controls as Desktop and quick setup.
+	ATUIRenderTimingPreset(state, true);
 
 	ATTouchSection("Theme");
 
@@ -326,15 +325,15 @@ static void WizMobile_Appearance() {
 			"System follows your device's dark/light preference.");
 	}
 
-	ATTouchSection("Performance preset");
+	ATTouchSection("Visual preset");
 
 	{
 		int p = g_mobileState.performancePreset;
 		static const char *items[] = { "Efficient", "Balanced", "Quality" };
 		if (ATTouchSegmented("Preset", &p, items, 3)) {
 			g_mobileState.performancePreset = p;
-			SaveMobileConfig(g_mobileState);
 			ATMobileUI_ApplyPerformancePreset(g_mobileState);
+			SaveMobileConfig(g_mobileState);
 		}
 		if (g_mobileState.performancePreset == 3) {
 			const ATMobilePalette &pal = ATMobileGetPalette();
@@ -344,9 +343,8 @@ static void WizMobile_Appearance() {
 			ImGui::PopStyleColor();
 		}
 		ATTouchMutedText(
-			"Bundles screen effects (scanlines, bloom, distortion) and "
-			"the display filter so you don't have to tune each one.  "
-			"Pick Efficient on older devices, Quality on flagships.");
+			"Efficient reduces effects. Balanced keeps basic filtering. "
+			"Quality adds CRT effects and interlacing, which suspends run-ahead.");
 	}
 }
 
@@ -509,15 +507,13 @@ static void WizMobile_Experience() {
 	}
 }
 
-static void WizMobile_HardwareAddons() {
-	Wiz_SeedHardwareAddonsPage(g_sim);
+static void WizMobile_HardwareAddons(const ATUIState &state) {
+	Wiz_SeedHardwareAddonsPage(g_sim, state);
 
-	ImGui::TextWrapped(
-		"Many modern Atari demos and games need expanded hardware "
-		"that isn't part of a stock 800XL.  These four add-ons cover "
-		"the most common requirements.  Original-era software runs "
-		"identically with them on, so leaving them all enabled is a "
-		"safe default for compatibility.");
+	ImGui::TextWrapped("Some demos and games need these expansions.");
+	if (state.runAheadFrames)
+		ImGui::TextWrapped("For run-ahead, turn off Stereo POKEY, Covox "
+			"and VideoBoard XE.");
 	ImGui::Dummy(ImVec2(0, dp(12.0f)));
 
 	{
@@ -606,14 +602,14 @@ static void WizMobile_Joystick() {
 	}
 }
 
-static void WizMobile_Finish() {
+static void WizMobile_Finish(const ATUIState &state) {
 	bool is5200 = (g_sim.GetHardwareMode() == kATHardwareMode_5200);
 
 	ImGui::TextUnformatted("Setup is complete.");
 	ImGui::Dummy(ImVec2(0, dp(6.0f)));
 
 	ATTouchSection("Your configuration");
-	Wiz_RenderConfigurationSummary(g_sim);
+	Wiz_RenderConfigurationSummary(g_sim, &state);
 	ImGui::Dummy(ImVec2(0, dp(10.0f)));
 
 	if (is5200) {
@@ -759,19 +755,19 @@ void RenderMobileSetupWizard(ATSimulator &sim, ATUIState &uiState,
 		case 1:  WizMobile_InterfaceMode(window); break;
 		case 3:  WizMobile_OnlineMetadata();     break;
 		case 2:  WizMobile_GameLibrary(window); break;
-		case 5:  WizMobile_Appearance();        break;
+		case 5:  WizMobile_Appearance(uiState);        break;
 		// Page 6 is desktop-only (skipped by Wiz_GetNextPage in Gaming);
 		// if we somehow land here, render Appearance as a fallback.
-		case 6:  WizMobile_Appearance();        break;
+		case 6:  WizMobile_Appearance(uiState);        break;
 		case 10: WizMobile_Firmware(window);    break;
 		case 11: WizMobile_PostFirmware();      break;
 		case 20: WizMobile_System();            break;
 		case 21: WizMobile_VideoStandard();     break;
 		case 30: WizMobile_Experience();        break;
-		case 32: WizMobile_HardwareAddons();    break;
+		case 32: WizMobile_HardwareAddons(uiState);    break;
 		case 35: WizMobile_Joystick();          break;
 		case 40:
-		case 41: WizMobile_Finish();            break;
+		case 41: WizMobile_Finish(uiState);            break;
 		default:
 			// Unknown page — show a hint and let the user back out.
 			ATTouchMutedText("(Unknown wizard page.)");

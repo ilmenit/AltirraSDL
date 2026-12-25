@@ -177,6 +177,67 @@ DisplayBackendSDLGPU::~DisplayBackendSDLGPU() {
 		SDL_ReleaseGPUShader(mpDevice, mpShader);
 }
 
+void DisplayBackendSDLGPU::SetFramesInFlight(int count) {
+	if (count < 1 || count > 3 || count == mRequestedFramesInFlight)
+		return;
+
+	mRequestedFramesInFlight = count;
+	if (count == mFramesInFlight)
+		return;
+
+	// SDL synchronizes pending GPU work on this call. Do this only when
+	// the user changes the limit, between frames, outside the render pass.
+	if (SDL_SetGPUAllowedFramesInFlight(mpDevice, count)) {
+		mFramesInFlight = count;
+	} else {
+		LOG_ERROR("SDL_GPU", "Cannot queue %d frames: %s", count, SDL_GetError());
+		// Vulkan and D3D12 can change the limit before swapchain recreation
+		// fails. Restore the last working limit and recreate the swapchain.
+		if (!SDL_SetGPUAllowedFramesInFlight(mpDevice, mFramesInFlight))
+			LOG_ERROR("SDL_GPU", "Queue restore failed: %s", SDL_GetError());
+	}
+}
+
+bool DisplayBackendSDLGPU::ProbeDisplayShader() {
+	// Some drivers accept the shader but only create the pipeline on draw.
+	// Use a private target before ImGui, the simulator or media are started.
+	// A solid red source survives both SDR and linear color conversions.
+	const Uint32 pixels[4] = { 0xff0000, 0xff0000, 0xff0000, 0xff0000 };
+	SDL_Texture *source = SDL_CreateTexture(mpRenderer, SDL_PIXELFORMAT_XRGB8888,
+		SDL_TEXTUREACCESS_STREAMING, 2, 2);
+	if (!source)
+		return false;
+
+	SDL_Texture *target = SDL_CreateTexture(mpRenderer, SDL_PIXELFORMAT_RGBA8888,
+		SDL_TEXTUREACCESS_TARGET, 2, 2);
+	ShaderConstants constants = BuildShaderConstants(2, 2, 2, 2);
+	constants.passParams0[0] = 8.0f; // sample directly without screen effects
+	bool ok = target && SDL_UpdateTexture(source, nullptr, pixels, 8)
+		&& SDL_SetRenderTarget(mpRenderer, target)
+		&& SDL_SetRenderDrawColor(mpRenderer, 0, 0, 0, 255)
+		&& SDL_RenderClear(mpRenderer)
+		&& ApplyShaderConstants(constants)
+		&& SDL_SetGPURenderState(mpRenderer, mpRenderState)
+		&& SDL_RenderTexture(mpRenderer, source, nullptr, nullptr);
+	ok = SDL_SetGPURenderState(mpRenderer, nullptr) && ok;
+	if (ok) {
+		SDL_Surface *result = SDL_RenderReadPixels(mpRenderer, nullptr);
+		if (result) {
+			Uint8 r, g, b;
+			if (SDL_ReadSurfacePixel(result, 0, 0, &r, &g, &b, nullptr)
+				&& (r < 192 || g > 63 || b > 63))
+				ok = SDL_SetError("Display probe returned RGB(%u,%u,%u)", r, g, b);
+			SDL_DestroySurface(result);
+		}
+		// Readback itself is optional on devices that can display the image.
+	}
+	ok = SDL_SetRenderTarget(mpRenderer, nullptr) && ok;
+	if (target)
+		SDL_DestroyTexture(target);
+	SDL_DestroyTexture(source);
+	return ok;
+}
+
 void DisplayBackendSDLGPU::UploadFrame(const void *pixels, int width, int height,
 	int pitch)
 {

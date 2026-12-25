@@ -507,10 +507,16 @@ bool ATTouchSegmented(const char *label, int *current,
 				A(pal.segBorder), 1.0f);
 		}
 
-		if (segPressed && *current != i) {
+		if (segPressed && !ATTouchIsDraggingBeyondSlop() && *current != i) {
 			*current = i;
 			changed = true;
 		}
+
+		// Expose each selectable segment to test mode like a radio button.
+		ImGuiContext &g = *ImGui::GetCurrentContext();
+		IMGUI_TEST_ENGINE_ITEM_INFO(segId, items[i], g.LastItemData.StatusFlags
+			| ImGuiItemStatusFlags_Checkable
+			| (*current == i ? ImGuiItemStatusFlags_Checked : 0));
 	}
 
 	// Outer border

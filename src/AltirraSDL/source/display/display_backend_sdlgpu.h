@@ -25,6 +25,9 @@ public:
 		int srcW, int srcH, float clipX, float clipY, float clipW, float clipH) override;
 	void Present() override;
 	bool IsPresentationHealthy() const override { return mPresentationHealthy; }
+	void SetFramesInFlight(int count) override;
+	int GetFramesInFlight() const override { return mFramesInFlight; }
+	bool ProbeDisplayShader();
 	bool ReadPixels(void *dst, int dstPitch, int x, int y, int w, int h) override;
 	void OnResize(int w, int h) override;
 
@@ -45,6 +48,10 @@ public:
 
 private:
 	bool mPresentationHealthy = true;
+	// SDL_render_gpu sets 1 when claiming the window, overriding the raw
+	// device default of 2. Avoid a stall at startup and retries every frame.
+	int mFramesInFlight = 1;
+	int mRequestedFramesInFlight = 1;
 	SDL_Texture *RenderCustomEffect(float viewportW, float viewportH, int& w, int& h);
 	struct CustomPass {
 		ATDisplayCustomEffectPass spec;

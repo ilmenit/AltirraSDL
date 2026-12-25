@@ -82,6 +82,9 @@ public:
 	// Texture upload and presentation are owned by IDisplayBackend.
 	bool PrepareFrame();
 
+	// Recycle a completed frame without converting or uploading it.
+	void DiscardPendingFrame();
+
 	// Expose converted pixel data for the selected display backend.
 	const void *GetFramePixels() const {
 		const auto *alt = ATSDLGetVideoOutputFrame();

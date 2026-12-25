@@ -10,6 +10,7 @@
 #include "uiaccessors.h"
 #include "video_output.h"
 #include "uitypes.h"
+#include "display_sdl3_impl.h"
 
 static void Check(bool condition, const char *message) {
 	if (!condition) {
@@ -52,7 +53,41 @@ public:
 	int ReadRawText(uint8 *, int, int, int) override { return 0; }
 	uint32 GetActivityCounter() override { return activity; }
 };
+
+// This headless consumer has no HDR or window backend.
+IDisplayBackend *ATUIGetDisplayBackend() { return nullptr; }
+
+static void CheckFrameRecycling() {
+	VDVideoDisplaySDL3 display(nullptr, 1, 1);
+	auto *frame = new VDVideoDisplayFrame;
+	frame->AddRef();
+	uint32 pixel = 0;
+	frame->mPixmap.data = &pixel;
+	frame->mPixmap.w = frame->mPixmap.h = 1;
+	frame->mPixmap.pitch = sizeof pixel;
+	frame->mPixmap.format = nsVDPixmap::kPixFormat_XRGB8888;
+	VDVideoDisplayScreenFXInfo fx {};
+	for (uint32 i = 0; i < 90; ++i) {
+		pixel = i;
+		frame->mpScreenFX = i % 3 ? nullptr : &fx;
+		display.PostBuffer(frame);
+		frame->Release(); // Transfer the reference to the consumer.
+		if (i % 3)
+			display.DiscardPendingFrame();
+		else
+			Check(display.PrepareFrame(), "Visible frame missing");
+		Check(!display.IsFramePending(), "Pending frame was not consumed");
+		Check(display.HasScreenFX()
+			&& *(const uint32 *)display.GetFramePixels() == i - i % 3,
+			"Skipped frame replaced visible pixels or effects");
+		Check(display.RevokeBuffer(false, &frame) && frame,
+			"Consumer lost the buffer on a skipped frame");
+	}
+	frame->Release();
+}
+
 int main() {
+	CheckFrameRecycling();
 	const auto square = ATSDLComputeVideoOutputSize(640, 192, 6.0 / 14.0,
 		false, 1280, 720, kATDisplayStretchMode_SquarePixels);
 	Check(square.x == 1200 && square.y == 720,

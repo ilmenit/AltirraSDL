@@ -78,6 +78,12 @@ struct ATUIState {
 	// Zero selects delay-only; the host negotiates this before starting.
 	int netplayRollbackWindow = 8;
 
+	// SDL presentation options, saved with the active View profile.
+	int presentationSkip = 0;
+	int frameDelayMs = 0;
+	int framesInFlight = 1;
+	int runAheadFrames = 0;  // User limit, independent of automatic backoff.
+
 	// System config sidebar selection
 	int systemConfigCategory = 0;
 };
@@ -283,6 +289,7 @@ bool ATUIFirmwareManagerGetDropRect(ImVec2 &pos, ImVec2 &size); // returns true 
 
 // True while a menu (including context menus) is open.
 bool ATUIIsMenuOpen();
+bool ATUIIsDialogVisible(const ATUIState& state);
 bool ATUIShouldPauseForMenus();
 
 // Menu bar (ui_menus.cpp)

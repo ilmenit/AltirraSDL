@@ -32,7 +32,7 @@ def generate(source):
         "Video": "PAL NTSC SECAM standard picture",
         "Display": "screen too small scale scaling stretch filter zoom",
         "Audio": "sound volume mute stereo POKEY",
-        "Speed": "fast slow turbo warp pacing",
+        "Speed": "fast slow turbo warp pacing latency runahead performance",
         "EaseOfUse": "rewind pause inactive background",
     }
     sources = "\n".join(p.read_text(encoding="utf-8") for folder in ("ui/sysconfig", "ui/firmware", "ui/core")
@@ -81,6 +81,9 @@ def generate(source):
                     break
         else:
             raise ValueError(f"Unterminated configuration function: {fn}")
+        # The Speed page shares these widgets with Gaming Mode.
+        if "ATUIRenderFrameTiming(" in body:
+            body += (source / "ui/core/ui_frame_timing.cpp").read_text(encoding="utf-8")
         seen = set()
         widgets = re.finditer(r'ImGui::(?:Checkbox|RadioButton|Combo|BeginCombo|Slider\w+|Drag\w+|Input\w+|ColorEdit\w+|Button)\(\s*"((?:[^"\\]|\\.)*)"', body)
         for widget in widgets:

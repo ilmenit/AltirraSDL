@@ -284,6 +284,9 @@ public:
 		if (inhibited) mDisplayLagCounter = 0;
 	}
 	bool IsFrameDropInhibited() const { return mbFrameDropInhibited; }
+#ifdef AT_SDL3_PORTABLE
+	friend class ATFramePreview;
+#endif
 
 	// Drop any in-flight render frame and any frame already queued on
 	// the display.  ColdReset() does NOT do this — it resets registers

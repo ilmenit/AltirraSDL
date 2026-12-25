@@ -88,6 +88,7 @@ public:
 	void *GetImGuiTextureID() const override { return (void *)(intptr_t)mEmuTexture; }
 
 	SDL_GLContext GetGLContext() const { return mGLContext; }
+	bool IsReady() const { return mEmptyVAO && mPassthroughProgram; }
 
 private:
 	bool mPresentationHealthy = true;

@@ -40,6 +40,37 @@ int s_savedCount = -1;
 ATDisplayBackendPreference s_savedBackend;
 std::string s_savedFingerprint;
 
+#ifndef __EMSCRIPTEN__
+// Keep the native startup box and the in-app prompt in sync. Offer two
+// distinct alternatives to the failing API, including on GL-first systems.
+struct RecoveryChoice {
+	ATDisplayBackendPreference renderer;
+	const char *startupLabel;
+	const char *nextLaunchLabel;
+};
+
+struct RecoveryChoices {
+	RecoveryChoice first;
+	RecoveryChoice second;
+};
+
+RecoveryChoices Alternatives(bool avoidGL, bool avoidCompatibility) {
+	using Backend = ATDisplayBackendPreference;
+	constexpr RecoveryChoice gpu {Backend::SDLGPU,
+		"Use SDL_GPU", "Use SDL_GPU next launch"};
+	constexpr RecoveryChoice gl {Backend::OpenGL,
+		"Use OpenGL", "Use OpenGL next launch"};
+	constexpr RecoveryChoice compatibility {Backend::SDLRenderer,
+		"Use compatibility renderer", "Use compatibility graphics next launch"};
+	return {avoidGL ? gpu : gl, avoidCompatibility ? gpu : compatibility};
+}
+
+RecoveryChoices StartupAlternatives() {
+	return Alternatives(PreferOpenGL(s_requested),
+		s_requested == ATDisplayBackendPreference::SDLRenderer);
+}
+#endif
+
 void Save(bool pending) {
 	if (!s_persistent) return;
 	pending = pending && s_markInterruptions;
@@ -66,6 +97,14 @@ void Describe() {
 		s_notice = "Graphics startup took more than five seconds. A cold shader "
 			"cache can cause this. Keeping the current renderer is safe to try.";
 }
+}
+
+bool PreferOpenGL(ATDisplayBackendPreference preference) {
+#if defined(SDL_PLATFORM_FREEBSD) || defined(SDL_PLATFORM_OPENBSD) || defined(SDL_PLATFORM_NETBSD)
+	if (preference == ATDisplayBackendPreference::Auto)
+		return true;
+#endif
+	return preference == ATDisplayBackendPreference::OpenGL;
 }
 
 void Begin(ATDisplayBackendPreference& preference, bool explicitOverride, bool gaming) {
@@ -99,10 +138,11 @@ void Begin(ATDisplayBackendPreference& preference, bool explicitOverride, bool g
 			// A native pre-start message box cannot be navigated by gamepad.
 			// Bootstrap this session on the other API, then ask in the normal
 			// touch/controller UI. Do not overwrite the user's preference.
-			preference = preference == ATDisplayBackendPreference::OpenGL
-				|| s_policy.interruptions >= 3
-				? ATDisplayBackendPreference::SDLRenderer
-				: ATDisplayBackendPreference::OpenGL;
+			// A forced SDL_GPU launch can fall back to OpenGL. If OpenGL
+			// caused the interruption, start with compatibility graphics.
+			const auto choices = StartupAlternatives();
+			preference = PreferOpenGL(preference) || s_policy.interruptions >= 3
+				? choices.second.renderer : choices.first.renderer;
 			s_rescueMode = true;
 			s_policy.notice = true;
 			s_notice = "Graphics startup failed or was interrupted repeatedly. "
@@ -111,10 +151,11 @@ void Begin(ATDisplayBackendPreference& preference, bool explicitOverride, bool g
 		} else if (s_policy.RecommendRecovery()) {
 			// Ask before graphics creation: this dialog does not depend on
 			// the suspect renderer, unlike an ImGui prompt during a stall.
+			const auto choices = StartupAlternatives();
 			const SDL_MessageBoxButtonData buttons[] = {
 				{SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT | SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT,
 					0, "Try current again"},
-				{0, 1, "Use OpenGL"}, {0, 2, "Use compatibility renderer"}
+				{0, 1, choices.first.startupLabel}, {0, 2, choices.second.startupLabel}
 			};
 			SDL_MessageBoxData box {};
 			box.flags = SDL_MESSAGEBOX_WARNING;
@@ -128,8 +169,7 @@ void Begin(ATDisplayBackendPreference& preference, bool explicitOverride, bool g
 			// Test automation uses the in-app prompt rather than a native box.
 			if (!g_testModeEnabled && SDL_ShowMessageBox(&box, &choice)) {
 				if (choice == 1 || choice == 2) {
-					preference = choice == 1 ? ATDisplayBackendPreference::OpenGL
-						: ATDisplayBackendPreference::SDLRenderer;
+					preference = choice == 1 ? choices.first.renderer : choices.second.renderer;
 					ATDisplayBackendPreferenceSave(preference);
 					s_requested = preference;
 					s_policy.interruptions = 0;
@@ -292,6 +332,11 @@ void RenderUI(bool gaming) {
 	Describe();
 	ATDisplayAdvisor::Cancel();
 	s_promptQueued = true;
+	// Gaming Mode normally reveals keyboard focus only with a gamepad.
+	// ImGui requires a visible navigation cursor to activate the focused
+	// action with Enter. Keep the usual modal key routing and safe default.
+	if (gaming)
+		ImGui::SetNavCursorVisible(true);
 	// Explicit fork extension; use the established modal/nav/release path.
 	ATUIConfirmOptions options;
 	options.title = "Graphics recovery";
@@ -312,20 +357,25 @@ void RenderUI(bool gaming) {
 	if (s_explicit)
 		message += " A launch override is active: remove --renderer or ALTIRRA_DISPLAY_BACKEND to use a saved selection.";
 	options.destructive = true; // Enter/Escape keep the current renderer.
-	options.confirmLabel = "Use OpenGL next launch";
+	// During rescue the active API is a temporary fallback. Let the user
+	// keep it permanently or try the other alternative. When Auto resolved
+	// normally, the active API is the one that was slow or failed.
+	const auto choices = s_rescueMode || (!s_policy.failed
+		&& s_requested != ATDisplayBackendPreference::Auto)
+		? StartupAlternatives()
+		: Alternatives(s_actual == DisplayBackendType::OpenGL,
+			s_actual == DisplayBackendType::SDLRenderer);
+	options.confirmLabel = choices.first.nextLaunchLabel;
 	options.cancelLabel = s_rescueMode
 		? "Try preferred renderer next launch" : "Keep current renderer";
-	options.alternateLabel = "Use compatibility graphics next launch";
-	options.onConfirm = [] {
+	options.alternateLabel = choices.second.nextLaunchLabel;
+	auto selectRenderer = [](ATDisplayBackendPreference preference) {
 		s_promptQueued = false;
 		s_policy.interruptions = 0; Save(s_armed);
-		ATDisplayBackendPreferenceSave(ATDisplayBackendPreference::OpenGL);
+		ATDisplayBackendPreferenceSave(preference);
 	};
-	options.onAlternate = [] {
-		s_promptQueued = false;
-		s_policy.interruptions = 0; Save(s_armed);
-		ATDisplayBackendPreferenceSave(ATDisplayBackendPreference::SDLRenderer);
-	};
+	options.onConfirm = [=] { selectRenderer(choices.first.renderer); };
+	options.onAlternate = [=] { selectRenderer(choices.second.renderer); };
 #endif
 	options.onCancel = [] {
 		s_promptQueued = false;

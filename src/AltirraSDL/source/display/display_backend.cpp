@@ -17,6 +17,8 @@ const char *ATDisplayBackendPreferenceName(
 	ATDisplayBackendPreference preference)
 {
 	switch (preference) {
+	case ATDisplayBackendPreference::Auto:
+		return "auto";
 	case ATDisplayBackendPreference::SDLGPU:
 		return "sdlgpu";
 	case ATDisplayBackendPreference::OpenGL:
@@ -25,7 +27,7 @@ const char *ATDisplayBackendPreferenceName(
 		return "sdlrenderer";
 	}
 
-	return "sdlgpu";
+	return "auto";
 }
 
 bool ATDisplayBackendPreferenceParse(const char *name,
@@ -33,6 +35,11 @@ bool ATDisplayBackendPreferenceParse(const char *name,
 {
 	if (!name)
 		return false;
+
+	if (!SDL_strcasecmp(name, "auto")) {
+		preference = ATDisplayBackendPreference::Auto;
+		return true;
+	}
 
 	if (!SDL_strcasecmp(name, "sdlgpu") || !SDL_strcasecmp(name, "gpu")) {
 		preference = ATDisplayBackendPreference::SDLGPU;
@@ -58,12 +65,12 @@ bool ATDisplayBackendPreferenceParse(const char *name,
 ATDisplayBackendPreference ATDisplayBackendPreferenceLoad() {
 	VDRegistryAppKey key(kRegistryKey, false);
 	const int value = key.getInt(kRegistryValue,
-		(int)ATDisplayBackendPreference::SDLGPU);
+		(int)ATDisplayBackendPreference::Auto);
 
 	if (value < (int)ATDisplayBackendPreference::SDLGPU
-		|| value > (int)ATDisplayBackendPreference::SDLRenderer)
+		|| value > (int)ATDisplayBackendPreference::Auto)
 	{
-		return ATDisplayBackendPreference::SDLGPU;
+		return ATDisplayBackendPreference::Auto;
 	}
 
 	return (ATDisplayBackendPreference)value;
@@ -71,9 +78,9 @@ ATDisplayBackendPreference ATDisplayBackendPreferenceLoad() {
 
 void ATDisplayBackendPreferenceSave(ATDisplayBackendPreference preference) {
 	if (preference < ATDisplayBackendPreference::SDLGPU
-		|| preference > ATDisplayBackendPreference::SDLRenderer)
+		|| preference > ATDisplayBackendPreference::Auto)
 	{
-		preference = ATDisplayBackendPreference::SDLGPU;
+		preference = ATDisplayBackendPreference::Auto;
 	}
 
 	VDRegistryAppKey key(kRegistryKey, true);

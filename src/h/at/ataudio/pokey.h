@@ -114,6 +114,9 @@ struct ATPokeyAudioLog {
 };
 
 class ATPokeyEmulator final : public IATSchedulerCallback {
+#ifdef AT_SDL3_PORTABLE
+	friend class ATFramePreview;
+#endif
 public:
 	ATPokeyEmulator(bool isSlave);
 	~ATPokeyEmulator();

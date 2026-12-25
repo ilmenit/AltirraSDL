@@ -143,9 +143,9 @@ void ATUIRenderDisplaySettings(ATSimulator &sim, ATUIState &state) {
 			ATDisplayBackendPreferenceLoad();
 		int rendererIndex = (int)preference;
 		static const char *kRendererLabels[] = {
-			"SDL_GPU (Recommended)", "OpenGL", "SDL_Renderer (Compatibility)"
+			"SDL_GPU", "OpenGL", "SDL_Renderer (Compatibility)", "Auto (Recommended)"
 		};
-		if (ImGui::Combo("Renderer", &rendererIndex, kRendererLabels, 3)) {
+		if (ImGui::Combo("Renderer", &rendererIndex, kRendererLabels, IM_ARRAYSIZE(kRendererLabels))) {
 			ATDisplayBackendPreferenceSave(
 				(ATDisplayBackendPreference)rendererIndex);
 		}

@@ -40,6 +40,7 @@ target_sources(AltirraSDL PRIVATE
     source/app/instance_reuse.cpp
     source/app/macos_leak_debug.cpp
     source/app/main_pacer.cpp
+    source/app/run_ahead.cpp
     source/app/main_window.cpp
     source/app/window_caption_sdl3.cpp
     source/app/mcp_server_settings.cpp
@@ -101,6 +102,7 @@ target_sources(AltirraSDL PRIVATE
     source/ui/core/ui_accessibility.cpp
     source/ui/core/ui_mode.cpp
     source/ui/core/ui_state_settings.cpp
+    source/ui/core/ui_frame_timing.cpp
     source/ui/core/ramcart_settings.cpp
     source/ui/core/antonia2_device.cpp
     source/ui/core/ui_main_aboutdialogs.cpp

@@ -5,9 +5,9 @@
 //	  - Desktop OpenGL 3.3 Core         (Windows, Linux, macOS)
 //	  - OpenGL ES 3.0                   (Android, iOS)
 //	Both profiles expose the same subset of entry points we depend on
-//	(textures, shaders, VAOs, FBOs, glBlitFramebuffer, glTexStorage2D,
+//	(textures, shaders, VAOs, FBOs, glBlitFramebuffer,
 //	glDrawBuffers, texture swizzle).  Profile-only entry points
-//	(glPolygonMode is desktop-only) are loaded optionally and the
+//	(glPolygonMode and glTexStorage2D) are loaded optionally and the
 //	backend avoids relying on them.
 
 #pragma once

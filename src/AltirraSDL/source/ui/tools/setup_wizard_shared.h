@@ -88,6 +88,10 @@ void Wiz_Open(ATUIState &state);
 // are all "commit" exits — there is no Cancel path).
 void Wiz_ApplyMode(ATUIMode newMode, SDL_Window *window);
 
+// Save profile edits alongside the completion flag before the first-run
+// screen closes. Also used by shortened Gaming Mode setup.
+void Wiz_CommitSetup();
+
 // Close path shared by both renderers.  Performs LoadROMs+ColdReset
 // (only if the user moved past page 0, matching the existing
 // wentPastFirst guard), persists the current UI mode, switches Gaming
@@ -172,11 +176,11 @@ void Wiz_ApplyAuthenticExperience (ATSimulator &sim, bool deferReset = false);
 void Wiz_ApplyHardwareAddons(ATSimulator &sim, bool enable, bool deferReset = false);
 
 // Seed the wizard page 32 toggles when the user first lands on it.
-// If Convenient mode is currently active, enable any add-ons that are
+// In Convenient mode without run-ahead, enable any add-ons that are
 // off (matches the spirit of "convenient = compatibility-first").  If
 // Authentic, leave everything as-is.  Never reduces existing config.
 // Called once per wizard session, gated by addonsPageSeeded.
-void Wiz_SeedHardwareAddonsPage(ATSimulator &sim);
+void Wiz_SeedHardwareAddonsPage(ATSimulator &sim, const ATUIState &state);
 
 // =========================================================================
 // Configuration summary — "what the wizard applied"
@@ -201,7 +205,8 @@ void Wiz_SeedHardwareAddonsPage(ATSimulator &sim);
 //     Wiz_HasMemory1088K.
 //   - Default write mode: g_ATOptions.mDefaultWriteMode.
 //   - Game library / firmware / joystick: live introspection.
-void Wiz_RenderConfigurationSummary(ATSimulator &sim);
+void Wiz_RenderConfigurationSummary(ATSimulator &sim,
+	const ATUIState *setupState = nullptr);
 
 // Build a single-paragraph plain-text summary of the same information
 // for use in toasts and log lines (no ImGui calls).  Format is one

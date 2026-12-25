@@ -138,6 +138,7 @@ set_tests_properties(upstream-display PROPERTIES TIMEOUT 60)
 
 add_executable(altirra-video-output-test
     video_output.cpp
+    ${PROJECT_SOURCE_DIR}/src/AltirraSDL/source/display/display_sdl3.cpp
     ${PROJECT_SOURCE_DIR}/src/AltirraSDL/source/display/video_output.cpp
     ${PROJECT_SOURCE_DIR}/src/Altirra/source/videomanager.cpp
     ${PROJECT_SOURCE_DIR}/src/Altirra/source/simeventmanager.cpp)

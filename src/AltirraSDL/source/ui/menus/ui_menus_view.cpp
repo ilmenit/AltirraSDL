@@ -221,7 +221,12 @@ void ATUIRenderViewMenu(ATSimulator &sim, ATUIState &state, SDL_Window *window, 
 	if (ImGui::BeginMenu("Renderer")) {
 		const ATDisplayBackendPreference preference =
 			ATDisplayBackendPreferenceLoad();
-		if (ImGui::MenuItem("SDL_GPU (Recommended)", nullptr,
+		if (ImGui::MenuItem("Auto (Recommended)", nullptr,
+			preference == ATDisplayBackendPreference::Auto))
+		{
+			ATDisplayBackendPreferenceSave(ATDisplayBackendPreference::Auto);
+		}
+		if (ImGui::MenuItem("SDL_GPU", nullptr,
 			preference == ATDisplayBackendPreference::SDLGPU))
 		{
 			ATDisplayBackendPreferenceSave(

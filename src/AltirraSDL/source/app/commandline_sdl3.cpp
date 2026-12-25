@@ -398,7 +398,7 @@ static bool ProcessCommandLine(int argc, char **argv, const char* workingDirecto
 		// ---- Help ----
 		if (MatchSwitch(sw, "help") || MatchSwitch(sw, "?")) {
 			consumed[i] = true;
-			LOG_INFO("CmdLine", "Usage: AltirraSDL [options] [image-file ...]\n\n" "Display:  --f  --ntsc --pal --secam --ntsc50 --pal60\n" "          --artifact <mode>  --vsync/--novsync\n" "          --renderer <sdlgpu|opengl|sdlrenderer>\n" "Hardware: --hardware <mode>  --kernel <name>  --memsize <size>\n"
+			LOG_INFO("CmdLine", "Usage: AltirraSDL [options] [image-file ...]\n\n" "Display:  --f  --ntsc --pal --secam --ntsc50 --pal60\n" "          --artifact <mode>  --vsync/--novsync\n" "          --renderer <auto|sdlgpu|opengl|sdlrenderer>\n" "Hardware: --hardware <mode>  --kernel <name>  --memsize <size>\n"
 			"          --cpu <6502|65c02|65c816[,mult]>\n"
 			"          --highbanks <na|0|1|3|15|63>\n" "          --stereo/--nostereo  --basic/--nobasic\n" "          --ultimate1mb/--noultimate1mb  --u1mbrom <file>\n" "Media:    --cart/--disk/--run/--runbas/--tape <file>\n" "          --bootro/--bootrw/--bootvrw/--bootvrwsafe\n" "Devices:  --adddevice/--setdevice/--removedevice <spec>\n" "          --cleardevices  --pclink <mode,path>  --hdpath <path>\n" "Online:   --join-session <id>  --join-code <code>\n" "          --host-session <title>\n" "Debugger: --debug  --debugcmd <cmd>  --autotest\n" "Other:    --singleinstance/--nosingleinstance (--si/--nosi)\n" "          --type <text>  --rawkeys  --diskemu <mode>\n\n" "Use Help > Command-Line Help in the menu for full details.");
 			continue;
@@ -424,7 +424,7 @@ static bool ProcessCommandLine(int argc, char **argv, const char* workingDirecto
 		if ((val = ConsumeArg(argc, argv, i, consumed, "renderer")) != nullptr) {
 			ATDisplayBackendPreference parsed;
 			if (!ATDisplayBackendPreferenceParse(val, parsed))
-				LOG_INFO("CmdLine", "--renderer: expected sdlgpu, opengl, or "
+				LOG_INFO("CmdLine", "--renderer: expected auto, sdlgpu, opengl, or "
 					"sdlrenderer; got '%s'", val);
 			continue;
 		}

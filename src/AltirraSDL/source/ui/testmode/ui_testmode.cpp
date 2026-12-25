@@ -4,6 +4,8 @@
 
 #include <stdafx.h>
 #include "display_recovery.h"
+#include "run_ahead.h"
+#include "app/frame_timing.h"
 #include "display_advisor.h"
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -462,6 +464,24 @@ extern void ATSyncCPUHistoryState();
 
 static std::string BuildStateJson(ATSimulator &sim, ATUIState &state) {
 	std::string json = "{\"ok\":true,\"state\":{";
+
+	extern uint64_t g_skippedPresentations;
+	json += "\"timing\":{\"runAhead\":";
+	json += state.runAheadFrames ? "true" : "false";
+	json += ",\"runAheadFrames\":" + std::to_string(state.runAheadFrames);
+	json += ",\"effectiveRunAhead\":" + std::to_string(
+		*ATSDLRunAheadStatus() ? 0 : g_runAheadBudget.Depth());
+	json += ",\"workNs\":" + std::to_string(g_runAheadBudget.WorkNS());
+	json += ",\"previewNs\":" + std::to_string(g_runAheadBudget.PreviewNS());
+	json += ",\"runAheadStatus\":\"";
+	json += JsonEscape(ATSDLRunAheadStatus());
+	json += "\",\"frameDelayMs\":" + std::to_string(state.frameDelayMs);
+	json += ",\"framesInFlight\":" + std::to_string(state.framesInFlight);
+	const auto *activeBackend = ATUIGetDisplayBackend();
+	json += ",\"effectiveFramesInFlight\":" + std::to_string(
+		activeBackend ? activeBackend->GetFramesInFlight() : 0);
+	json += ",\"skipMode\":" + std::to_string(state.presentationSkip);
+	json += ",\"skipped\":" + std::to_string(g_skippedPresentations) + "},";
 
 	json += "\"graphicsAdvisor\":{\"active\":";
 	json += ATDisplayAdvisor::Active() ? "true" : "false";
@@ -3495,6 +3515,22 @@ static std::string DispatchCommand(std::string cmd, ATSimulator &sim, ATUIState 
 			+ ",\"desyncFrame\":" + std::to_string(desyncFrame)
 			+ ",\"joinPhase\":" + std::to_string((int)ATNetplayGlue::JoinPhase())
 			+ ",\"joinError\":\"" + JsonEscape(ATNetplayGlue::JoinLastError()) + "\"}";
+	}
+	// A paused frame gate lets the regression tests compare a committed
+	// trajectory with and without a preview at every boundary.
+	if (verb == "run_ahead_probe") {
+		if (!sim.IsPaused() || ATTimingOnline()
+			|| ATUIIsRecording() || g_pDisplay->IsFramePending())
+			return JsonError("requires paused, offline play with no pending frame");
+		const auto depth = NextToken(cmd);
+		if ((!depth.empty() && (depth.size() != 1 || depth[0] < '1' || depth[0] > '3'))
+			|| !NextToken(cmd).empty())
+			return JsonError("usage: run_ahead_probe [1|2|3]");
+		sim.Resume();
+		ATSDLRunAhead(*g_pDisplay, true, depth.empty() ? 1 : depth[0] - '0');
+		sim.Pause();
+		return std::string("{\"ok\":true,\"status\":\"")
+			+ JsonEscape(ATSDLRunAheadStatus()) + "\"}";
 	}
 	if (verb == "netplay_checkpoint") {
 		static std::map<std::string, std::unique_ptr<ATNetplay::Checkpoint>> checkpoints;

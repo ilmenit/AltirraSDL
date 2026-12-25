@@ -58,7 +58,9 @@ Desktop and Gaming Mode use the existing confirmation queue. Actions are
 stacked, sized to the viewport, and larger in Gaming Mode. Keyboard, touch,
 and gamepad navigation use the existing modal/input ownership paths. Keeping
 the renderer is the initial selection; Escape and closing the prompt preserve
-it. Other actions save OpenGL or compatibility graphics for the next launch.
+it. The other actions offer two alternatives for the next launch. For
+example, if Auto picked OpenGL on BSD, the prompt offers SDL_GPU and
+compatibility graphics. During recovery you can keep a working fallback.
 The current session and renderer stay alive. The prompt explains lost HDR or
 screen-effect capabilities without modifying those settings. Explicit CLI and
 environment overrides still take precedence over the saved selection.
@@ -79,10 +81,24 @@ Choosing Keep also acknowledges/reset previous interruptions. Shader-header
 SHA-256, SDL revision, video backend and requested renderer scope the record;
 GPU driver version alone is not currently an invalidation key.
 
-The existing capability fallback still tries SDL_GPU, then OpenGL, then
-SDL_Renderer on creation failure. Recovery reports a fallback without silently
-saving it as the user's preference. An alternative can fail too; compatibility
-SDL_Renderer may use the same underlying API as SDL_GPU.
+The default **Auto** setting tries SDL_GPU, OpenGL and finally SDL_Renderer.
+On FreeBSD, DragonFly BSD, OpenBSD and NetBSD it tries OpenGL first to avoid
+reported problems with the default graphics path. Web builds retain WebGL.
+Auto draws a small offscreen image through the actual SDL_GPU shader before
+starting emulation. If the draw fails or readback shows incorrect colors,
+it moves to the next backend. Readback is optional. OpenGL must link the
+base program and can use mutable texture storage on GL 3.3 drivers without
+the GL 4.2 immutable storage extension. This checks compatibility and
+preserves shader support where possible. It does not benchmark frame rates.
+
+Select **View → Renderer** or the renderer control in Display settings
+to save a choice for the next launch. Existing explicit selections keep
+their original meaning. Use `--renderer auto`, `--renderer sdlgpu`,
+`--renderer opengl` or `--renderer sdlrenderer` to override the preference
+once. An explicit selection that falls back still triggers recovery help.
+Switching backend requires rebuilding the window, ImGui, and the textures
+owned by multiple tools, so a change takes effect after a restart. No
+fallback overwrites the saved renderer or effects.
 
 ### Mobile and browser handling
 

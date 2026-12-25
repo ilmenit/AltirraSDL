@@ -849,7 +849,11 @@ static void BuildViewMenu(NSMenu *menu) {
 		NSMenu *rendererMenu = AddSubmenu(menu, @"Renderer");
 		const ATDisplayBackendPreference preference =
 			ATDisplayBackendPreferenceLoad();
-		AddItem(rendererMenu, @"SDL_GPU (Recommended)",
+		AddItem(rendererMenu, @"Auto (Recommended)",
+			preference == ATDisplayBackendPreference::Auto, true, [=]{
+				ATDisplayBackendPreferenceSave(ATDisplayBackendPreference::Auto);
+			});
+		AddItem(rendererMenu, @"SDL_GPU",
 			preference == ATDisplayBackendPreference::SDLGPU, true, [=]{
 				ATDisplayBackendPreferenceSave(
 					ATDisplayBackendPreference::SDLGPU);

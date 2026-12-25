@@ -36,6 +36,7 @@ enum class ATDisplayBackendPreference {
 	SDLGPU,
 	OpenGL,
 	SDLRenderer,
+	Auto, // Append to preserve the existing registry numbers.
 };
 
 const char *ATDisplayBackendPreferenceName(ATDisplayBackendPreference preference);
@@ -71,6 +72,10 @@ public:
 	// Finalize and present the frame (swap buffers / SDL_RenderPresent).
 	virtual void Present() = 0;
 	virtual bool IsPresentationHealthy() const { return true; }
+
+	// The SDL GPU renderer exposes this queue limit. Zero means unavailable.
+	virtual void SetFramesInFlight(int) {}
+	virtual int GetFramesInFlight() const { return 0; }
 
 	// Read back pixels from the framebuffer for frame capture.
 	// Returns true on success.

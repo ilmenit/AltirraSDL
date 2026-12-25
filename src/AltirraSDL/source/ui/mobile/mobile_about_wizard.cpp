@@ -20,6 +20,7 @@
 
 #include "ui_mobile.h"
 #include "ui_main.h"
+#include "app/frame_timing.h"
 #include "touch_controls.h"
 #include "touch_widgets.h"
 #include "simulator.h"
@@ -292,6 +293,8 @@ void RenderFirstRunWizard(ATSimulator &sim, ATUIState &uiState,
 
 		float w = ImGui::GetContentRegionAvail().x;
 		float h = ImGui::GetContentRegionAvail().y;
+		// Both steps can exceed the available height in landscape.
+		ATTouchDragScroll();
 
 #ifdef __ANDROID__
 		static bool s_permGateDismissed = false;
@@ -374,8 +377,10 @@ void RenderFirstRunWizard(ATSimulator &sim, ATUIState &uiState,
 				// will still show its own in-app banner so the user
 				// has another chance to grant access from there.
 				s_permGateDismissed = true;
+				ImGui::SetScrollY(0);
 			}
 
+			ATTouchEndDragScroll();
 			ImGui::End();
 			return;
 		}
@@ -387,22 +392,21 @@ void RenderFirstRunWizard(ATSimulator &sim, ATUIState &uiState,
 		// Defaults match the silent-apply path: convenient + on.
 		static int  s_experience = 0;   // 0=Convenient, 1=Authentic
 		static bool s_addonsOn   = true;
+		static bool s_addonsChosen = false;
 
-		// Apply the chosen knobs to the simulator.  Idempotent — calling
-		// twice is a no-op.  deferReset=false: the wizard exits to the
-		// running emulator immediately after, so we want the changes
-		// live before the next frame.
-		//
+		// Commit both choices with a single hardware reset, then save them
+		// before SetFirstRunComplete flushes the registry on Android.
 		// On the first-run path the user never sees a Finish page with
 		// the full configuration summary, so we surface the same data as
 		// a short non-blocking toast after apply.  Users who want the
 		// full audit can open Settings > About > Current configuration.
 		auto applyChosenDefaults = []() {
 			if (s_experience == 1)
-				Wiz_ApplyAuthenticExperience(g_sim, /*deferReset=*/false);
+				Wiz_ApplyAuthenticExperience(g_sim, /*deferReset=*/true);
 			else
-				Wiz_ApplyConvenientExperience(g_sim, /*deferReset=*/false);
+				Wiz_ApplyConvenientExperience(g_sim, /*deferReset=*/true);
 			Wiz_ApplyHardwareAddons(g_sim, s_addonsOn, /*deferReset=*/false);
+			Wiz_CommitSetup();
 
 			char summary[256];
 			Wiz_FormatConfigSummaryLine(g_sim, summary, sizeof(summary));
@@ -410,15 +414,8 @@ void RenderFirstRunWizard(ATSimulator &sim, ATUIState &uiState,
 				ATTouchToastSeverity::Info);
 		};
 
-		// Layout-by-content: the wizard now has more content (toggles +
-		// link), so center vertically using a generous reservation.
-		// On a 720dp tablet portrait this sits comfortably above the
-		// keyboard area; on a phone in landscape it keeps action buttons
-		// above the soft-key band.
-		float contentH = dp(560.0f);
-		float topPad = (h - contentH) * 0.5f;
-		if (topPad < dp(20.0f)) topPad = dp(20.0f);
-		ImGui::Dummy(ImVec2(0, topPad));
+		const float topPad = (h - dp(680.0f)) * 0.5f;
+		if (topPad > 0) ImGui::Dummy(ImVec2(0, topPad));
 
 		// Title
 		{
@@ -440,82 +437,36 @@ void RenderFirstRunWizard(ATSimulator &sim, ATUIState &uiState,
 			ImGui::TextColored(ATMobileCol(pal.textMuted), "%s", sub);
 		}
 
-		ImGui::Dummy(ImVec2(0, dp(20.0f)));
+		ImGui::Spacing();
+		static const char *items[] = { "Convenient", "Authentic" };
+		ATTouchSegmented("Emulation experience", &s_experience, items, 2);
+		ATTouchMutedText(s_experience
+			? "Original disk timing, drive sounds and color artifacts."
+			: "Faster loading, quiet drives and a clean display.");
 
-		// Body text — kept brief; the toggles below are self-explanatory.
-		{
-			const char *body =
-				"Welcome!  Pick how you want the emulator to behave, "
-				"then choose whether to load original Atari ROM firmware "
-				"or use the built-in replacement (AltirraOS).";
-			float wrapW = w * 0.85f;
-			float bodyX = (w - wrapW) * 0.5f;
-			ImGui::SetCursorPosX(bodyX);
-			ImGui::PushTextWrapPos(bodyX + wrapW);
-			ImGui::TextColored(ATMobileCol(pal.text), "%s", body);
-			ImGui::PopTextWrapPos();
+		// SDL extension: the same timing control as the full setup wizard.
+		ATUIRenderTimingPreset(uiState, true);
+		// Follow the full wizard's hardware defaults until the user
+		// explicitly chooses whether to install the expansions.
+		if (!s_addonsChosen)
+			s_addonsOn = !uiState.runAheadFrames;
+		if (g_sim.GetHardwareMode() == kATHardwareMode_5200) {
+			if (uiState.runAheadFrames)
+				ATTouchMutedText("Run-ahead is unavailable on the Atari 5200.");
+		} else {
+			if (ATTouchToggle("Modern-demo hardware add-ons", &s_addonsOn))
+				s_addonsChosen = true;
+			if (s_addonsOn && uiState.runAheadFrames)
+				ATTouchMutedText("Turn off these add-ons to use run-ahead. "
+					"Keeping them on suspends prediction.");
+			else
+				ATTouchMutedText(s_addonsOn
+					? "Enable VBXE, Covox, Stereo POKEY and 1088 KB RAM."
+					: "Disable VBXE, Covox and Stereo POKEY.");
 		}
 
-		ImGui::Dummy(ImVec2(0, dp(20.0f)));
-
-		// ── Knob 1: Emulation experience (Convenient | Authentic) ─────
-		{
-			float knobW = w * 0.85f;
-			float knobX = (w - knobW) * 0.5f;
-			ImGui::SetCursorPosX(knobX);
-			ImGui::BeginGroup();
-			ImGui::PushItemWidth(knobW);
-			static const char *items[] = { "Convenient", "Authentic" };
-			ATTouchSegmented("Emulation experience",
-				&s_experience, items, 2);
-			ImGui::PopItemWidth();
-			ImGui::EndGroup();
-
-			ImGui::SetCursorPosX(knobX);
-			ImGui::PushTextWrapPos(knobX + knobW);
-			ImGui::TextColored(ATMobileCol(pal.textMuted),
-				s_experience == 1
-				? "Authentic: hardware artifacts, drive sounds, "
-				  "accurate disk timing, no SIO patches."
-				: "Convenient: clean display, fast SIO loading, no "
-				  "drive sounds.  Right for casual play.");
-			ImGui::PopTextWrapPos();
-		}
-
-		ImGui::Dummy(ImVec2(0, dp(16.0f)));
-
-		// ── Knob 2: Hardware add-ons (On | Off) ─────────────────────
-		// Skip silently for 5200 hardware mode — none of the four
-		// add-ons (VBXE/Covox/Stereo POKEY/1088K) apply to it.  For
-		// 5200 we just hide the toggle; the apply helpers also no-op
-		// for 5200 so this is purely a UI tidy.
-		const bool is5200 =
-			(g_sim.GetHardwareMode() == kATHardwareMode_5200);
-		if (!is5200) {
-			float knobW = w * 0.85f;
-			float knobX = (w - knobW) * 0.5f;
-			ImGui::SetCursorPosX(knobX);
-			ImGui::BeginGroup();
-			ImGui::PushItemWidth(knobW);
-			ATTouchToggle("Modern-demo hardware add-ons", &s_addonsOn);
-			ImGui::PopItemWidth();
-			ImGui::EndGroup();
-
-			ImGui::SetCursorPosX(knobX);
-			ImGui::PushTextWrapPos(knobX + knobW);
-			ImGui::TextColored(ATMobileCol(pal.textMuted),
-				s_addonsOn
-				? "On: VBXE, Covox, Stereo POKEY, 1088 KB RAM enabled. "
-				  "Required for most modern Atari demos."
-				: "Off: stock 800XL/130XE hardware.  Right for "
-				  "period-accurate originals.");
-			ImGui::PopTextWrapPos();
-		}
-
-		ImGui::Dummy(ImVec2(0, dp(24.0f)));
-
-		// ── Action buttons — centered, stacked ─────────────────────
-		float btnW = dp(280.0f);
+		ImGui::Spacing();
+		float btnW = w < dp(300.0f) ? w : dp(300.0f);
 		float btnH = dp(56.0f);
 
 		ImGui::SetCursorPosX((w - btnW) * 0.5f);
@@ -526,7 +477,6 @@ void RenderFirstRunWizard(ATSimulator &sim, ATUIState &uiState,
 			s_romFolderMode = true;
 			s_fileBrowserNeedsRefresh = true;
 			mobileState.currentScreen = ATMobileUIScreen::FileBrowser;
-			SetFirstRunComplete();
 		}
 
 		ImGui::Dummy(ImVec2(0, dp(12.0f)));
@@ -540,7 +490,6 @@ void RenderFirstRunWizard(ATSimulator &sim, ATUIState &uiState,
 		{
 			applyChosenDefaults();
 			mobileState.currentScreen = ATMobileUIScreen::None;
-			SetFirstRunComplete();
 		}
 
 		ImGui::Dummy(ImVec2(0, dp(16.0f)));
@@ -553,30 +502,16 @@ void RenderFirstRunWizard(ATSimulator &sim, ATUIState &uiState,
 		// FirstRunComplete is marked here so even if the user closes
 		// the multi-page wizard mid-flow, they don't get prompted by
 		// this shortened wizard again.
+		ImGui::SetCursorPosX((w - btnW) * 0.5f);
+		if (ATTouchButton("More options...", ImVec2(btnW, dp(48.0f)),
+			ATTouchButtonStyle::Subtle))
 		{
-			const char *more = "More options...";
-			ImVec2 ts = ImGui::CalcTextSize(more);
-			ImGui::SetCursorPosX((w - ts.x) * 0.5f);
-			ImGui::PushStyleColor(ImGuiCol_Text, ATMobileCol(pal.accent));
-			ImGui::TextUnformatted(more);
-			ImGui::PopStyleColor();
-			ImVec2 linkMin = ImGui::GetItemRectMin();
-			ImVec2 linkMax = ImGui::GetItemRectMax();
-			// Expand hit area slightly so the link is touch-friendly
-			// without making it look like a button.
-			linkMin.y -= dp(8.0f);
-			linkMax.y += dp(8.0f);
-			linkMin.x -= dp(16.0f);
-			linkMax.x += dp(16.0f);
-			if (ImGui::IsMouseHoveringRect(linkMin, linkMax)
-				&& ImGui::IsMouseClicked(ImGuiMouseButton_Left))
-			{
-				applyChosenDefaults();
-				SetFirstRunComplete();
-				extern void Wiz_Open(ATUIState &);
-				Wiz_Open(uiState);
-			}
+			applyChosenDefaults();
+			// Don't re-enable add-ons the user explicitly switched off.
+			g_setupWiz.addonsPageSeeded = true;
+			Wiz_Open(uiState);
 		}
+		ATTouchEndDragScroll();
 	}
 	ImGui::End();
 }

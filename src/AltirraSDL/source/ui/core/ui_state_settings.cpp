@@ -20,6 +20,7 @@
 #include <settings.h>
 
 #include "ui_main.h"
+#include "app/frame_timing.h"
 #include "ui_virtual_keyboard.h"
 #include "display_advisor.h"
 #include "netplay/netplay_glue.h"
@@ -37,6 +38,15 @@ void LoadCallback(uint32 /*profileId*/, ATSettingsCategory mask, VDRegistryKey& 
 		return;
 
 	ATDisplayAdvisor::Cancel();
+	g_uiState.presentationSkip = key.getEnumInt("View: Presentation skip", 4, 0);
+	g_uiState.frameDelayMs = key.getEnumInt("View: Frame delay ms", 16, 0);
+	const int frames = key.getInt("View: Frames in flight", 1);
+	g_uiState.framesInFlight = frames >= 1 && frames <= 3 ? frames : 1;
+	// The original on/off key used 0 and 1, which are also frame counts.
+	g_uiState.runAheadFrames = key.getEnumInt("View: Run ahead", 4, 0);
+	if (g_uiState.presentationSkip)
+		g_uiState.runAheadFrames = 0;
+	g_runAheadBudget.Reset();
 	const bool enabled = key.getBool("View: Screen effects enabled",
 		g_uiState.screenEffectsMode != ATUIState::kSFXMode_None);
 	g_uiState.screenEffectsMode = enabled
@@ -61,6 +71,10 @@ void SaveCallback(uint32 /*profileId*/, ATSettingsCategory mask, VDRegistryKey& 
 	if (!(mask & kATSettingsCategory_View))
 		return;
 
+	key.setInt("View: Presentation skip", g_uiState.presentationSkip);
+	key.setInt("View: Frame delay ms", g_uiState.frameDelayMs);
+	key.setInt("View: Frames in flight", g_uiState.framesInFlight);
+	key.setInt("View: Run ahead", g_uiState.runAheadFrames);
 	key.setBool("View: Screen effects enabled",
 		g_uiState.screenEffectsMode != ATUIState::kSFXMode_None);
 

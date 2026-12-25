@@ -129,15 +129,25 @@ GLuint GLCreateProgramMultiFS(const char *vsSrc, const char *const *fsSources, i
 	return GLLinkProgram(vs, fs);
 }
 
+static void GLAllocateTexture(int w, int h, GLenum internalFormat,
+	GLenum format, GLenum type)
+{
+#if !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
+	if (!glTexStorage2D) {
+		glTexImage2D(GL_TEXTURE_2D, 0, internalFormat, w, h, 0, format, type, nullptr);
+		return;
+	}
+#endif
+	glTexStorage2D(GL_TEXTURE_2D, 1, internalFormat, w, h);
+}
+
 GLuint GLCreateTexture2D(int w, int h, GLenum internalFormat, GLenum format,
 	GLenum type, const void *data, bool linear)
 {
 	GLuint tex;
 	glGenTextures(1, &tex);
 	glBindTexture(GL_TEXTURE_2D, tex);
-	// Use immutable storage for predictable texture lifetime and driver
-	// allocation behavior.
-	glTexStorage2D(GL_TEXTURE_2D, 1, internalFormat, w, h);
+	GLAllocateTexture(w, h, internalFormat, format, type);
 	if (data)
 		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, format, type, data);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, linear ? GL_LINEAR : GL_NEAREST);
@@ -168,7 +178,7 @@ GLuint GLCreateXRGB8888Texture(int w, int h, bool linear, const void *data) {
 	GLuint tex;
 	glGenTextures(1, &tex);
 	glBindTexture(GL_TEXTURE_2D, tex);
-	glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, w, h);
+	GLAllocateTexture(w, h, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE);
 
 #if !defined(__EMSCRIPTEN__)
 	if (GLGetActiveProfile() == GLProfile::ES30) {

@@ -30,6 +30,9 @@
 #include <vd2/Kasumi/pixmaputils.h>
 #include <at/ataudio/audiooutput.h>
 #include <at/ataudio/pokeytables.h>
+#ifdef AT_SDL3_PORTABLE
+#include <at/ataudio/pokeyrenderer.h>
+#endif
 #include <at/atcore/address.h>
 #include <at/atcore/asyncdispatcherimpl.h>
 #include <at/atcore/bussignal.h>
@@ -1230,7 +1233,8 @@ void ATSimulator::PostInterruptingEvent(ATSimulatorEvent ev) {
 }
 
 void ATSimulator::NotifyEvent(ATSimulatorEvent ev) {
-	mpSimEventManager->NotifyEvent(ev);
+	if (!mbPreviewFrame)
+		mpSimEventManager->NotifyEvent(ev);
 }
 
 ATDiskInterface& ATSimulator::GetDiskInterface(int index) {
@@ -3404,6 +3408,202 @@ void ATSimulator::LoadCartridgeBASIC() {
 	mpCartridge[0]->Load(L"special:basic", memstream, &ctx);
 }
 
+#ifdef AT_SDL3_PORTABLE
+// These runtime details intentionally do not belong in portable save files.
+// In particular, ATPokeyEmulator::LoadState cold-resets its renderer, which
+// would otherwise lose the fractional sample phase and filter history every
+// frame. Route both speculation and restoration through a disconnected mixer.
+class ATFramePreview final {
+public:
+	static bool HasPendingReset(const ATPokeyEmulator& pokey) {
+		return pokey.mpResetTimersEvent || pokey.mpResetTimers2Event;
+	}
+
+	static bool HasObservers(const ATGTIAEmulator& gtia, const ATPokeyEmulator& pokey) {
+		return !gtia.mVideoTaps.IsEmpty() || !gtia.mRawFrameCallbacks.IsEmpty()
+			|| !gtia.mLightSensors.empty() || pokey.mRegisterWriteObserver
+			|| pokey.mRegisterStateInvalidatedObserver || pokey.mpTraceOutput
+			|| pokey.IsTraceSIOEnabled();
+	}
+
+	ATFramePreview(ATPokeyEmulator& pokey, ATGTIAEmulator& gtia)
+		: mPokey(pokey), mGTIA(gtia), mpOriginal(pokey.mpRenderer)
+		, mpAudioOut(pokey.mpAudioOut)
+	{
+		mScratch.Init(pokey.mpScheduler, pokey.mpTables, nullptr);
+		mScratch.StartBlock();
+		// Match GTIA's CONSOL speaker line without a host sample player.
+		mScratch.SetSpeaker((gtia.mSwitchOutput & 8) != 0);
+		// SaveState materializes lazily updated timer counters and clock
+		// offsets. Keep the original caches with their matching renderer.
+		std::copy_n(pokey.mCounter, 4, mCounter);
+		std::copy_n(pokey.mCounterBorrow, 4, mBorrow);
+		// Pending AUDF writes take effect after a hardware delay.
+		std::copy_n(pokey.mAUDFP1A, 4, mFrequencyA);
+		std::copy_n(pokey.mAUDFP1B, 4, mFrequencyB);
+		std::copy_n(pokey.mAUDFP1Time, 4, mFrequencyTime);
+		mClock15 = pokey.mLast15KHzTime;
+		mClock64 = pokey.mLast64KHzTime;
+		mPokeyRegisters = pokey.mState;
+		mSpeakerActive = pokey.mbSpeakerActive;
+		for (int i = 0; i < 4; ++i) {
+			mDeferred[i] = pokey.mbDeferredTimerEvents[i];
+			if (mDeferred[i]) {
+				mStarts[i] = pokey.mDeferredTimerStarts[i];
+				mPeriods[i] = pokey.mDeferredTimerPeriods[i];
+			}
+		}
+		std::copy_n(gtia.mTRIG, 4, mTrigger);
+		std::copy_n(gtia.mTRIGLatched, 4, mLatched);
+		std::copy_n(gtia.mTRIGSECAMLastUpdate, 4, mLastUpdate);
+		mRegisters = gtia.mState;
+		for (int i = 0; i < 8; ++i)
+			mSprites[i] = gtia.mSprites[i].mState;
+	}
+
+	void Begin() {
+		mPokey.mpRenderer = &mScratch;
+		mPokey.mpAudioOut = nullptr;
+	}
+
+	~ATFramePreview() {
+		Restore();
+	}
+
+	void Restore() {
+		if (!mpOriginal)
+			return;
+
+		mPokey.mpRenderer = mpOriginal;
+		mpOriginal = nullptr;
+		mPokey.mpAudioOut = mpAudioOut;
+		mPokey.mpScheduler->UnsetEvent(mPokey.mpResetTimersEvent);
+		mPokey.mpScheduler->UnsetEvent(mPokey.mpResetTimers2Event);
+		std::copy_n(mCounter, 4, mPokey.mCounter);
+		std::copy_n(mBorrow, 4, mPokey.mCounterBorrow);
+		std::copy_n(mFrequencyA, 4, mPokey.mAUDFP1A);
+		std::copy_n(mFrequencyB, 4, mPokey.mAUDFP1B);
+		std::copy_n(mFrequencyTime, 4, mPokey.mAUDFP1Time);
+		mPokey.mLast15KHzTime = mClock15;
+		mPokey.mLast64KHzTime = mClock64;
+		mPokey.mState = mPokeyRegisters;
+		mPokey.mbSpeakerActive = mSpeakerActive;
+		for (int i = 0; i < 4; ++i) {
+			mPokey.mbDeferredTimerEvents[i] = mDeferred[i];
+			if (mDeferred[i]) {
+				mPokey.mDeferredTimerStarts[i] = mStarts[i];
+				mPokey.mDeferredTimerPeriods[i] = mPeriods[i];
+			}
+		}
+		std::copy_n(mTrigger, 4, mGTIA.mTRIG);
+		std::copy_n(mLatched, 4, mGTIA.mTRIGLatched);
+		std::copy_n(mLastUpdate, 4, mGTIA.mTRIGSECAMLastUpdate);
+		mGTIA.mState = mRegisters;
+		for (int i = 0; i < 8; ++i)
+			mGTIA.mSprites[i].mState = mSprites[i];
+	}
+
+private:
+	ATPokeyEmulator& mPokey;
+	ATGTIAEmulator& mGTIA;
+	ATPokeyRenderer *mpOriginal;
+	IATAudioOutput *mpAudioOut;
+	ATPokeyRenderer mScratch;
+	ATPokeyRegisterState mPokeyRegisters;
+	int mCounter[4], mBorrow[4], mFrequencyA[4], mFrequencyB[4];
+	uint32 mFrequencyTime[4];
+	uint32 mClock15, mClock64, mStarts[4], mPeriods[4];
+	bool mDeferred[4], mSpeakerActive;
+	uint8 mTrigger[4], mLatched[4];
+	uint32 mLastUpdate[4];
+	ATGTIARegisterState mRegisters;
+	ATGTIAEmulator::SpriteState mSprites[8];
+};
+
+const char *ATSimulator::PreviewFrames(int count, const vdfunction<void()>& discardIntermediate) {
+	if (count < 1 || count > 3)
+		return "Run-ahead supports one to three frames";
+
+	// Advance() stops exactly on the GTIA frame boundary. Never consume a
+	// partially rendered frame or step over a queued debugger request.
+	if (mAntic.GetBeamX() || mAntic.GetBeamY() != 248 || mGTIA.IsFrameInProgress()
+		|| mPendingEvent || mbRunSingleCycle || mbBreakOnFrameEnd
+		|| mBreakOnScanline >= 0 || mStartupDelay || mStartupDelay2
+		|| ATFramePreview::HasPendingReset(mPokey))
+		return "Waiting for a stable frame boundary";
+	if (mpPrivateData->mpPokeyWriteLogger || ATFramePreview::HasObservers(mGTIA, mPokey)
+		|| mpPrivateData->mpFrontEnd || mpHLEBasicLoader)
+		return "Recording, frame observer or BASIC loader active";
+
+	// The CPU and ANTIC can change floating bus latches, which are
+	// independent of RAM and absent from the portable snapshot.
+	const uint8 bus = mpMemMan->mBusValue;
+	const uint8 ioBus = mpMemMan->ReadFloatingIoDataBus();
+	ATFramePreview preview(mPokey, mGTIA);
+	vdrefptr<IATSerializable> snapshot;
+	try {
+		CreateSnapshot(~snapshot, nullptr);
+	} catch (...) {
+		return "Could not capture preview state";
+	}
+	if (!snapshot)
+		return "Could not capture preview state";
+
+	preview.Begin();
+	const auto counters = mAntic.GetPreviewCounters();
+	mbPreviewFrame = true;
+	bool completed = false;
+	try {
+		// Even a one-scanline Advance budget must finish within this bound.
+		const uint32 limit = (mAntic.GetScanlineCount() + 2) * count;
+		uint32 presented = counters.presented;
+		for (uint32 i = 0; i < limit; ++i) {
+			if (Advance(false) != kAdvanceResult_Running)
+				break;
+			if (mAntic.GetPresentedFrameCounter() == presented)
+				continue;
+
+			// Run every GTIA frame, including collision and latch updates.
+			// Only the final prediction needs conversion and presentation.
+			if (!--count) {
+				completed = true;
+				break;
+			}
+			presented = mAntic.GetPresentedFrameCounter();
+			discardIntermediate();
+		}
+	} catch (...) {
+		// Restore even when the speculative instruction stream traps.
+	}
+
+	if (!completed)
+		mGTIA.DiscardInFlightFrame();
+	mbRunning = true;
+	mPendingEvent = kATSimEvent_None;
+	// CPU state reload anchors IRQ/NMI times to ANTIC's HALT counter.
+	mAntic.RestorePreviewCounters(counters);
+	bool restored = false;
+	try {
+		restored = ApplySnapshot(*snapshot, nullptr);
+	} catch (...) {
+		// Recover after reconnecting the live renderer below.
+	}
+	mbPreviewFrame = false;
+	if (!restored) {
+		preview.Restore();
+		mGTIA.DiscardInFlightFrame();
+		ColdReset();
+		Pause();
+		return "Preview restore failed. Emulation paused";
+	}
+	mpMemMan->mBusValue = bus;
+	mpMemMan->WriteIoDataBus(ioBus);
+	// The normal load path increments the raw frame number.
+	mAntic.RestorePreviewCounters(counters);
+	return completed ? "" : "Preview interrupted";
+}
+#endif
+
 ATSimulator::AdvanceResult ATSimulator::Advance(bool dropFrame) {
 	if (!mbRunning)
 		return kAdvanceResult_Stopped;
@@ -4740,7 +4940,7 @@ bool ATSimulator::ApplySnapshot(const IATSerializable& snapshot, ATStateLoadCont
 
 			uint64 kernelFirmware = 0;
 			
-			if (savestate.mpOsRom)
+			if (!mbPreviewFrame && savestate.mpOsRom)
 				kernelFirmware = mpFirmwareManager->GetFirmwareByRefString(savestate.mpOsRom->mRefString.c_str(), ATIsKernelFirmwareType);
 
 			if (stateLoadCtx) {
@@ -4771,7 +4971,7 @@ bool ATSimulator::ApplySnapshot(const IATSerializable& snapshot, ATStateLoadCont
 			// If we have banking info in the save state, use that to try to match a closest memory mode,
 			// in preference to the indicated memory mode.
 			ATMemoryMode memoryMode = savestate.mMemoryMode;
-			if (savestate.mXmemPortbMask && !mpUltimate1MB) {
+			if (!mbPreviewFrame && savestate.mXmemPortbMask && !mpUltimate1MB) {
 				// Look for the closest mode that is equal to or a superset of the available banking bits.
 				// Order doesn't matter as we can reorder the banks on load.
 
@@ -4910,7 +5110,7 @@ bool ATSimulator::ApplySnapshot(const IATSerializable& snapshot, ATStateLoadCont
 			if (kernelFirmware && kernelFirmware != mActualKernelId)
 				SetKernel(kernelFirmware);
 
-			if (savestate.mpBasicRom) {
+			if (!mbPreviewFrame && savestate.mpBasicRom) {
 				uint64 basicFirmware = mpFirmwareManager->GetFirmwareByRefString(savestate.mpBasicRom->mRefString.c_str(), ATIsBasicFirmwareType);
 
 				if (basicFirmware && basicFirmware != mActualBasicId)
@@ -4954,7 +5154,7 @@ bool ATSimulator::ApplySnapshot(const IATSerializable& snapshot, ATStateLoadCont
 			if (mpUltimate1MB)
 				mpUltimate1MB->LoadState(savestate.mpU1mb, ctx);
 
-			if (savestate.mbHLELoaderStatePresent) {
+			if (!mbPreviewFrame && savestate.mbHLELoaderStatePresent) {
 				if (savestate.mpHLEProgram) {
 					if (!mpHLEProgramLoader) {
 						mpHLEProgramLoader = new ATHLEProgramLoader;
@@ -4980,14 +5180,16 @@ bool ATSimulator::ApplySnapshot(const IATSerializable& snapshot, ATStateLoadCont
 
 			mpDeviceManager->LoadState(savestate.mpDeviceStates);
 
-			mpPrivateData->mRunTimeBaseSeconds = std::max<double>(0.0, savestate.mSimRunTimeSeconds);
-			mpPrivateData->mRunTimeBaseTick = mScheduler.GetTick64();
-			mpPrivateData->mColdResetTime = mpPrivateData->mRunTimeBaseTick - (uint64)(fmod(mpPrivateData->mRunTimeBaseSeconds, 0x1.0p+64) + 0.5);
+			// A video preview did not start a new timing epoch.
+			if (!mbPreviewFrame) {
+				mpPrivateData->mRunTimeBaseSeconds = std::max<double>(0.0, savestate.mSimRunTimeSeconds);
+				mpPrivateData->mRunTimeBaseTick = mScheduler.GetTick64();
+				mpPrivateData->mColdResetTime = mpPrivateData->mRunTimeBaseTick - (uint64)(fmod(mpPrivateData->mRunTimeBaseSeconds, 0x1.0p+64) + 0.5);
 
-			mpPrivateData->mRealRunTimeBaseSeconds = std::max<double>(0.0, savestate.mRealRunTimeSeconds);
-			mpPrivateData->mRealRunTimeBaseTick = VDGetPreciseTick();
-			mpPrivateData->mColdStartId = savestate.mColdStartId;
-
+				mpPrivateData->mRealRunTimeBaseSeconds = std::max<double>(0.0, savestate.mRealRunTimeSeconds);
+				mpPrivateData->mRealRunTimeBaseTick = VDGetPreciseTick();
+				mpPrivateData->mColdStartId = savestate.mColdStartId;
+			}
 
 			ApplyVideoStandard();
 
@@ -5038,7 +5240,9 @@ bool ATSimulator::ApplySnapshot(const IATSerializable& snapshot, ATStateLoadCont
 			throw ATInvalidSaveStateException();
 		}
 	} catch(...) {
-		ColdReset();
+		// Preview recovery first needs to reconnect the live audio renderer.
+		if (!mbPreviewFrame)
+			ColdReset();
 		throw;
 	}
 
@@ -5855,6 +6059,16 @@ void ATSimulator::AnticNegateRDY() {
 }
 
 void ATSimulator::AnticEndFrame() {
+	// Advance keyboard timers, pots and audio blocks on every prediction.
+	// ATFramePreview disconnects the mixer and uses a private renderer so
+	// neither edge buffers nor samples can reach the host.
+	if (mbPreviewFrame) {
+		VDCPUCleanupExtensions();
+		mPokey.AdvanceFrame(false, mScheduler.GetTick64());
+		mGTIA.UpdateScreen(false, false);
+		return;
+	}
+
 	// Make sure we are not entering heavy vectorized code in a bad state, particularly
 	// AVX dirty upper registers.
 	VDCPUCleanupExtensions();
@@ -5985,7 +6199,7 @@ void ATSimulator::AnticEndScanline() {
 		NotifyEvent(kATSimEvent_ScanlineBreakpoint);
 	}
 
-	if (y == 248) {
+	if (y == 248 && !mbPreviewFrame) {
 		if (mpCheatEngine)
 			mpCheatEngine->ApplyCheats();
 
@@ -5999,7 +6213,8 @@ void ATSimulator::AnticEndScanline() {
 
 	ATSCHEDULER_ADVANCE(&mSlowScheduler);
 
-	mpPrivateData->mAsyncDispatcher.RunCallbacks();
+	if (!mbPreviewFrame)
+		mpPrivateData->mAsyncDispatcher.RunCallbacks();
 }
 
 bool ATSimulator::AnticIsNextCPUCycleWrite() {
@@ -6015,6 +6230,10 @@ void ATSimulator::AnticForceNextCPUCycleSlow() {
 }
 
 void ATSimulator::AnticOnVBlank() {
+	// Hold the already sampled inputs, including autofire phase.
+	if (mbPreviewFrame)
+		return;
+
 	if (mpJoysticks)
 		mpJoysticks->Poll();
 
@@ -6043,7 +6262,7 @@ void ATSimulator::GTIASetSpeaker(bool newState) {
 }
 
 void ATSimulator::GTIASelectController(uint8 index, bool potsEnabled) {
-	if (mpInputManager)
+	if (!mbPreviewFrame && mpInputManager)
 		mpInputManager->Select5200Controller(index, potsEnabled);
 }
 
