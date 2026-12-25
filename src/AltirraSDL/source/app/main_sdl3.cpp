@@ -703,7 +703,8 @@ static void HandleEvents() {
 			//      keyboard before navigating.  Without this branch,
 			//      pressing Back with the VKB up would open the
 			//      hamburger and leave the keyboard stranded behind it.)
-			//   2. A game is running → open the hamburger pause menu.
+			//   2. A game is running → open the hamburger pause menu,
+			//      unless the host wants normal Atari key routing.
 			//   3. No game and somehow on None → return to the library.
 			if (ev.type == SDL_EVENT_KEY_DOWN
 				&& ev.key.key == SDLK_ESCAPE
@@ -712,12 +713,16 @@ static void HandleEvents() {
 				if (g_uiState.showVirtualKeyboard) {
 					g_uiState.showVirtualKeyboard = false;
 					ATUIVirtualKeyboard_ReleaseAll(g_sim);
-				} else if (g_mobileState.gameLoaded) {
-					ATMobileUI_OpenMenu(g_sim, g_mobileState);
-				} else {
-					g_mobileState.currentScreen = ATMobileUIScreen::GameBrowser;
+					continue;
 				}
-				continue;
+				if (!g_mobileState.gameLoaded) {
+					g_mobileState.currentScreen = ATMobileUIScreen::GameBrowser;
+					continue;
+				}
+				if (g_mobileState.escapeOpensMenu) {
+					ATMobileUI_OpenMenu(g_sim, g_mobileState);
+					continue;
+				}
 			}
 		}
 

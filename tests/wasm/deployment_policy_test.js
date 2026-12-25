@@ -35,6 +35,23 @@ if (inlineScripts.length !== 1)
   throw new Error(`expected one application script, found ${inlineScripts.length}`);
 new Function(inlineScripts[0]);
 
+// Exercise the shipped deep-link parser and runtime hook together.
+// An omitted or malformed option must leave the default shortcut intact.
+const deepLink = fs.readFileSync(require('path').join(
+  require('path').dirname(path), 'wasm_lib_deeplink.js'), 'utf8');
+for (const [option, expected] of [
+  ['', []], ['&escmenu=invalid', []], ['&escmenu=0', [0]], ['&escmenu=1', [1]],
+]) {
+  const window = {location: {search: '?embed=1&ui=gaming' + option}};
+  new Function('window', deepLink)(window);
+  const calls = [];
+  window.ATLibDeepLink.parseUrl([]);
+  window.ATLibDeepLink.onRuntimeReady({
+    _ATWasmSetEscapeMenu: (value) => calls.push(value),
+  });
+  require('assert').deepStrictEqual(calls, expected, 'Escape menu ' + option);
+}
+
 const policySource = between(
   '    function applyNetplayDeploymentPolicy()',
   '    function decideFirstRunAction()');

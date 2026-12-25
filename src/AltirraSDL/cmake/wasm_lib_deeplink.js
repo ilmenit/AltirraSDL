@@ -87,6 +87,7 @@
     //   filter:     0..4|null         (?filter=point|bilinear|sharp|bicubic|auto)
     //   artifact:   0..6|null         (?artifact=none|ntsc|pal|ntschi|palhi|auto|autohi)
     //   vkbd:       true|false|null   (?vkbd=0|1)
+    //   escmenu:    true|false|null   (?escmenu=0|1)
     //   consolekeys:true|false|null   (?consolekeys=0|1)
     //   autofire:   true|false|null   (?autofire=0|1)
     //   stretch:    0..4|null         (?stretch=fill|preserve|square|integral|integral_preserve)
@@ -102,6 +103,7 @@
     filter:      null,
     artifact:    null,
     vkbd:        null,
+    escmenu:     null,
     consolekeys: null,
     autofire:    null,
     stretch:     null,
@@ -508,6 +510,14 @@
         log('vkbd=' + (window.__altirraLib.vkbd ? '1' : '0'));
       } else if (vkbdRaw) {
         log('ignored unknown vkbd value:', vkbdRaw);
+      }
+
+      // ?escmenu=0 lets the emulated computer receive Escape during play.
+      var escMenuRaw = (p.get('escmenu') || '').trim();
+      if (escMenuRaw === '0' || escMenuRaw === '1') {
+        window.__altirraLib.escmenu = (escMenuRaw === '1');
+      } else if (escMenuRaw) {
+        log('ignored unknown escmenu value:', escMenuRaw);
       }
 
       // ?consolekeys=0|1 — show/hide the console-key row
@@ -1218,6 +1228,9 @@
     }
     if (lib.vkbd !== null && Module._ATWasmSetVirtualKeyboard) {
       try { Module._ATWasmSetVirtualKeyboard(lib.vkbd ? 1 : 0); } catch (e) {}
+    }
+    if (lib.escmenu !== null && Module._ATWasmSetEscapeMenu) {
+      try { Module._ATWasmSetEscapeMenu(lib.escmenu ? 1 : 0); } catch (e) {}
     }
     if (lib.consolekeys !== null && Module._ATWasmSetConsoleKeys) {
       try { Module._ATWasmSetConsoleKeys(lib.consolekeys ? 1 : 0); } catch (e) {}

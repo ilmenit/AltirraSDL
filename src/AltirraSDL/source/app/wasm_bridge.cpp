@@ -1553,6 +1553,18 @@ void ATWasmSetConsoleKeys(int on) {
 	ATMobileUI_SetConsoleKeysEnabled(g_mobileState, on != 0);
 }
 
+// The host controls only the gameplay shortcut. Escape still dismisses
+// open UI, and the menu button remains available.
+extern "C" EMSCRIPTEN_KEEPALIVE
+int ATWasmGetEscapeMenu() {
+	return g_mobileState.escapeOpensMenu ? 1 : 0;
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE
+void ATWasmSetEscapeMenu(int on) {
+	g_mobileState.escapeOpensMenu = on != 0;
+}
+
 // Auto-fire toggle (?autofire= deep link / embedder JS).  When on,
 // holding fire A — the on-screen fire button or the external trigger
 // from ATWasmSetJoystick — pulses the button at ~10 Hz instead of a

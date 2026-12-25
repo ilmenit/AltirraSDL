@@ -222,7 +222,7 @@ phone but it makes pixel-art text fuzzy and adds visible color
 smearing on high-resolution Atari modes (the 80-column GR.0 text
 GTIA puts up at the start of many `.xex` titles).
 
-The four params below override the gaming-mode defaults so an
+The parameters below override the gaming-mode defaults so an
 embed author can pick the look that fits their game.  Each one is
 optional — leaving the param off keeps whatever the user's saved
 preference / gaming-mode preset chose.
@@ -232,6 +232,7 @@ preference / gaming-mode preset chose.
 | `crt`       | `0`, `1`                                                | `0` applies the **Efficient** preset (no scanlines/bloom/distortion/vignette, screen effects off, artifacting off, point filter).  `1` applies **Quality** (full CRT look — scanlines, bloom, distortion, vignette, sharp-bilinear filter, artifacting Auto).  Same routing as the page-bar CRT button. |
 | `filter`    | `point`, `bilinear`, `sharp` (= `sharpbilinear`), `bicubic`, `auto` | Display upscale filter applied AFTER the `crt=` preset.  Lets you keep the CRT look (`crt=1`) but force `filter=point` for crisp text overlays, or vice versa. |
 | `artifact`  | `none`, `ntsc`, `pal`, `ntschi`, `palhi`, `auto`, `autohi` | Color artifacting mode.  `none` is the right pick for any title that draws solid-color graphics or pixel-art text.  `auto` matches the active video standard (PAL → PAL artifacting, NTSC → NTSC).  The `*hi` variants are higher-quality / higher-cost shaders for the same look. |
+| `escmenu` | `0`, `1` | In Gaming Mode, `0` sends Escape to the Atari during play. The default (`1`) opens the pause menu. The menu button still works, and Escape still dismisses the virtual keyboard and open menus. Browsers may reserve Escape to leave fullscreen. |
 | `vkbd`      | `0`, `1`                                                | Show or hide the on-screen Atari keyboard at startup.  In embed mode the page-bar **⌨ Keyboard** button is hidden along with all the other chrome, so this is the only way for an embed visitor to reach the keyboard if the game needs it.  The keyboard can still be dismissed with **F12** (PC keyboard) or by tapping the X icon (touch). |
 | `stretch`   | `fill`, `preserve`, `square`, `integral`, `integral_preserve` | Display stretch mode.  See the **Pixel-perfect text** section below — `integral` is the only mode that guarantees every Atari pixel maps to the same number of destination pixels at any iframe size, so it is the right pick for titles whose hi-res GR.0 text needs to look crisp.  Default is `preserve` (gaming-mode default). |
 
@@ -336,6 +337,15 @@ for `stretch=preserve` (the default) and **only** if you accept the
 non-integer per-pixel scaling that comes with it.  For
 pixel-perfect text use `stretch=integral` and one of the source-
 matching aspects above.
+
+#### Using Escape in an Atari program
+
+Load `index.html?embed=1&lib=mygame.atr&escmenu=0` for games that use
+the Atari Escape key. Once the runtime is ready, a same-origin host
+can call `iframe.contentWindow.Module._ATWasmSetEscapeMenu(0)` to
+send Escape to the Atari or pass `1` to restore the menu shortcut.
+`Module._ATWasmGetEscapeMenu()` returns the current value. The setting
+lasts only for this page load and has no effect in Desktop Mode.
 
 #### Showing the virtual keyboard only on mobile
 

@@ -80,10 +80,16 @@ That is the whole tutorial.  See **EMBED.md** for the full URL
 reference, custom firmware, layout overrides for non-standard
 deploy paths, and the security model.
 
+## Escape during gameplay
+
+By default Escape opens the Gaming Mode menu. To send Escape to the
+Atari instead, use `?embed=1&lib=mygame.xex&escmenu=0`. The menu button
+remains available. See [the embedding reference](EMBED.md) for runtime controls.
+
 ## Common display tweaks
 
-Add any of these to the URL to override the default look.  All four
-work together — combine them to taste.
+Add any of these to the URL to override the default look.  These settings
+can be combined.
 
 | Param      | Values                                     | What it does |
 |------------|--------------------------------------------|--------------|

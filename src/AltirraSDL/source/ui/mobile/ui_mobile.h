@@ -51,6 +51,9 @@ struct ATMobileUIState {
 	// Whether a game is loaded (affects idle screen)
 	bool gameLoaded = false;
 
+	// WASM hosts may override this for the page lifetime only.
+	bool escapeOpensMenu = true;
+
 	// Top bar auto-hide timer (seconds of inactivity)
 	float topBarTimer = 0.0f;
 	bool topBarVisible = true;
