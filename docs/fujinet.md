@@ -22,10 +22,28 @@ cartridge and no full-drive emulator on D1. They use the runtime managed by
 AltirraSDL; external FujiNet connections use CONFIG instead. FujiNet's
 Game Lobby and AltirraSDL's **Online Play** are separate multiplayer systems.
 
+## See who is playing before you boot
+
+Open **Tools → FujiNet**. The welcome page and the configured panel both
+offer two optional previews, even when FujiNet-PC is stopped.
+
+- **Preview games** reads the [Atari game list](https://lobby.fujinet.online/games?platform=atari)
+  from the [FujiNet Lobby](https://lobby.fujinet.online/). Player counts
+  are per game and can change before you join a table.
+- **Preview boards** reads the [ATASCII directory](https://fujinet.online/bbs/list/atari8/atascii).
+  Each address is the host and port of an individual board. The preview
+  follows the pinned client’s 32-board limit and filters out inactive boards.
+
+Only the requested list is fetched over HTTPS. **Refresh list** takes a
+new snapshot. **Cancel preview** stops a pending request and **Hide list**
+dismisses the results. Previews leave the Atari, local disks and runtime
+alone. They do not contact individual boards or log in. If the preview is
+unavailable, you can still launch the client.
+
 ## Panel layout
 
 The window follows setup first. A fresh installation shows **Set up FujiNet
-automatically** and the alternative connection routes; Lobby and BBS are
+automatically** and the alternative connection routes. The two Atari launch buttons stay
 hidden until the managed runtime is configured. Installation, dependency
 checks and connection/boot progress stay in the setup view. Once setup
 finishes, **Use FujiNet** leads with the activity buttons and **Setup and full
@@ -62,10 +80,10 @@ The **Use FujiNet** section in **Tools → FujiNet** offers:
 
 - **Network games / Lobby** boots the current official FujiNet Game Lobby.
   On first use, enter a player name on the Atari screen, then choose a game
-  and room. This is FujiNet multiplayer; AltirraSDL's Netplay lobby remains
+  and a table with Return. This is FujiNet multiplayer; AltirraSDL's Netplay lobby remains
   a separate feature.
 - **BBS directory** boots the official FujiNet Atari BBS Client, which loads
-  an online directory of ATASCII boards. Choose a board and press Return.
+  an online directory of ATASCII boards. Type a board number and press Return.
   SELECT opens local controls; OPTION disconnects. No modem driver, baud
   configuration or manually typed dialing commands are required.
 

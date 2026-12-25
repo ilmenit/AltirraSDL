@@ -204,6 +204,11 @@ Open **Tools → FujiNet → Set up FujiNet automatically** on a desktop
 build. AltirraSDL downloads and verifies the official FujiNet-PC runtime,
 then starts it and boots the Atari. No physical FujiNet is required.
 
+Before or after setup, use **Preview games** to see Atari games and player
+counts, or **Preview boards** to see ATASCII board names and addresses.
+Each preview fetches a public list on request. You can refresh it without
+starting FujiNet-PC, restarting the Atari or joining a server.
+
 After setup, choose **Network games / Lobby** or **BBS directory** to
 launch the official Atari clients. FujiNet-PC starts automatically when
 needed; progress and cancellation stay in the tool window. Setup moves

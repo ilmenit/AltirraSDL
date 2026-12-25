@@ -17,6 +17,9 @@
 - Gaming Mode can keep the joystick active alongside the keyboard or
   5200 keypad. Choose Joy2B or Joy2B+ in Settings → Controls for a
   second or third fire button in supported Atari computer games.
+- Preview FujiNet games, player counts and ATASCII board addresses before
+  setup or launch. Added mount progress, clearer connection and control
+  instructions, and fixes for cancelled setup and overlapping file requests.
 - Embedded browser games can use `escmenu=0` to route Escape to the
   emulated Atari during gameplay. The default still opens the menu.
 - Fixed RetroArch option registration, controller routing, Atari 5200

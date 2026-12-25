@@ -6,6 +6,8 @@
 #include "ui_mode.h"
 #include "ui_fonts.h"
 #include "../../media/fujinet_pc.h"
+#include "../../media/fujinet_directory.h"
+#include "http_client.h"
 #include "../../media/fujinet_mount.h"
 #include "../../media/fujinet_compat.h"
 #include "../../media/fujinet_install.h"
@@ -72,6 +74,7 @@ struct FileJob {
 	}
 };
 std::unique_ptr<FileJob> s_fileJob;
+std::unique_ptr<ATFujiNetDirectory::Preview> s_preview;
 // Authorized fork extension: these launch real FujiNet guest clients. Keep
 // the small catalog together so more activities can be added independently
 // of runtime installation and the verified mount-and-boot implementation.
@@ -83,10 +86,10 @@ struct Activity {
 };
 const Activity kActivities[] = {
 	{"lobby", "Network games / Lobby",
-		"Opens FujiNet's game lobby on the Atari. Enter a player name, then choose a game and room.",
+		"Enter a name on first use. Choose a game and a table with Return.",
 		"https://tnfs.fujinet.online/ATARI/_lobby.xex"},
 	{"bbs", "BBS directory",
-		"Opens FujiNet's Atari BBS directory. Choose a board and press Return. OPTION disconnects.",
+		"Type a board number and press Return. SELECT opens controls. OPTION disconnects.",
 		"https://raw.githubusercontent.com/FujiNetWIFI/fujinet-bbs-client/"
 		"cc65a935ca28f8650fb41e0916ed748e61afd9b0/ataribbs.xex"}
 };
@@ -115,6 +118,7 @@ bool s_guideDismissed = false;
 // UI transition only: collapse setup once it finishes, while respecting a
 // subsequent explicit expansion until another setup/launch is performed.
 bool s_setupWasComplete = false;
+bool s_controlsExpanded = false;
 bool s_open = false;
 bool s_loaded = false;
 bool s_lan = false;
@@ -156,6 +160,7 @@ std::string s_observedSettings;
 std::string s_runtimeEndpoint;
 std::mutex s_pickerMutex;
 std::string s_pickedPath;
+bool s_pickerFinished = false;
 
 bool Locked() {
 #ifdef ALTIRRA_NETPLAY_ENABLED
@@ -314,10 +319,9 @@ void SyncDeviceDraft() {
 	}
 }
 void PickCallback(void*, const char* const* files, int) {
-	if (files && files[0]) {
-		std::lock_guard<std::mutex> lock(s_pickerMutex);
-		s_pickedPath = files[0];
-	}
+	std::lock_guard<std::mutex> lock(s_pickerMutex);
+	s_pickedPath = files && files[0] ? files[0] : "";
+	s_pickerFinished = true;
 }
 void Browse() {
 	static const SDL_DialogFileFilter filters[] = {
@@ -328,7 +332,7 @@ void Browse() {
 #endif
 	};
 	ATUIShowOpenFileDialog('fnpc', PickCallback, nullptr, g_pWindow,
-		filters, 1, false);
+		filters, 1, false, nullptr, true);
 }
 bool RequireControl(IATDeviceNetSIOControl*& control) {
 	if (!CanChange()) return false;
@@ -655,7 +659,7 @@ void ATUIFujiNetStopRuntime() {
 	s_bootPending = false;
 	s_runtime.Stop();
 }
-bool ATUIFujiNetRunFile(const char* pathOrURL) {
+static bool StartFileJob(const char* pathOrURL) {
 	if (!CanChange() || !CanUseNative()) return false;
 	const auto& process = s_runtime.GetStatus();
 	if (!process.error.empty()) { s_error = process.error; return false; }
@@ -689,6 +693,13 @@ bool ATUIFujiNetRunFile(const char* pathOrURL) {
 		s_fileJob = std::move(job);
 		return true;
 	} catch (const std::exception& e) { s_error = e.what(); return false; }
+}
+bool ATUIFujiNetRunFile(const char* pathOrURL) {
+	if (s_activity) {
+		s_error = "Wait for the current FujiNet activity, or cancel it first.";
+		return false;
+	}
+	return StartFileJob(pathOrURL);
 }
 bool ATUIFujiNetReconnect() {
 	if (!CanUseNative()) return false;
@@ -914,7 +925,11 @@ bool ATUIFujiNetLaunchActivity(const char* id, const char* source) {
 	s_error.clear();
 	// Start without booting CONFIG: the current Atari session is untouched
 	// until the requested client has been downloaded, mounted and verified.
-	if (ATUIFujiNetAutoSetup(false)) return true;
+	if (ATUIFujiNetAutoSetup(false)) {
+		// A pending manual selection must not replace the chosen client.
+		s_runFileOpen = false;
+		return true;
+	}
 	s_activity.reset();
 	s_activityMessage.clear();
 	return false;
@@ -983,7 +998,7 @@ void PollActivity() {
 		return;
 	}
 	const auto source = s_activity->source;
-	if (!ATUIFujiNetRunFile(source.c_str())) {
+	if (!StartFileJob(source.c_str())) {
 		s_activity.reset();
 		s_activityMessage.clear();
 		return;
@@ -1063,22 +1078,39 @@ ATFujiNetUIStatus ATUIGetFujiNetStatus() {
 	return result;
 }
 void ATUIPollFujiNet() {
+	// Never wait for a network request on dialog close or guest startup.
+	if (s_preview) {
+		if (!s_open || Locked() || s_activity)
+			s_preview->cancel.store(true, std::memory_order_relaxed);
+		if (s_preview->cancel.load(std::memory_order_relaxed)
+			&& s_preview->done.load(std::memory_order_acquire))
+			s_preview.reset();
+	}
 	// Cancel before processing completed workers, so an invalidated activity
 	// can never boot on this frame merely because its download just finished.
 	if (s_activity && (Locked() || s_activity->profile != ATSettingsGetCurrentProfileId()))
 		ATUIFujiNetCancelActivity();
 	bool bootPreparedFile = false;
 	std::string picked, game;
+	bool pickerFinished;
 	{
 		std::lock_guard<std::mutex> lock(s_pickerMutex);
 		picked.swap(s_pickedPath);
+		pickerFinished = s_pickerFinished;
+		s_pickerFinished = false;
 		game.swap(s_pickedGame);
 	}
-	if (!picked.empty() && ATUIFujiNetSetRuntime(picked.c_str(), (unsigned)s_webPort)) {
-		// A manual pick is not the version the installer recorded.
-		s_runtimeVersion.clear();
-		Save();
-		if (s_autoContinue && RuntimeReady()) ContinueAutoSetup();
+	if (pickerFinished && !s_installJob && !s_activity && !s_repairPending) {
+		const bool selected = !picked.empty()
+			&& ATUIFujiNetSetRuntime(picked.c_str(), (unsigned)s_webPort);
+		if (!selected || !RuntimeReady())
+			s_autoContinue = false;
+		if (selected) {
+			// A manual pick is not the version the installer recorded.
+			s_runtimeVersion.clear();
+			Save();
+			if (s_autoContinue) ContinueAutoSetup();
+		}
 	}
 	if (s_installJob && s_installJob->done.load(std::memory_order_acquire)) {
 		auto result = std::move(s_installJob->result);
@@ -1100,7 +1132,8 @@ void ATUIPollFujiNet() {
 			s_autoContinue = false;
 		}
 	}
-	if (!game.empty()) ATUIFujiNetRunFile(game.c_str());
+	if (!game.empty() && s_runFileOpen && !s_activity)
+		ATUIFujiNetRunFile(game.c_str());
 	if (s_fileJob) {
 		const bool valid = !Locked() && s_runtime.GetStatus().running &&
 			s_runtime.GetStatus().error.empty() &&
@@ -1226,6 +1259,7 @@ void ATUIPollFujiNet() {
 	PollActivity();
 }
 void ATUIShutdownFujiNet() {
+	s_preview.reset();
 	s_repairPending = false;
 	s_activity.reset();
 	s_installJob.reset();
@@ -1679,12 +1713,89 @@ void RunFileButton(const ATFujiNetUIStatus& status) {
 	}
 }
 
+using ATFujiNetDirectory::Kind;
+void RequestPreview(Kind kind) {
+	try {
+		s_preview = std::make_unique<ATFujiNetDirectory::Preview>(kind);
+	} catch (const std::exception&) {
+		s_error = "Could not start the directory preview. Try again.";
+	}
+}
+
+void PreviewButton(Kind kind) {
+	const bool busy = s_preview && !s_preview->done.load(std::memory_order_acquire);
+	ImGui::BeginDisabled(busy || Locked() || !ATHttp::Available());
+	if (ActionButton(kind == Kind::Games ? "Preview games" : "Preview boards"))
+		RequestPreview(kind);
+	ImGui::EndDisabled();
+	Tooltip(!ATHttp::Available() ? "Preview requires HTTPS support on this system." : kind == Kind::Games
+		? "Fetch Atari games and player counts from lobby.fujinet.online without booting."
+		: "Fetch board addresses from fujinet.online without connecting to a board.");
+}
+
+void ShowPreview() {
+	if (!s_preview || s_preview->cancel.load(std::memory_order_relaxed))
+		return;
+	const auto kind = s_preview->kind;
+	if (!s_preview->done.load(std::memory_order_acquire)) {
+		ImGui::TextWrapped("Reading %s...", kind == Kind::Games
+			? "lobby.fujinet.online" : "fujinet.online/bbs");
+		if (ActionButton("Cancel preview"))
+			s_preview->cancel.store(true, std::memory_order_relaxed);
+		return;
+	}
+
+	ImGui::TextWrapped("%s", kind == Kind::Games
+		? "Atari games on lobby.fujinet.online" : "ATASCII boards from fujinet.online/bbs");
+	if (!s_preview->error.empty()) {
+		ErrorText(s_preview->error.c_str());
+	} else {
+		// Directory text never acts as a widget ID, URL or connection target.
+		const float height = ImGui::GetTextLineHeightWithSpacing() * 5;
+		if (ImGui::BeginChild(kind == Kind::Games ? "##Games" : "##Boards", ImVec2(0, height), ImGuiChildFlags_Borders)) {
+			if (ImGui::BeginTable("##Listings", 2, ImGuiTableFlags_RowBg)) {
+				ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch, 1);
+				ImGui::TableSetupColumn("Details", ImGuiTableColumnFlags_WidthStretch,
+					kind == Kind::Games ? 0.6f : 1.5f);
+				for (const auto& entry : s_preview->entries) {
+					ImGui::TableNextColumn();
+					ImGui::TextWrapped("%s", entry.name.c_str());
+					ImGui::TableNextColumn();
+					ImGui::TextWrapped("%s", entry.details.c_str());
+				}
+				ImGui::EndTable();
+			}
+		}
+		ImGui::EndChild();
+		Hint("Snapshot only. Choose a game or board on the Atari after launch.");
+	}
+	if (ActionButton("Refresh list"))
+		RequestPreview(kind);
+	SameLineIfFits("Hide list");
+	if (ActionButton("Hide list"))
+		s_preview.reset();
+}
+
+const char* FileStage() {
+	switch (s_fileJob->progress.phase.load(std::memory_order_relaxed)) {
+		case ATFujiNetMount::Phase::Downloading: return "Downloading...";
+		case ATFujiNetMount::Phase::Copying: return "Copying to virtual SD...";
+		case ATFujiNetMount::Phase::CheckingHost: return "Finding the FujiNet SD host...";
+		case ATFujiNetMount::Phase::Mounting: return "Mounting read-only in D1...";
+		case ATFujiNetMount::Phase::Verifying: return "Checking the mounted file...";
+		default: return "Preparing file...";
+	}
+}
+
 void Activities(const ATFujiNetUIStatus& status) {
 	Heading("Use FujiNet");
 	const bool managed = status.processAvailable && !s_external &&
 		!(status.connected && !status.running);
 	if (status.activityPending) {
-		ImGui::TextWrapped("%s", status.activityMessage.c_str());
+		if (s_fileJob && s_activity)
+			ImGui::TextWrapped("%s - %s", s_activity->activity->label, FileStage());
+		else
+			ImGui::TextWrapped("%s", status.activityMessage.c_str());
 		if (status.installTotal)
 			ImGui::ProgressBar((float)status.installReceived / (float)status.installTotal);
 		else if (status.fileTotal)
@@ -1692,18 +1803,28 @@ void Activities(const ATFujiNetUIStatus& status) {
 		if (!status.running) MissingLibrariesBlock();
 		if (ActionButton("Cancel activity")) ATUIFujiNetCancelActivity();
 	} else {
-		Hint(status.connected ? "FujiNet is connected." :
-			status.running ? "FujiNet-PC is running; waiting for its connection." :
-			"FujiNet is set up. Choose what to open; it will start automatically.");
-		ImGui::BeginDisabled(!managed || Locked() || status.filePending ||
-			status.installing || status.bootPending || status.autoSetupPending || status.stopping);
+		if (!s_controlsExpanded)
+			Hint(status.connected ? "Connected to FujiNet-PC on this computer." :
+				status.running ? "Waiting for FujiNet-PC on this computer." :
+				"FujiNet-PC starts automatically when you launch a client.");
+		const char* problem = ActivityConfigurationError();
+		if (problem && status.error != problem) ErrorText(problem);
+		if (Locked()) Hint("FujiNet activities are unavailable during Online Play.");
+		Hint("Launching restarts the Atari and keeps your local disks. Previews only read public lists.");
 		for (const auto& activity : kActivities) {
+			const bool games = !strcmp(activity.id, "lobby");
+			const auto kind = games ? Kind::Games : Kind::Boards;
+			ImGui::BeginDisabled(!managed || problem || Locked() || status.filePending ||
+				status.installing || status.bootPending || status.autoSetupPending || status.stopping);
 			if (ActionButton(activity.label)) ATUIFujiNetLaunchActivity(activity.id);
-			Tooltip(activity.description);
+			ImGui::EndDisabled();
+			Tooltip(games ? "Boot the Atari client for lobby.fujinet.online. AltirraSDL Online Play is separate."
+				: "Boot the Atari client for fujinet.online/bbs. You choose which board to contact.");
+			SameLineIfFits(games ? "Preview games" : "Preview boards");
+			PreviewButton(kind);
+			if (!s_controlsExpanded) Hint(activity.description);
 		}
-		ImGui::EndDisabled();
-		Hint(managed ? "Restarts the Atari. Local disk images are kept."
-			: "With another FujiNet, use CONFIG: L for the lobby; current versions also offer G for BBS.");
+		ShowPreview();
 	}
 	if (s_guided && !status.error.empty()) ErrorText(status.error.c_str());
 	ImGui::Separator();
@@ -1721,7 +1842,7 @@ void RenderFileDialog() {
 		Hint("Choose an Atari program (XEX) or disk image (ATR/ATX), or paste a direct download link. "
 			"AltirraSDL copies it to FujiNet-PC's virtual SD card, puts it in drive 1 (read-only) "
 			"and boots the Atari from it through FujiNet.");
-		ImGui::BeginDisabled(s_fileJob != nullptr || Locked());
+		ImGui::BeginDisabled(s_fileJob != nullptr || s_activity != nullptr || Locked());
 		if (ActionButton("Choose local game...")) {
 			static const SDL_DialogFileFilter filters[] = {
 				{"FujiNet games", "xex;com;exe;obx;atr;atx"},
@@ -1741,13 +1862,7 @@ void RenderFileDialog() {
 		ImGui::EndDisabled();
 		ImGui::EndDisabled();
 		if (s_fileJob) {
-			const auto phase = s_fileJob->progress.phase.load(std::memory_order_relaxed);
-			const char* phaseText = phase == ATFujiNetMount::Phase::Downloading ? "Downloading game..."
-				: phase == ATFujiNetMount::Phase::Copying ? "Copying to virtual SD..."
-				: phase == ATFujiNetMount::Phase::CheckingHost ? "Finding the FujiNet SD host..."
-				: phase == ATFujiNetMount::Phase::Mounting ? "Mounting read-only in D1..."
-				: phase == ATFujiNetMount::Phase::Verifying ? "Checking the mounted file..." : "Preparing game...";
-			ImGui::TextUnformatted(phaseText);
+			ImGui::TextUnformatted(FileStage());
 			const auto received = s_fileJob->progress.received.load(std::memory_order_relaxed);
 			const auto total = s_fileJob->progress.total.load(std::memory_order_relaxed);
 			if (total) ImGui::ProgressBar((float)((double)received / total));
@@ -1779,8 +1894,8 @@ void AutoStartOption() {
 	bool enabled = s_autoStart;
 	if (ImGui::Checkbox("Start FujiNet when AltirraSDL starts", &enabled))
 		ATUIFujiNetSetAutoStart(enabled);
-	Tooltip("Every time AltirraSDL starts, FujiNet-PC starts in the background and the Atari "
-		"boots the Atari. Opening a program from the command line skips this. In "
+	Tooltip("Every time AltirraSDL starts, FujiNet-PC starts in the background and boots "
+		"the Atari. Opening a program from the command line skips this. In "
 		"Gaming Mode FujiNet-PC starts without restarting the Atari.");
 }
 void GuidedWelcome(const ATFujiNetUIStatus& status) {
@@ -1789,7 +1904,7 @@ void GuidedWelcome(const ATFujiNetUIStatus& status) {
 	Heading("Welcome to FujiNet");
 	// Short enough that the button stays visible with large fonts; the
 	// details follow it.
-	ImGui::TextWrapped("Load Atari games and programs from the internet. No hardware needed.");
+	ImGui::TextWrapped("Play games and visit bulletin boards. No hardware needed.");
 	ImGui::Spacing();
 	if (status.processAvailable && (ready || !package.assetSuffixes.empty())) {
 		ImGui::BeginDisabled(status.connected && !status.running);
@@ -1809,6 +1924,12 @@ void GuidedWelcome(const ATFujiNetUIStatus& status) {
 		ErrorText(package.requirement.empty() ? "There is no official FujiNet-PC build for "
 			"this computer." : package.requirement.c_str());
 	}
+	ImGui::Spacing();
+	Hint("Explore public lists without installing or restarting:");
+	PreviewButton(Kind::Games);
+	SameLineIfFits("Preview boards");
+	PreviewButton(Kind::Boards);
+	ShowPreview();
 	ImGui::Spacing();
 	Hint("Other ways to connect:");
 	if (status.processAvailable) {
@@ -1859,7 +1980,8 @@ void GuidedExternal(const ATFujiNetUIStatus& status) {
 // the user never has to decide what comes next.
 void GuidedProgress(const ATFujiNetUIStatus& status) {
 	const bool ready = RuntimeReady();
-	const bool booted = status.running && status.connected && !status.bootPending;
+	const bool booted = status.running && status.connected
+		&& !status.bootPending && status.error.empty();
 	if (booted && !status.installing && !s_autoContinue) {
 		s_guidedStep = 3;
 		return;
@@ -2236,6 +2358,7 @@ void ATUIRenderFujiNetDialog() {
 			!LegacyTransport().recognizedLegacy &&
 			!status.installing && !status.autoSetupPending && !status.bootPending && !status.stopping && !status.repairPending &&
 			(!s_guided || s_guidedStep == 3);
+		if (!setupComplete) s_controlsExpanded = false;
 		if (setupComplete || status.activityPending)
 			Activities(status);
 #endif
@@ -2256,6 +2379,7 @@ void ATUIRenderFujiNetDialog() {
 				// its current text has just become a valid runtime path.
 				if (!s_setupWasComplete) ImGui::SetNextItemOpen(ImGui::IsAnyItemActive());
 				showControls = DetailHeader("Setup and full controls");
+				s_controlsExpanded = showControls;
 				if (!showControls && !status.error.empty()) ErrorText(status.error.c_str());
 			}
 			if (showControls) RenderSetupControls(status);

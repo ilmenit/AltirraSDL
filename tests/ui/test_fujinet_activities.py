@@ -235,6 +235,7 @@ def test_activity_rejects_overlapping_launch_without_replacing_pending_job(manag
     wait_status(emu, lambda s: s["running"] and s["activityPending"])
     rejected = emu.send_raw(f"fujinet activity bbs {game}")
     assert not rejected["ok"] and rejected["error"]
+    assert not emu.send_raw(f"fujinet run {game}")["ok"]
     pending = emu.send("fujinet status")
     assert pending["activityPending"] and pending["activity"] == "lobby"
     assert not handler.posts
@@ -424,3 +425,51 @@ def test_failed_activity_then_manual_setup_still_boots_config(
             fresh.pause()
             fresh.send("fujinet stop")
             wait_status(fresh, lambda s: not s["running"])
+
+
+def test_public_directory_parsers_offline(fujinet_desktop):
+    """Use the production parsers without fetching a directory or booting."""
+    def games(data):
+        return fujinet_desktop.send("fujinet parse_directory lobby " + data)["entries"]
+
+    def boards(*rows):
+        # The test socket reserves newline for the end of a command.
+        return fujinet_desktop.send(
+            "fujinet parse_directory bbs " + "\t".join(rows))["entries"]
+
+    assert games(r'[{"t":5,"g":"Solo","p":1},{"g":"Twins","p":2},'
+                 r'{"g":"Idle","p":0},{"g":"Invalid\nname","p":1},'
+                 r'{"g":"Missing"},{"g":"Negative","p":-1},{"g":"Text","p":"4"},'
+                 r'{"g":"","p":1},null,42]') == [
+        ["Solo", "1 player"], ["Twins", "2 players"], ["Idle", "0 players"]]
+    for invalid in ("", "not JSON", "{}", "[", "<html>unavailable</html>"):
+        assert not games(invalid)
+
+    good = "Example|board.example|6502|active|ASCII,ATASCII"
+    assert boards("bad row", "Empty||23|active|ATASCII", good + "\r",
+                  "Offline|a.example|23|inactive|ATASCII",
+                  "ANSI|b.example|23|active|ANSI",
+                  "Second|second.example|23|active|ATASCII") == [
+        ["Example", "board.example:6502"], ["Second", "second.example:23"]]
+    for port in ("", "-1", "0", "65536", "123456", "23a"):
+        assert not boards(good.replace("6502", port))
+    assert not boards(good + "x" * 65536)
+    assert not boards("Wrong|a.example|23|active|NOTATASCII", "Bad|bad host|23")
+    assert boards("First|a.example|6502", "Second|b.example|23|active|atascii") == [
+        ["First", "a.example:6502"], ["Second", "b.example:23"]]
+    assert len(boards(*(good for _ in range(33)))) == 32
+    assert not fujinet_desktop.send("fujinet status")["running"]
+
+
+def test_cancel_manual_runtime_picker_clears_setup_intent(fujinet_desktop):
+    emu = fujinet_desktop
+    emu.send("file_dialog_builtin on")
+    emu.send("fujinet show")
+    emu.wait_frames(5)
+    labels = emu.get_item_labels("FujiNet")
+    assert "Preview games" in labels and "Preview boards" in labels
+    click(emu, "FujiNet", "I already downloaded FujiNet-PC")
+    assert emu.send("fujinet status")["autoSetupPending"]
+    click(emu, "Open File", "Cancel")
+    result = wait_status(emu, lambda s: not s["autoSetupPending"])
+    assert not result["running"] and not result["bootPending"]

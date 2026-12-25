@@ -33,6 +33,7 @@
 
 extern ATGameLibrary* GetGameLibrary();
 #include "ui/dialogs/ui_fujinet.h"
+#include "media/fujinet_directory.h"
 #include "ui_search.h"
 #include "ui_fonts.h"
 #include "macos_menubar.h"
@@ -3603,6 +3604,25 @@ static std::string DispatchCommand(std::string cmd, ATSimulator &sim, ATUIState 
 
 	if (verb == "fujinet") {
 		const std::string action = NextToken(cmd);
+		if (action == "parse_directory") {
+			using namespace ATFujiNetDirectory;
+			const auto id = NextToken(cmd);
+			if (id != "lobby" && id != "bbs")
+				return JsonError("usage: fujinet parse_directory lobby|bbs <data>");
+			const auto kind = id == "lobby" ? Kind::Games : Kind::Boards;
+			auto data = RestOfLine(cmd);
+			// The test socket is line-oriented. Preserve JSON escapes.
+			if (kind == Kind::Boards)
+				std::replace(data.begin(), data.end(), '\t', '\n');
+			std::string result = "{\"ok\":true,\"entries\":[";
+			for (const auto& entry : Parse(kind, data)) {
+				if (result.back() != '[')
+					result += ',';
+				result += "[\"" + JsonEscape(entry.name) + "\",\""
+					+ JsonEscape(entry.details) + "\"]";
+			}
+			return result + "]}";
+		}
 		bool success = true;
 		if (action == "show") ATUIShowFujiNetDialog();
 		else if (action == "runtime") {
