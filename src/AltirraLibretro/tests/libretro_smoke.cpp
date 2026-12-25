@@ -60,6 +60,7 @@ struct retro_memory_map {
 	unsigned num_descriptors;
 };
 
+static int g_avEnable = -1;
 static unsigned g_videoCalls;
 static unsigned g_nonNullFrames;
 static unsigned g_lastW;
@@ -69,6 +70,21 @@ static unsigned g_maxObservedH;
 static unsigned g_audioCallbacks;
 static size_t g_audioFrames;
 static unsigned g_optionsRegistered;
+static std::map<std::string, bool> g_optionVisibility;
+
+static bool check_system_visibility(bool console) {
+	for (const char *key : { "altirra_memory", "altirra_os_firmware",
+		"altirra_basic_firmware", "altirra_basic", "altirra_5200_bios" })
+	{
+		auto it = g_optionVisibility.find(key);
+		const bool visible = !strcmp(key, "altirra_5200_bios") ? console : !console;
+		if (it == g_optionVisibility.end() || it->second != visible) {
+			fprintf(stderr, "incorrect visibility for %s (console=%d)\n", key, console);
+			return false;
+		}
+	}
+	return true;
+}
 static unsigned g_diskControlRegistered;
 static unsigned g_geometryUpdates;
 static unsigned g_controllerInfoRegistered;
@@ -132,6 +148,7 @@ static CallbackPhase g_callbackPhase = CallbackPhase::None;
 static unsigned g_systemAvInfoDuringRun;
 static unsigned g_systemAvInfoWrongPhase;
 static uint16_t g_joypadMask;
+static uint16_t g_secondJoypadMask;
 static int16_t g_analogX = 12000;
 static bool g_keyboardLeftDown;
 static bool g_mouseLeftDown;
@@ -444,6 +461,16 @@ static bool validate_option_variables(const retro_variable *vars) {
 		bool found = false;
 		for (const auto *var = vars; var->key; ++var) {
 			if (!strcmp(var->key, required) && var->value) {
+				const char *values = strstr(var->value, "; ");
+				if (!values || !values[2]
+					|| (!strcmp(required, "altirra_memory")
+						&& strncmp(values + 2, "320K|", 5))
+					|| (!strcmp(required, "altirra_os_firmware")
+						&& strcmp(values + 2, "auto|internal")))
+				{
+					fprintf(stderr, "bad legacy core option: %s\n", required);
+					return false;
+				}
 				found = true;
 				break;
 			}
@@ -931,7 +958,8 @@ static bool env_cb(unsigned cmd, void *data) {
 				return false;
 			++g_optionKeysValidated;
 			++g_optionsRegistered;
-			return true;
+			// Accepted, but the frontend has categories disabled.
+			return false;
 		}
 		case 68: {	// SET_CORE_OPTIONS_V2_INTL
 			auto *intl = (retro_core_options_v2_intl *)data;
@@ -939,7 +967,8 @@ static bool env_cb(unsigned cmd, void *data) {
 				return false;
 			++g_optionKeysValidated;
 			++g_optionsRegistered;
-			return true;
+			// Accepted, but the frontend has categories disabled.
+			return false;
 		}
 		case 17: {	// GET_VARIABLE_UPDATE
 			auto *updated = (bool *)data;
@@ -1027,7 +1056,7 @@ static bool env_cb(unsigned cmd, void *data) {
 			++g_controllerInfoRegistered;
 			return true;
 		}
-		case 36: {	// SET_MEMORY_MAPS
+		case 0x10000 + 36: {	// SET_MEMORY_MAPS
 			auto *map = (retro_memory_map *)data;
 			if (!map || !map->descriptors || map->num_descriptors != 1)
 				return false;
@@ -1036,7 +1065,7 @@ static bool env_cb(unsigned cmd, void *data) {
 			if (!desc.ptr
 				|| desc.offset != 0
 				|| desc.start != 0
-				|| desc.select != 0xFFFF
+				|| desc.select != 0 || desc.addrspace
 				|| desc.disconnect != 0
 				|| desc.len != 0x10000)
 			{
@@ -1056,7 +1085,7 @@ static bool env_cb(unsigned cmd, void *data) {
 			++g_geometryUpdates;
 			return true;
 		}
-		case 42: {	// SET_SUPPORT_ACHIEVEMENTS
+		case 0x10000 + 42: {	// SET_SUPPORT_ACHIEVEMENTS
 			auto *enabled = (bool *)data;
 			if (!enabled || !*enabled)
 				return false;
@@ -1064,7 +1093,7 @@ static bool env_cb(unsigned cmd, void *data) {
 			++g_achievementsEnabled;
 			return true;
 		}
-		case 46: {	// GET_LED_INTERFACE
+		case 0x10000 + 46: {	// GET_LED_INTERFACE
 			auto *iface = (retro_led_interface *)data;
 			if (iface)
 				iface->set_led_state = set_led_state;
@@ -1077,9 +1106,16 @@ static bool env_cb(unsigned cmd, void *data) {
 			*path = g_saveDir;
 			return true;
 		}
-		case 0x10000 + 51: {	// GET_INPUT_BITMASKS
-			auto *supported = (bool *)data;
-			*supported = true;
+		case 3:	// GET_CAN_DUPE
+			*(bool *)data = true;
+			return true;
+		case 0x10000 + 47: {	// GET_AUDIO_VIDEO_ENABLE
+			if (g_avEnable < 0)
+				return false;
+			*(int *)data = g_avEnable;
+			return true;
+		}
+		case 0x10000 + 51: {	// GET_INPUT_BITMASKS ignores data
 			++g_inputBitmaskQueries;
 			return true;
 		}
@@ -1090,7 +1126,10 @@ static bool env_cb(unsigned cmd, void *data) {
 		}
 		case 55: {	// SET_CORE_OPTIONS_DISPLAY
 			auto *display = (retro_core_option_display *)data;
-			return display && display->key;
+			if (!display || !display->key)
+				return false;
+			g_optionVisibility[display->key] = display->visible;
+			return true;
 		}
 		case 58: {	// SET_DISK_CONTROL_EXT_INTERFACE
 			auto *cb = (retro_disk_control_ext_callback *)data;
@@ -1220,7 +1259,7 @@ static int16_t input_state_cb(unsigned port, unsigned device, unsigned index, un
 		{
 			++g_concurrentJoypadMaskPolls;
 		}
-		return (int16_t)g_joypadMask;
+		return (int16_t)(port == 0 ? g_joypadMask : port == 1 ? g_secondJoypadMask : 0);
 	}
 
 	if (device != 1 || id >= 16)
@@ -1903,6 +1942,11 @@ int main(int argc, char **argv) {
 		return 1;
 
 	retro_set_environment(env_cb);
+	if (g_optionsRegistered != 1 || !check_system_visibility(false)) {
+		fprintf(stderr, "expected exactly one core option registration, got %u\n",
+			g_optionsRegistered);
+		return 1;
+	}
 	if (!g_frameTimeCallbackRegistered
 		|| !g_audioBufferStatusCallbackRegistered
 		|| !g_ledInterfaceRegistered
@@ -1971,6 +2015,7 @@ int main(int argc, char **argv) {
 		return 1;
 	}
 
+	const size_t initialStateSize = retro_serialize_size();
 	g_keyboardLeftDown = true;
 	for (int i = 0; i < 5; ++i)
 		run_core_frame(retro_run);
@@ -2261,7 +2306,8 @@ int main(int argc, char **argv) {
 	for (int i = 0; i < 3; ++i)
 		run_core_frame(retro_run);
 
-	if (g_inputDescriptorsValidated <= descriptorsBefore5200Scheme) {
+	if (g_inputDescriptorsValidated != descriptorsBefore5200Scheme + 1
+		|| !check_system_visibility(true)) {
 		fprintf(stderr,
 			"input descriptors were not refreshed after auto 5200 scheme change\n");
 		retro_unload_game();
@@ -2286,10 +2332,15 @@ int main(int argc, char **argv) {
 
 	g_videoStandardValue = "ntsc";
 	g_variablesUpdated = true;
+	// Reset consumes the new standard before the next variable update.
+	// The frontend must still receive the new timing inside retro_run.
+	const unsigned avBeforeReset = g_systemAvInfoDuringRun;
+	retro_reset();
 	for (int i = 0; i < 5; ++i)
 		run_core_frame(retro_run);
 
-	if (g_lastSystemAvFps < 59.0 || g_lastSystemAvFps > 60.5) {
+	if (g_systemAvInfoDuringRun != avBeforeReset + 1
+		|| g_lastSystemAvFps < 59.0 || g_lastSystemAvFps > 60.5) {
 		fprintf(stderr, "NTSC core option did not update AV fps, got %.4f\n",
 			g_lastSystemAvFps);
 		retro_unload_game();
@@ -2373,6 +2424,24 @@ int main(int argc, char **argv) {
 	for (int i = 0; i < 3; ++i)
 		run_core_frame(retro_run);
 
+	// GTIA TRIG0/1 are active low. The second player must not press the
+	// first player's fire button, and releasing A must leave B held.
+	g_secondJoypadMask = 1;
+	run_core_frame(retro_run);
+	const auto *triggers = (const uint8_t *)retro_get_memory_data(2);
+	const bool secondOnly = triggers && triggers[0xD010] == 1 && triggers[0xD011] == 0;
+	g_secondJoypadMask = 0;
+	g_joypadMask = (1U << 8) | 1;
+	run_core_frame(retro_run);
+	g_joypadMask = 1;
+	run_core_frame(retro_run);
+	if (!secondOnly || triggers[0xD010] != 0 || triggers[0xD011] != 1) {
+		fprintf(stderr, "independent RetroPad fire buttons failed\n");
+		retro_unload_game();
+		retro_deinit();
+		return 1;
+	}
+
 	g_joypadMask = (uint16_t)((1U << 0) | (1U << 3) | (1U << 7));
 	for (int i = 0; i < 30; ++i)
 		run_core_frame(retro_run);
@@ -2406,7 +2475,9 @@ int main(int argc, char **argv) {
 	for (int i = 0; i < 5; ++i)
 		run_core_frame(retro_run);
 
-	if (!g_diskControl.get_num_images || g_diskControl.get_num_images() != 0) {
+	if (!g_diskControl.get_num_images || g_diskControl.get_num_images() != 0
+		|| !check_system_visibility(false)
+		|| g_optionVisibility["altirra_disk_write_mode"]) {
 		fprintf(stderr, "unexpected initial disk image count\n");
 		retro_unload_game();
 		retro_deinit();
@@ -2442,7 +2513,8 @@ int main(int argc, char **argv) {
 		return 1;
 	}
 
-	if (!g_diskControl.add_image_index() || g_diskControl.get_num_images() != 1) {
+	if (!g_diskControl.add_image_index() || g_diskControl.get_num_images() != 1
+		|| !g_optionVisibility["altirra_disk_write_mode"]) {
 		fprintf(stderr, "disk image add failed\n");
 		retro_unload_game();
 		retro_deinit();
@@ -2602,6 +2674,7 @@ int main(int argc, char **argv) {
 	if (!g_diskControl.set_eject_state(true)
 		|| !g_diskControl.replace_image_index(0, nullptr)
 		|| g_diskControl.get_num_images() != 0
+		|| g_optionVisibility["altirra_disk_write_mode"]
 		|| !g_diskControl.set_eject_state(false))
 	{
 		fprintf(stderr, "disk image null replacement/removal failed\n");
@@ -2641,8 +2714,8 @@ int main(int argc, char **argv) {
 	}
 
 	const size_t stateSize = retro_serialize_size();
-	if (!stateSize) {
-		fprintf(stderr, "retro_serialize_size returned 0\n");
+	if (!stateSize || stateSize != initialStateSize) {
+		fprintf(stderr, "unstable save size across resets and media changes\n");
 		retro_unload_game();
 		retro_deinit();
 		return 1;
@@ -2672,6 +2745,26 @@ int main(int argc, char **argv) {
 		retro_deinit();
 		return 1;
 	}
+	// A cheat mutates RAM immediately, even without an intervening frame.
+	auto *stateRam = (uint8_t *)retro_get_memory_data(2);
+	const uint8_t marker = stateRam[1536] ^ 0xFF;
+	char poke[64];
+	snprintf(poke, sizeof poke, "POKE 1536,%u", (unsigned)marker);
+	retro_cheat_set(0, true, poke);
+	retro_cheat_reset();
+	if (retro_serialize(badState, stateSize - 1)
+		|| !retro_serialize(badState, stateSize)
+		|| !retro_unserialize(badState, stateSize)
+		|| stateRam[1536] != marker)
+	{
+		fprintf(stderr, "save state did not capture immediate RAM changes\n");
+		free(badState);
+		free(state);
+		retro_unload_game();
+		retro_deinit();
+		return 1;
+	}
+
 	memcpy(badState, state, stateSize);
 	if (stateSize > 24)
 		badState[24] ^= 0x5A;
@@ -2727,6 +2820,33 @@ int main(int argc, char **argv) {
 	for (int i = 0; i < 5; ++i)
 		run_core_frame(retro_run);
 
+	const unsigned videoBeforeSkip = g_videoCalls;
+	const unsigned renderedBeforeSkip = g_nonNullFrames;
+	const unsigned audioBeforeSkip = g_audioCallbacks;
+	g_avEnable = 0;
+	run_core_frame(retro_run);
+	const bool skipped = g_videoCalls == videoBeforeSkip + 1
+		&& g_nonNullFrames == renderedBeforeSkip
+		&& g_audioCallbacks == audioBeforeSkip;
+	g_avEnable = 1;
+	run_core_frame(retro_run);
+	const bool videoOnly = g_videoCalls == videoBeforeSkip + 2
+		&& g_nonNullFrames == renderedBeforeSkip + 1
+		&& g_audioCallbacks == audioBeforeSkip;
+	g_avEnable = 2;
+	for (int i = 0; i < 5; ++i)
+		run_core_frame(retro_run);
+	g_avEnable = -1;
+	if (!skipped || !videoOnly || g_videoCalls != videoBeforeSkip + 7
+		|| g_nonNullFrames != renderedBeforeSkip + 1
+		|| g_audioCallbacks == audioBeforeSkip)
+	{
+		fprintf(stderr, "frontend A/V enable flags ignored\n");
+		retro_unload_game();
+		retro_deinit();
+		return 1;
+	}
+
 	retro_unload_game();
 	retro_cheat_set(0, true, "POKE 1536,45");
 	run_core_frame(retro_run);
@@ -2764,6 +2884,20 @@ int main(int argc, char **argv) {
 		retro_deinit();
 		return 1;
 	}
+
+	retro_game_info playlistInfo[2] {};
+	playlistInfo[0].path = readerXexPath;
+	playlistInfo[1].path = m3uPath;
+	if (!g_diskControl.set_initial_image(1, m3uDiskPath1)
+		|| !load_core_game_special(retro_load_game_special, 1, playlistInfo, 2)
+		|| g_diskControl.get_image_index() != 1)
+	{
+		fprintf(stderr, "subsystem ignored initial playlist selection\n");
+		retro_unload_game();
+		retro_deinit();
+		return 1;
+	}
+	retro_unload_game();
 
 	retro_game_info savebackInfo[2] {};
 	savebackInfo[0].path = writerXexPath;
@@ -2962,6 +3096,7 @@ int main(int argc, char **argv) {
 		run_core_frame(retro_run);
 
 	if (g_inputDescriptorsValidated <= descriptorsBeforeA52Load
+		|| !check_system_visibility(true)
 		|| !retro_get_memory_data(2))
 	{
 		fprintf(stderr,

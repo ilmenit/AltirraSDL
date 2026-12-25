@@ -123,7 +123,7 @@ if [ -n "$PACKAGE_PATH" ]; then
 	PACKAGE_PATH=$(absolute_path "$PACKAGE_PATH")
 	[ -f "$PACKAGE_PATH" ] || fail "package not found: $PACKAGE_PATH"
 	if [ "$VERIFY_PACKAGE" = "1" ]; then
-		bash "$ROOT_DIR/scripts/verify-libretro-package.sh" "$PACKAGE_PATH"
+		bash "$ROOT_DIR/scripts/verify-libretro-package.sh" "$PACKAGE_PATH" "$ROOT_DIR/CMakeLists.txt"
 	fi
 else
 	CORE_PATH=$(absolute_path "$CORE_PATH")
@@ -225,6 +225,8 @@ content_runtime_log_aggregate = "false"
 history_list_enable = "false"
 video_driver = "$VIDEO_DRIVER"
 input_driver = "$INPUT_DRIVER"
+microphone_enable = "false"
+desktop_menu_enable = "false"
 video_fullscreen = "false"
 pause_nonactive = "false"
 EOF
@@ -366,6 +368,15 @@ run_case() {
 		|| fail "RetroArch log does not show no-content support for case '$name'"
 	grep -Fq "[Environ] SET_DISK_CONTROL_EXT_INTERFACE." "$retroarch_log" \
 		|| fail "RetroArch log does not show disk-control registration for case '$name'"
+	# A boot alone misses ABI mistakes. In particular RetroArch silently
+	# rejected these calls when the experimental bit was missing.
+	if grep -Eq 'UNSUPPORTED \(#(36|42|46|47)\)' "$retroarch_log"; then
+		fail "RetroArch rejected a core environment command for case '$name'"
+	fi
+	grep -Fq '[Environ] SET_MEMORY_MAPS.' "$retroarch_log" \
+		|| fail "RetroArch did not register the core memory map for case '$name'"
+	grep -Eq 'SET_CORE_OPTIONS(_V2)?(_INTL)?[.]|SET_VARIABLES[.]' "$retroarch_log" \
+		|| fail "RetroArch did not register core options for case '$name'"
 	grep -Fq "[Core] Geometry:" "$retroarch_log" \
 		|| fail "RetroArch log does not show geometry initialization for case '$name'"
 	if [ -n "$content_path" ]; then
@@ -400,6 +411,8 @@ run_case() {
 	CASE_SUMMARY="${CASE_SUMMARY}- ${name}: pass (${retroarch_log})"$'\n'
 }
 
+# Do not reuse the previous run's forced NTSC setting.
+rm -f "$CORE_OPTIONS_DIR/Altirra.opt"
 START_TIME=$(date -u '+%Y-%m-%d %H:%M:%S UTC')
 run_case no-content
 
@@ -424,6 +437,16 @@ if [ "$CONTENT_SMOKE" = "1" ]; then
 	run_case cassette-cas "$CAS_FIXTURE"
 	run_case playlist-m3u "$M3U_FIXTURE"
 	run_case compressed-zip "$ZIP_FIXTURE"
+
+	# Check both content detection and a real frontend option override.
+	grep -Eq 'Geometry: .*FPS: (49|50)[.]' "$LOG_DIR/executable-xex.log" \
+		|| fail "Default computer timing was not PAL"
+	grep -Eq 'Geometry: .*FPS: (59|60)[.]' "$LOG_DIR/cartridge-a52.log" \
+		|| fail "Default console timing was not NTSC"
+	printf '%s\n' 'altirra_video_standard = "ntsc"' > "$CORE_OPTIONS_DIR/Altirra.opt"
+	run_case override-ntsc "$XEX_FIXTURE"
+	grep -Eq 'Geometry: .*FPS: (59|60)[.]' "$LOG_DIR/override-ntsc.log" \
+		|| fail "RetroArch NTSC core option did not take effect"
 fi
 
 COREDUMP_STATUS="not checked"
@@ -468,7 +491,7 @@ Verified log markers:
 - Core load
 - No-content support
 - Disk-control interface registration
-- Geometry initialization
+- Core options, memory map and geometry initialization
 - Content handoff and content-specific save path for content cases
 - Game unload
 - Core unload

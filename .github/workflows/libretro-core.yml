@@ -46,7 +46,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          bash -n \
+          for script in \
             build.sh \
             scripts/build/libretro.sh \
             scripts/prepare-libretro-upstream.sh \
@@ -54,7 +54,10 @@ jobs:
             scripts/validate-libretro-docs.sh \
             scripts/validate-libretro-info.sh \
             scripts/verify-libretro-artifact.sh \
-            scripts/verify-libretro-package.sh
+            scripts/verify-libretro-package.sh \
+            src/AltirraLibretro/install-retroarch.sh; do
+            bash -n "$script"
+          done
           bash scripts/validate-libretro-info.sh
           bash scripts/validate-libretro-docs.sh
           bash scripts/prepare-libretro-upstream.sh
@@ -661,6 +664,18 @@ jobs:
         with:
           tag_name: nightly-libretro
           name: "Nightly libretro core"
+          body: |
+            Altirra for RetroArch and other libretro frontends, built from `main` at
+            [`${{ github.sha }}`](https://github.com/${{ github.repository }}/commit/${{ github.sha }}).
+
+            Download the archive matching your frontend's operating system and CPU.
+            Install the core and its matching `altirra_libretro.info` file.
+            Start with System and Video Standard set to Auto. Use Performance Tier on slower devices.
+            Save states are supported. Deterministic run-ahead is not advertised.
+
+            [Core guide](https://github.com/${{ github.repository }}/blob/${{ github.sha }}/src/AltirraLibretro/README.md)
+            · [Standalone SDL emulator](https://github.com/${{ github.repository }}/releases/tag/nightly)
+            · [Build log](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})
           prerelease: true
           draft: false
           files: |

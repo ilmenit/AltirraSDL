@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cctype>
 #include <iterator>
+#include <mutex>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -104,6 +105,8 @@ unsigned g_controllerDevices[4] = {
 struct CoreState {
 	bool simulatorInitialized = false;
 	bool gameLoaded = false;
+	bool audioEnabled = true;
+	bool canDupe = false;
 	IVDVideoDisplay *nullDisplay = nullptr;
 	VDPixmapBuffer frameBuffer;
 	std::vector<uint8_t> lastFrame;
@@ -123,7 +126,7 @@ struct CoreState {
 	unsigned padKeyHeldKeycodes[6] {};
 	uint32 padKeyHeldInputCodes[6] {};
 	uint8 padKeyHeldActions[6] {};
-	bool mouseButtonsHeld[5] {};
+	bool mouseButtonsHeld[2][5] {};
 	std::vector<uint32> keyboardHeldCodes;
 	bool keyboardCallbackEventSeen = false;
 	bool consoleHeld[3] {};
@@ -142,8 +145,6 @@ struct CoreState {
 		std::string code;
 	};
 	std::vector<Cheat> cheats;
-	std::vector<uint8_t> serializeCache;
-	bool serializeCacheValid = false;
 	size_t serializeFixedSize = 0;
 	ATHardwareMode pendingHardwareMode = kATHardwareMode_800XL;
 	ATMemoryMode pendingMemoryMode = kATMemoryMode_320K;
@@ -185,12 +186,26 @@ struct CoreState {
 
 CoreState g_core;
 
-void InvalidateSerializeCache();
+struct KeyboardEvent {
+	bool down;
+	unsigned keycode;
+	uint32_t character;
+};
+
+std::mutex g_keyboardMutex;
+std::vector<KeyboardEvent> g_keyboardEvents;
+bool g_acceptKeyboardEvents = false;
+
+void SetKeyboardEventsEnabled(bool enabled) {
+	std::lock_guard<std::mutex> lock(g_keyboardMutex);
+	g_keyboardEvents.clear();
+	g_acceptKeyboardEvents = enabled;
+}
+
 void InitDefaultInputMaps();
 void ReleaseInput();
 void DoWarmReset();
 void DoColdReset();
-void RefreshSerializeFixedSize();
 void RefreshSystemRam();
 void ApplyEnabledCheats();
 void RegisterInputDescriptors();
@@ -929,9 +944,11 @@ void ClearMountedDiskTracking() {
 }
 
 void ClearLoadedContentState() {
+	SetKeyboardEventsEnabled(false);
 	g_core.gameLoaded = false;
+	g_core.cheats.clear();
+	g_core.keyboardCallbackEventSeen = false;
 	g_core.serializeFixedSize = 0;
-	InvalidateSerializeCache();
 	g_core.lastFrame.clear();
 	g_core.lastFrameW = 0;
 	g_core.lastFrameH = 0;
@@ -1078,14 +1095,12 @@ bool DiskSetEjectState(bool ejected) {
 		g_sim.GetDiskInterface(0).UnloadDisk();
 		ClearMountedDiskTracking();
 		g_core.diskEjected = true;
-		RefreshSerializeFixedSize();
 		return true;
 	}
 
 	if (g_core.diskImages.empty() || g_core.diskIndex >= g_core.diskImages.size()) {
 		g_sim.GetDiskInterface(0).UnloadDisk();
 		g_core.diskEjected = false;
-		RefreshSerializeFixedSize();
 		return true;
 	}
 
@@ -1093,7 +1108,6 @@ bool DiskSetEjectState(bool ejected) {
 		return false;
 
 	g_core.diskEjected = false;
-	RefreshSerializeFixedSize();
 	return true;
 }
 
@@ -1115,7 +1129,6 @@ bool DiskSetImageIndex(unsigned index) {
 		}
 
 		g_core.diskIndex = index;
-		RefreshSerializeFixedSize();
 		return true;
 	}
 
@@ -1123,7 +1136,6 @@ bool DiskSetImageIndex(unsigned index) {
 		return false;
 
 	g_core.diskIndex = index;
-	RefreshSerializeFixedSize();
 	return true;
 }
 
@@ -1149,7 +1161,6 @@ bool DiskReplaceImageIndex(unsigned index, const retro_game_info *info) {
 				? 0
 				: (unsigned)g_core.diskImages.size() - 1;
 
-		RefreshSerializeFixedSize();
 		UpdateCoreOptionVisibility();
 		return true;
 	}
@@ -1185,7 +1196,6 @@ bool DiskReplaceImageIndex(unsigned index, const retro_game_info *info) {
 		};
 	}
 
-	RefreshSerializeFixedSize();
 	UpdateCoreOptionVisibility();
 	return true;
 }
@@ -1280,7 +1290,6 @@ struct DynamicOptionValues {
 	std::vector<std::string> values;
 	std::vector<std::string> labels;
 	std::vector<retro_core_option_value> optionValues;
-	std::string legacyValue;
 };
 
 DynamicOptionValues g_osFirmwareValues;
@@ -1596,7 +1605,7 @@ static const CompactOptionDefinition kOptionSpecs[] = {
 	},
 	{
 		"altirra_memory", "Memory Size", nullptr,
-		"Selects the RAM expansion mode.",
+		"Selects computer RAM. The Atari 5200 always uses 16K.",
 		nullptr, "system", kMemoryValues, "320K"
 	},
 	{
@@ -1680,14 +1689,14 @@ static const CompactOptionDefinition kOptionSpecs[] = {
 	},
 	{
 		"altirra_disk_write_mode", "Disk Write Mode", nullptr,
-		"Selects how writable disk images are persisted. Safe Sidecar keeps "
+		"Applies when mounting a disk. Safe Sidecar keeps "
 		"the source image untouched and saves changed disks under RetroArch's "
 		"save directory. Write Original writes through to the loaded disk image.",
 		nullptr, "media", kDiskWriteModeValues, "safe_sidecar"
 	},
 	{
 		"altirra_cart_mapper", "Raw Cartridge Mapper", nullptr,
-		"Forces the mapper used for headerless .bin/.rom cartridges. Auto "
+		"Selects the mapper when loading raw .bin/.rom cartridges. Auto "
 		"keeps Altirra's size-based raw cartridge detection and never "
 		"overrides .car headers.",
 		nullptr, "media", kCartMapperValues, "auto"
@@ -1921,13 +1930,6 @@ void FinalizeFirmwareOptionValues(DynamicOptionValues& out) {
 	for(size_t i = 0; i < out.values.size(); ++i)
 		out.optionValues.push_back({ out.values[i].c_str(), out.labels[i].c_str() });
 	out.optionValues.push_back({ nullptr, nullptr });
-
-	out.legacyValue.clear();
-	for(size_t i = 0; i < out.values.size(); ++i) {
-		if (i)
-			out.legacyValue += '|';
-		out.legacyValue += out.values[i];
-	}
 }
 
 void BuildFirmwareOptionValues() {
@@ -2003,92 +2005,30 @@ static retro_core_options_v2 kOptionsV2 = {
 	kOptionDefinitionsV2.data()
 };
 
-static retro_core_options_v2_intl kOptionsV2Intl = {
-	&kOptionsV2,
-	nullptr
-};
-
-#define ALTIRRA_PAD_KEY_LEGACY_VALUES \
-	"auto|none|space|return|escape|backspace|tab|" \
-	"help|break|inverse|clear|warm_reset|cold_reset|" \
-	"0|1|2|3|4|5|6|7|8|9|" \
-	"a|b|c|d|e|f|g|h|i|j|k|l|m|n|o|p|q|r|s|t|u|v|w|x|y|z|" \
-	"5200_0|5200_1|5200_2|5200_3|5200_4|5200_5|5200_6|5200_7|" \
-	"5200_8|5200_9|5200_star|5200_pound|5200_start|5200_pause|" \
-	"5200_reset"
-
-static const retro_variable kOptionVariables[] = {
-	{ "altirra_system", "System; auto|800xl|800|1200xl|130xe|xegs|5200" },
-	{ "altirra_memory", "Memory Size; 320K|8K|16K|24K|32K|40K|48K|52K|64K|128K|256K|320K_Compy|576K|576K_Compy|1088K" },
-	{ "altirra_video_standard", "Video Standard; auto|pal|ntsc|secam|ntsc50|pal60" },
-	{ "altirra_basic", "BASIC; disabled|enabled" },
-	{ "altirra_os_firmware", "OS Firmware; auto|internal" },
-	{ "altirra_basic_firmware", "BASIC Firmware; auto|internal" },
-	{ "altirra_5200_bios", "5200 BIOS; auto" },
-	{ "altirra_cpu", "CPU; 6502c|65c02|65c816_7mhz|65c816_21mhz" },
-	{ "altirra_illegal_instructions", "Illegal Instructions; enabled|disabled" },
-	{ "altirra_random_launch_delay", "Randomize Launch Delay; enabled|disabled" },
-	{ "altirra_randomize_exe_memory", "Randomize EXE Memory; disabled|enabled" },
-	{ "altirra_stereo_pokey", "Stereo POKEY; disabled|enabled" },
-	{ "altirra_vbxe", "VideoBoard XE (VBXE); disabled|enabled" },
-	{ "altirra_covox", "Covox; disabled|enabled" },
-	{ "altirra_soundboard", "SoundBoard; disabled|enabled" },
-	{ "altirra_rapidus", "Rapidus Accelerator; disabled|enabled" },
-	{ "altirra_sio_patch", "SIO Patch; disk_and_cassette|off|disk|cassette" },
-	{ "altirra_disk_write_mode", "Disk Write Mode; safe_sidecar|original_rw" },
-	{ "altirra_cart_mapper", "Raw Cartridge Mapper; auto|2k|4k|8k|16k|xegs_32k|xegs_64k|xegs_128k|xegs_256k|xegs_512k|xegs_1m|maxflash_128k|maxflash_1m|megacart_128k|megacart_512k|megacart_1m|5200_4k|5200_8k|5200_16k|5200_32k|oss_034m|oss_m091|williams_32k|williams_64k|db_32k|atrax_128k|sic_128k|sic_256k|blizzard_16k|blizzard_32k" },
-	{ "altirra_artifacting", "Artifacting; auto|none|ntsc|ntschi|pal|palhi" },
-	{ "altirra_performance_tier", "Performance Tier; quality|performance" },
-	{ "altirra_crop_overscan", "Crop Overscan; normal|off|extended|full" },
-	{ "altirra_aspect", "Aspect Ratio; 4_3|pixel_perfect|square_pixels|ntsc_par|pal_par" },
-	{ "altirra_audio_filters", "Audio Filters; auto|enabled|disabled" },
-	{ "altirra_stereo_as_mono", "Downmix Stereo to Mono; disabled|enabled" },
-	{ "altirra_drive_sounds", "Drive Sounds; disabled|enabled" },
-	{ "altirra_input_port1", "Input Port 1 Device; auto|joystick|5200_controller|paddle_a|paddle_b|st_mouse|light_pen|light_gun|none" },
-	{ "altirra_input_port2", "Input Port 2 Device; none|joystick|paddle_a|paddle_b|st_mouse" },
-	{ "altirra_control_scheme", "RetroPad Extra Button Scheme; auto|common|joystick|flight|adventure|5200" },
-	{ "altirra_vkbd_toggle", "Virtual Keyboard Toggle; r_l3_select_r2|r|l3|r3|select_r2|none" },
-	{ "altirra_warm_reset_combo", "RetroPad Warm Reset Combo; select_start|select_r|start_r|none" },
-	{ "altirra_cold_reset_combo", "RetroPad Cold Reset Combo; select_l|select_l2|select_r|none" },
-	{ "altirra_pad_y_key", "RetroPad Y Emulator Input; " ALTIRRA_PAD_KEY_LEGACY_VALUES },
-	{ "altirra_pad_x_key", "RetroPad X Emulator Input; " ALTIRRA_PAD_KEY_LEGACY_VALUES },
-	{ "altirra_pad_l2_key", "RetroPad L2 Emulator Input; " ALTIRRA_PAD_KEY_LEGACY_VALUES },
-	{ "altirra_pad_r2_key", "RetroPad R2 Emulator Input; " ALTIRRA_PAD_KEY_LEGACY_VALUES },
-	{ "altirra_pad_l3_key", "RetroPad L3 Emulator Input; " ALTIRRA_PAD_KEY_LEGACY_VALUES },
-	{ "altirra_pad_r3_key", "RetroPad R3 Emulator Input; " ALTIRRA_PAD_KEY_LEGACY_VALUES },
-	{ "altirra_key_start", "Physical Keyboard START Key; none|f2|f3|f4|f5|f6|f8|f9|f10" },
-	{ "altirra_key_select", "Physical Keyboard SELECT Key; none|f2|f3|f4|f5|f6|f8|f9|f10" },
-	{ "altirra_key_option", "Physical Keyboard OPTION Key; none|f2|f3|f4|f5|f6|f8|f9|f10" },
-	{ nullptr, nullptr },
-};
-
-const char *GetDynamicLegacyOptionValues(const char *key) {
-	if (!std::strcmp(key, "altirra_os_firmware"))
-		return g_osFirmwareValues.legacyValue.c_str();
-	if (!std::strcmp(key, "altirra_basic_firmware"))
-		return g_basicFirmwareValues.legacyValue.c_str();
-	if (!std::strcmp(key, "altirra_5200_bios"))
-		return g_5200FirmwareValues.legacyValue.c_str();
-
-	return nullptr;
-}
-
 void BuildLegacyOptionVariables() {
 	g_optionVariables.clear();
 	g_optionVariableStrings.clear();
+	// Keep c_str() pointers stable even for short strings stored inline.
+	g_optionVariableStrings.reserve(kOptionDefinitionsV2.size());
 
-	for(const retro_variable *src = kOptionVariables; src->key; ++src) {
-		retro_variable dst = *src;
-		if (const char *values = GetDynamicLegacyOptionValues(src->key)) {
-			const char *semi = std::strchr(src->value, ';');
-			if (semi) {
-				g_optionVariableStrings.emplace_back(
-					src->value, semi + 2);
-				g_optionVariableStrings.back() += values;
-				dst.value = g_optionVariableStrings.back().c_str();
+	for(const auto& def : kOptionDefinitionsV2) {
+		if (!def.key)
+			break;
+
+		// The first entry is the default in the legacy format.
+		auto& text = g_optionVariableStrings.emplace_back(def.desc);
+		text += "; ";
+		text += def.default_value;
+		for(const auto& value : def.values) {
+			if (!value.value)
+				break;
+			if (std::strcmp(value.value, def.default_value)) {
+				text += '|';
+				text += value.value;
 			}
 		}
-		g_optionVariables.push_back(dst);
+
+		g_optionVariables.push_back({ def.key, text.c_str() });
 	}
 
 	g_optionVariables.push_back({ nullptr, nullptr });
@@ -2157,24 +2097,22 @@ void RegisterCoreOptions() {
 
 	BuildFirmwareOptionValues();
 	BuildCoreOptionDefinitions();
-	BuildLegacyOptionVariables();
 
 	unsigned version = 0;
-	if (g_env(RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION, &version) && version >= 2) {
-		if (g_env(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2_INTL, (void *)&kOptionsV2Intl))
+	if (g_env(RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION, &version)) {
+		if (version >= 2) {
+			// A false return only means categories are unavailable.
+			g_env(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2, &kOptionsV2);
 			return;
+		}
 
-		if (g_env(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2, (void *)&kOptionsV2))
+		if (version == 1) {
+			g_env(RETRO_ENVIRONMENT_SET_CORE_OPTIONS, kOptionDefinitionsV1.data());
 			return;
+		}
 	}
 
-	if (version >= 1
-		&& g_env(RETRO_ENVIRONMENT_SET_CORE_OPTIONS,
-			(void *)kOptionDefinitionsV1.data()))
-	{
-		return;
-	}
-
+	BuildLegacyOptionVariables();
 	g_env(RETRO_ENVIRONMENT_SET_VARIABLES, (void *)g_optionVariables.data());
 }
 
@@ -2182,11 +2120,18 @@ void UpdateCoreOptionVisibility() {
 	if (!g_env)
 		return;
 
-	retro_core_option_display display {
-		"altirra_disk_write_mode",
-		!g_core.diskImages.empty()
+	auto show = [](const char *key, bool visible) {
+		retro_core_option_display display { key, visible };
+		g_env(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &display);
 	};
-	g_env(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &display);
+
+	show("altirra_disk_write_mode", !g_core.diskImages.empty());
+	const bool console = g_core.pendingHardwareMode == kATHardwareMode_5200;
+	show("altirra_memory", !console);
+	show("altirra_os_firmware", !console);
+	show("altirra_basic_firmware", !console);
+	show("altirra_basic", !console);
+	show("altirra_5200_bios", console);
 }
 
 void FrameTimeCallback(retro_usec_t usec) {
@@ -2278,9 +2223,8 @@ void QueryInputBitmaskSupport() {
 	if (!g_env)
 		return;
 
-	bool supported = false;
 	g_core.inputBitmasksSupported =
-		g_env(RETRO_ENVIRONMENT_GET_INPUT_BITMASKS, &supported) && supported;
+		g_env(RETRO_ENVIRONMENT_GET_INPUT_BITMASKS, nullptr);
 }
 
 void RegisterMemoryMaps() {
@@ -2293,10 +2237,10 @@ void RegisterMemoryMaps() {
 	descriptors[0].ptr = g_core.systemRam.data();
 	descriptors[0].offset = 0;
 	descriptors[0].start = 0;
-	descriptors[0].select = 0xFFFF;
+	descriptors[0].select = 0;
 	descriptors[0].disconnect = 0;
 	descriptors[0].len = g_core.systemRam.size();
-	descriptors[0].addrspace = "System RAM";
+	descriptors[0].addrspace = nullptr;
 
 	static retro_memory_map map {};
 	map.descriptors = descriptors;
@@ -2327,7 +2271,11 @@ bool IsActiveHardware5200() {
 	return g_core.pendingHardwareMode == kATHardwareMode_5200;
 }
 
-ATMemoryMode ParseMemoryMode() {
+ATMemoryMode ParseMemoryMode(ATHardwareMode mode) {
+	// ATUISwitchHardwareMode fixes RAM at 16K on the console.
+	if (mode == kATHardwareMode_5200)
+		return kATMemoryMode_16K;
+
 	if (OptionEquals("altirra_memory", "8K"))
 		return kATMemoryMode_8K;
 	if (OptionEquals("altirra_memory", "16K"))
@@ -2419,48 +2367,6 @@ uint64 GetInternalKernelForHardware(ATHardwareMode mode) {
 	}
 }
 
-void SetSpecificFirmwareIfDetected(ATFirmwareManager& fwm, uint64 id,
-	const ATFirmwareInfo& info)
-{
-	if (id < kATFirmwareId_Custom || info.mPath.empty())
-		return;
-
-	try {
-		VDFile f(info.mPath.c_str());
-		const sint64 sz = f.size();
-		if (sz <= 0 || sz > 16 * 1024 * 1024)
-			return;
-
-		vdfastvector<uint8> data((size_t)sz);
-		f.read(data.data(), (long)sz);
-		f.close();
-
-		ATFirmwareInfo detInfo {};
-		ATSpecificFirmwareType specificType = kATSpecificFirmwareType_None;
-		sint32 knownFirmwareIndex = -1;
-		if (ATFirmwareAutodetect(data.data(), (uint32)data.size(), detInfo,
-			specificType, knownFirmwareIndex) == ATFirmwareDetection::SpecificImage
-			&& specificType != kATSpecificFirmwareType_None)
-		{
-			fwm.SetSpecificFirmware(specificType, id);
-		}
-	} catch(...) {
-	}
-}
-
-void ApplyFirmwareManagerSelection(ATFirmwareManager& fwm, uint64 id) {
-	if (!id)
-		return;
-
-	ATFirmwareInfo info {};
-	if (!fwm.GetFirmwareInfo(id, info))
-		return;
-
-	info.mbAutoselect = false;
-	fwm.SetDefaultFirmware(info.mType, id);
-	SetSpecificFirmwareIfDetected(fwm, id, info);
-}
-
 uint64 GetSelectedComputerKernelId(ATHardwareMode mode) {
 	if (OptionEquals("altirra_os_firmware", "internal"))
 		return GetInternalKernelForHardware(mode);
@@ -2486,30 +2392,19 @@ uint64 GetSelectedBasicId() {
 }
 
 bool ApplyFirmwareOptions() {
-	ATFirmwareManager *const fwm = g_sim.GetFirmwareManager();
-	if (!fwm)
-		return false;
-
+	// Explicit selections belong to the simulator. Mutating the firmware
+	// manager defaults here would also change what Auto selects later.
 	bool resetRequired = false;
-
 	const ATHardwareMode mode = g_core.pendingHardwareMode;
-	uint64 kernelId = mode == kATHardwareMode_5200
+	const uint64 kernelId = mode == kATHardwareMode_5200
 		? GetSelected5200KernelId()
 		: GetSelectedComputerKernelId(mode);
-	if (mode == kATHardwareMode_5200 && !kernelId
-		&& OptionEquals("altirra_os_firmware", "internal"))
-	{
-		kernelId = GetInternalKernelForHardware(mode);
-	}
-
-	ApplyFirmwareManagerSelection(*fwm, kernelId);
 	if (g_sim.GetKernelId() != kernelId) {
 		g_sim.SetKernel(kernelId);
 		resetRequired = true;
 	}
 
-	const uint64 basicId = GetSelectedBasicId();
-	ApplyFirmwareManagerSelection(*fwm, basicId);
+	const uint64 basicId = mode == kATHardwareMode_5200 ? 0 : GetSelectedBasicId();
 	if (g_sim.GetBasicId() != basicId) {
 		g_sim.SetBasic(basicId);
 		resetRequired = true;
@@ -2611,10 +2506,11 @@ bool ApplyPendingDeviceOption(bool force, bool pending, const char *tag,
 
 void ReadResetOptions() {
 	g_core.pendingHardwareMode = ParseHardwareMode();
-	g_core.pendingMemoryMode = ParseMemoryMode();
+	g_core.pendingMemoryMode = ParseMemoryMode(g_core.pendingHardwareMode);
 	g_core.pendingVideoStandard = ParseVideoStandard();
 	ParseCPUMode(g_core.pendingCPUMode, g_core.pendingCPUSubCycles);
-	g_core.pendingBasicEnabled = OptionEquals("altirra_basic", "enabled");
+	g_core.pendingBasicEnabled = !IsActiveHardware5200()
+		&& OptionEnabled("altirra_basic");
 	g_core.pendingStereoPokeyEnabled = OptionEnabled("altirra_stereo_pokey");
 	g_core.pendingVbxeEnabled = OptionEnabled("altirra_vbxe");
 	g_core.pendingCovoxEnabled = OptionEnabled("altirra_covox");
@@ -2709,6 +2605,7 @@ bool ApplyPendingResetOptions(bool force) {
 }
 
 void ApplyLiveOptions() {
+	UpdateCoreOptionVisibility();
 	if (OptionEquals("altirra_sio_patch", "off")) {
 		g_sim.SetDiskSIOPatchEnabled(false);
 		g_sim.SetCassetteSIOPatchEnabled(false);
@@ -2750,12 +2647,13 @@ void ApplyLiveOptions() {
 
 void ReadCoreOptions() {
 	const ATHardwareMode hardwareMode = ParseHardwareMode();
-	const ATMemoryMode memoryMode = ParseMemoryMode();
+	const ATMemoryMode memoryMode = ParseMemoryMode(hardwareMode);
 	const ATVideoStandard videoStandard = ParseVideoStandard();
 	ATCPUMode cpuMode = kATCPUMode_6502;
 	uint32 cpuSubCycles = 1;
 	ParseCPUMode(cpuMode, cpuSubCycles);
-	const bool basicEnabled = OptionEquals("altirra_basic", "enabled");
+	const bool basicEnabled = hardwareMode != kATHardwareMode_5200
+		&& OptionEnabled("altirra_basic");
 	const bool stereoPokeyEnabled = OptionEnabled("altirra_stereo_pokey");
 	const bool vbxeEnabled = OptionEnabled("altirra_vbxe");
 	const bool covoxEnabled = OptionEnabled("altirra_covox");
@@ -2813,8 +2711,6 @@ void ReadCoreOptions() {
 		g_core.pendingRapidusEnabled = rapidusEnabled;
 		g_core.optionRapidusPending = true;
 	}
-
-	ApplyLiveOptions();
 }
 
 struct ButtonMap {
@@ -3011,7 +2907,7 @@ unsigned GetFrontendPortDevice(unsigned port) {
 }
 
 bool IsJoystickPortEnabled(unsigned port) {
-	if (port >= std::size(g_controllerDevices))
+	if (GetFrontendPortDeviceFull(port) != RETRO_DEVICE_JOYPAD)
 		return false;
 
 	if (port >= 2)
@@ -3033,8 +2929,10 @@ bool IsJoystickPortEnabled(unsigned port) {
 }
 
 bool Is5200PortEnabled(unsigned port) {
-	if (port != 0)
+	if (GetFrontendPortDevice(port) != RETRO_DEVICE_JOYPAD)
 		return false;
+	if (port != 0)
+		return IsActiveHardware5200() && IsJoystickPortEnabled(port);
 
 	return GetFrontendPortDeviceFull(port) == kDevice5200Controller
 		|| OptionEquals("altirra_input_port1", "5200_controller")
@@ -3044,6 +2942,8 @@ bool Is5200PortEnabled(unsigned port) {
 }
 
 bool IsPaddlePortEnabled(unsigned port) {
+	if (GetFrontendPortDevice(port) == RETRO_DEVICE_NONE)
+		return false;
 	const unsigned device = GetFrontendPortDeviceFull(port);
 	if (device == kDevicePaddleA || device == kDevicePaddleB)
 		return true;
@@ -3065,6 +2965,8 @@ bool IsPaddlePortEnabled(unsigned port) {
 }
 
 bool IsSTMousePortEnabled(unsigned port) {
+	if (GetFrontendPortDevice(port) == RETRO_DEVICE_NONE)
+		return false;
 	if (GetFrontendPortDeviceFull(port) == kDeviceSTMouse)
 		return true;
 
@@ -3083,7 +2985,7 @@ bool IsSTMousePortEnabled(unsigned port) {
 }
 
 bool IsLightPenPortEnabled(unsigned port) {
-	if (port != 0)
+	if (port != 0 || GetFrontendPortDevice(port) == RETRO_DEVICE_NONE)
 		return false;
 
 	return GetFrontendPortDeviceFull(port) == kDeviceLightPen
@@ -3091,7 +2993,7 @@ bool IsLightPenPortEnabled(unsigned port) {
 }
 
 bool IsLightGunPortEnabled(unsigned port) {
-	if (port != 0)
+	if (port != 0 || GetFrontendPortDevice(port) == RETRO_DEVICE_NONE)
 		return false;
 
 	const unsigned device = GetFrontendPortDeviceFull(port);
@@ -3432,24 +3334,26 @@ constexpr unsigned kPolledKeyboardKeys[] = {
 	RETROK_BREAK,
 };
 
+void UpdateConsoleSwitch(size_t index) {
+	g_sim.GetGTIA().SetConsoleSwitch(kConsoleSwitchBits[index],
+		g_core.consoleHeld[index] || g_core.keyboardConsoleHeld[index]
+			|| g_core.vkbdConsolePulseFrames[index]);
+}
+
 void SetKeyboardConsoleSwitch(uint32 scanCode, bool down) {
 	size_t index = 0;
-	uint8 bit = 0;
 
 	switch(scanCode) {
 		case kATUIKeyScanCode_Start:
 			index = 0;
-			bit = 0x01;
 			break;
 
 		case kATUIKeyScanCode_Select:
 			index = 1;
-			bit = 0x02;
 			break;
 
 		case kATUIKeyScanCode_Option:
 			index = 2;
-			bit = 0x04;
 			break;
 
 		default:
@@ -3460,7 +3364,7 @@ void SetKeyboardConsoleSwitch(uint32 scanCode, bool down) {
 		return;
 
 	g_core.keyboardConsoleHeld[index] = down;
-	g_sim.GetGTIA().SetConsoleSwitch(bit, down);
+	UpdateConsoleSwitch(index);
 }
 
 void HandleKeyboardSpecialScanCode(uint32 scanCode, bool down) {
@@ -3592,15 +3496,15 @@ void HandleKeyboardEvent(bool down, unsigned keycode, uint32_t character) {
 }
 
 void KeyboardCallback(bool down, unsigned keycode, uint32_t character, uint16_t) {
-	g_core.keyboardCallbackEventSeen = true;
-	HandleKeyboardEvent(down, keycode, character);
+	std::lock_guard<std::mutex> lock(g_keyboardMutex);
+	if (g_acceptKeyboardEvents)
+		g_keyboardEvents.push_back({ down, keycode, character });
 }
 
 void DoWarmReset() {
 	if (!g_core.simulatorInitialized || !g_core.gameLoaded)
 		return;
 
-	InvalidateSerializeCache();
 	g_sim.WarmReset();
 	ApplyEnabledCheats();
 	RefreshSystemRam();
@@ -3611,7 +3515,6 @@ void DoColdReset() {
 		return;
 
 	g_sim.ColdReset();
-	RefreshSerializeFixedSize();
 	ApplyEnabledCheats();
 	RefreshSystemRam();
 }
@@ -3621,7 +3524,7 @@ void PulseVkbdConsoleSwitch(size_t index) {
 		return;
 
 	g_core.vkbdConsolePulseFrames[index] = 4;
-	g_sim.GetGTIA().SetConsoleSwitch(kConsoleSwitchBits[index], true);
+	UpdateConsoleSwitch(index);
 }
 
 void PulseVkbd5200Key(uint32 trigger) {
@@ -3720,8 +3623,7 @@ void UpdateVkbdConsolePulses() {
 
 		--g_core.vkbdConsolePulseFrames[i];
 		if (!g_core.vkbdConsolePulseFrames[i])
-			g_sim.GetGTIA().SetConsoleSwitch(kConsoleSwitchBits[i],
-				g_core.consoleHeld[i] || g_core.keyboardConsoleHeld[i]);
+			UpdateConsoleSwitch(i);
 	}
 
 	for(size_t i = 0; i < std::size(g_core.vkbd5200PulseFrames); ++i) {
@@ -3735,9 +3637,19 @@ void UpdateVkbdConsolePulses() {
 }
 
 void PollKeyboardInput() {
+	std::vector<KeyboardEvent> events;
+	{
+		std::lock_guard<std::mutex> lock(g_keyboardMutex);
+		events.swap(g_keyboardEvents);
+	}
+	for (const auto& event : events) {
+		g_core.keyboardCallbackEventSeen = true;
+		HandleKeyboardEvent(event.down, event.keycode, event.character);
+	}
+
 	// Once a frontend sends keyboard callbacks, keep using that path for the
 	// session; mixing callbacks and polling can duplicate press/release edges.
-	if (g_core.keyboardCallbackEventSeen)
+	if (g_core.keyboardCallbackEventSeen || !g_inputState)
 		return;
 
 	for(unsigned keycode : kPolledKeyboardKeys) {
@@ -3802,50 +3714,36 @@ void PollMouseInput(ATInputManager& im) {
 		RETRO_DEVICE_ID_MOUSE_BUTTON_5,
 	};
 
-	const bool mouseButtonsActive = IsSTMousePortEnabled(0)
-		|| IsSTMousePortEnabled(1)
-		|| IsAbsolutePointerPortEnabled(0);
-
-	for(size_t i = 0; i < std::size(mouseIds); ++i) {
-		bool down = false;
-
-		if (mouseButtonsActive) {
-			if (IsSTMousePortEnabled(0))
-				down = down || g_inputState(
-					0, RETRO_DEVICE_MOUSE, 0, mouseIds[i]) != 0;
-			if (IsSTMousePortEnabled(1))
-				down = down || g_inputState(
-					1, RETRO_DEVICE_MOUSE, 0, mouseIds[i]) != 0;
-			if (IsAbsolutePointerPortEnabled(0)) {
-				if (i == 0) {
-					down = down || g_inputState(0, RETRO_DEVICE_LIGHTGUN, 0,
-						RETRO_DEVICE_ID_LIGHTGUN_TRIGGER) != 0;
-					down = down || g_inputState(0, RETRO_DEVICE_POINTER, 0,
-						RETRO_DEVICE_ID_POINTER_PRESSED) != 0;
-				}
+	for (unsigned port = 0; port < std::size(g_core.mouseButtonsHeld); ++port) {
+		const bool mouse = IsSTMousePortEnabled(port);
+		const bool pointer = IsAbsolutePointerPortEnabled(port);
+		for (size_t i = 0; i < std::size(mouseIds); ++i) {
+			bool down = mouse && g_inputState(port, RETRO_DEVICE_MOUSE, 0,
+				mouseIds[i]);
+			if (pointer && !i) {
+				down |= g_inputState(port, RETRO_DEVICE_LIGHTGUN, 0,
+					RETRO_DEVICE_ID_LIGHTGUN_TRIGGER) != 0;
+				down |= g_inputState(port, RETRO_DEVICE_POINTER, 0,
+					RETRO_DEVICE_ID_POINTER_PRESSED) != 0;
 			}
+
+			bool& held = g_core.mouseButtonsHeld[port][i];
+			if (held == down)
+				continue;
+			held = down;
+			if (down)
+				im.OnButtonDown(port, GetMouseButtonInputCode(i));
+			else
+				im.OnButtonUp(port, GetMouseButtonInputCode(i));
 		}
 
-		if (down == g_core.mouseButtonsHeld[i])
-			continue;
-
-		const uint32 code = GetMouseButtonInputCode(i);
-		g_core.mouseButtonsHeld[i] = down;
-		if (down)
-			im.OnButtonDown(0, code);
-		else
-			im.OnButtonUp(0, code);
-	}
-
-	if (IsSTMousePortEnabled(0) || IsSTMousePortEnabled(1)) {
-		const int wheelUp = g_inputState(
-			0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_WHEELUP);
-		const int wheelDown = g_inputState(
-			0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_WHEELDOWN);
-		if (wheelUp)
-			im.OnMouseWheel(0, (float)wheelUp);
-		if (wheelDown)
-			im.OnMouseWheel(0, (float)-wheelDown);
+		if (mouse) {
+			const int delta = g_inputState(port, RETRO_DEVICE_MOUSE, 0,
+				RETRO_DEVICE_ID_MOUSE_WHEELUP) - g_inputState(port,
+					RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_WHEELDOWN);
+			if (delta)
+				im.OnMouseWheel(port, (float)delta);
+		}
 	}
 }
 
@@ -3895,51 +3793,99 @@ void PollAbsolutePointerInput(ATInputManager& im) {
 	SetMousePadFromNormalized(im, relX, relY);
 }
 
+// The desktop presets include unrestricted gamepads and only two numbered
+// joysticks. Bind each RetroPad to its own unit, including ports 3 and 4.
+void AddRetropadMap(ATInputManager& im, unsigned port, bool console) {
+	vdrefptr<ATInputMap> map(new ATInputMap);
+	map->SetName(L"Libretro RetroPad");
+	map->SetSpecificInputUnit(port);
+	const unsigned controller = map->AddController(console
+		? kATInputControllerType_5200Controller
+		: kATInputControllerType_Joystick, port);
+	map->AddMapping(console ? kATInputCode_JoyPOVLeft : kATInputCode_JoyStick1Left,
+		controller, kATInputTrigger_Left);
+	map->AddMapping(console ? kATInputCode_JoyPOVRight : kATInputCode_JoyStick1Right,
+		controller, kATInputTrigger_Right);
+	map->AddMapping(console ? kATInputCode_JoyPOVUp : kATInputCode_JoyStick1Up,
+		controller, kATInputTrigger_Up);
+	map->AddMapping(console ? kATInputCode_JoyPOVDown : kATInputCode_JoyStick1Down,
+		controller, kATInputTrigger_Down);
+	map->AddMapping(kATInputCode_JoyButton0, controller, kATInputTrigger_Button0);
+	if (console) {
+		map->AddMapping(kATInputCode_JoyButton0 + 1, controller, kATInputTrigger_Button0 + 1);
+		map->AddMapping(kATInputCode_JoyButton0 + 7, controller, kATInputTrigger_5200_Start);
+		map->AddMapping(kATInputCode_JoyButton0 + 3, controller, kATInputTrigger_5200_Pause);
+		map->AddMapping(kATInputCode_JoyButton0 + 6, controller, kATInputTrigger_5200_Reset);
+	}
+	im.AddInputMap(map);
+	im.ActivateInputMap(map, true);
+}
+
+void AddPointerMap(ATInputManager& im, unsigned port, ATInputControllerType type) {
+	vdrefptr<ATInputMap> map(new ATInputMap);
+	map->SetName(L"Libretro pointer");
+	const unsigned c = map->AddController(type, port);
+	// ATInputManager only applies SetSpecificInputUnit to joystick codes.
+	const uint32 unit = kATInputCode_SpecificUnit | (port << kATInputCode_UnitShift);
+	map->AddMapping(kATInputCode_MouseLMB | unit, c, kATInputTrigger_Button0);
+	if (type == kATInputControllerType_STMouse) {
+		map->AddMapping(kATInputCode_MouseRMB | unit, c, kATInputTrigger_Button0 + 1);
+		map->AddMapping(kATInputCode_MouseHoriz | unit, c, kATInputTrigger_Axis0);
+		map->AddMapping(kATInputCode_MouseVert | unit, c, kATInputTrigger_Axis0 + 1);
+	} else {
+		// XG-1 and CX-70/CX-75 are optional desktop presets and are absent
+		// from ResetToDefaults(). Match their beam and inverted enable lines.
+		map->AddMapping(kATInputCode_MouseBeamX, c, kATInputTrigger_Axis0);
+		map->AddMapping(kATInputCode_MouseBeamY, c, kATInputTrigger_Axis0 + 1);
+		map->AddMapping(kATInputCode_None, c,
+			(kATInputTrigger_Button0 + 2) | kATInputTriggerMode_Inverted);
+	}
+	im.AddInputMap(map);
+	im.ActivateInputMap(map, true);
+}
+
 void InitDefaultInputMaps() {
 	ATInputManager *im = g_sim.GetInputManager();
 	if (!im)
 		return;
 
 	im->ResetToDefaults();
-
 	const uint32 mapCount = im->GetInputMapCount();
-	for(uint32 i = 0; i < mapCount; ++i) {
-		ATInputMap *map = nullptr;
-		if (!im->GetInputMapByIndex(i, &map) || !map)
+	for (uint32 i = 0; i < mapCount; ++i) {
+		vdrefptr<ATInputMap> map;
+		if (!im->GetInputMapByIndex(i, ~map) || !map)
 			continue;
 
+		// Keep keyboard presets, avoiding the desktop's all-unit bindings.
+		const bool keyboard = map->GetMappingCount()
+			&& !(map->GetMapping(0).mInputCode & kATInputCode_ClassMask);
 		bool activate = false;
-		for(unsigned port = 0; port < std::size(g_controllerDevices); ++port) {
-			if (IsJoystickPortEnabled(port)
-				&& map->HasController(kATInputControllerType_Joystick, port))
-			{
-				activate = true;
-				break;
+		if (keyboard) {
+			for (unsigned port = 0; port < std::size(g_controllerDevices); ++port) {
+				activate |= IsJoystickPortEnabled(port)
+					&& map->HasController(kATInputControllerType_Joystick, port);
 			}
+			activate |= Is5200PortEnabled(0)
+				&& map->HasController(kATInputControllerType_5200Controller, 0);
+			activate |= IsPaddlePortEnabled(0) && map->HasController(
+				kATInputControllerType_Paddle, GetPaddleIndexForPort(0));
 		}
-
-		activate = activate
-			|| (Is5200PortEnabled(0)
-				&& map->HasController(kATInputControllerType_5200Controller, 0))
-			|| (IsPaddlePortEnabled(0)
-				&& map->HasController(kATInputControllerType_Paddle,
-					GetPaddleIndexForPort(0)))
-			|| (IsSTMousePortEnabled(0)
-				&& map->HasController(kATInputControllerType_STMouse, 0))
-			|| (IsLightPenPortEnabled(0)
-				&& map->HasController(kATInputControllerType_LightPen, 0))
-			|| (IsLightGunPortEnabled(0)
-				&& map->HasController(kATInputControllerType_LightGun, 0))
-			|| (IsSTMousePortEnabled(1)
-				&& map->HasController(kATInputControllerType_STMouse, 1));
 		im->ActivateInputMap(map, activate);
-		map->Release();
 	}
 
-	if (IsPaddlePortEnabled(0))
-		AddLibretroPaddleMap(*im, 0);
-	if (IsPaddlePortEnabled(1))
-		AddLibretroPaddleMap(*im, 1);
+	for (unsigned port = 0; port < std::size(g_controllerDevices); ++port) {
+		if (Is5200PortEnabled(port))
+			AddRetropadMap(*im, port, true);
+		else if (IsPaddlePortEnabled(port))
+			AddLibretroPaddleMap(*im, port);
+		else if (IsSTMousePortEnabled(port))
+			AddPointerMap(*im, port, kATInputControllerType_STMouse);
+		else if (IsAbsolutePointerPortEnabled(port))
+			AddPointerMap(*im, port, IsLightPenPortEnabled(port)
+				? kATInputControllerType_LightPen : kATInputControllerType_LightGun);
+		else if (IsJoystickPortEnabled(port))
+			AddRetropadMap(*im, port, false);
+	}
 	if (Is5200PortEnabled(0))
 		AddLibretro5200VkbdMap(*im);
 }
@@ -3963,10 +3909,13 @@ void ReleaseInput() {
 			im->OnButtonUp(0, inputCode);
 		g_core.keyboardHeldCodes.clear();
 
-		for(size_t i = 0; i < std::size(g_core.mouseButtonsHeld); ++i) {
-			if (g_core.mouseButtonsHeld[i]) {
-				im->OnButtonUp(0, GetMouseButtonInputCode(i));
-				g_core.mouseButtonsHeld[i] = false;
+		for (size_t port = 0; port < std::size(g_core.mouseButtonsHeld); ++port) {
+			auto& buttons = g_core.mouseButtonsHeld[port];
+			for (size_t i = 0; i < std::size(buttons); ++i) {
+				if (buttons[i]) {
+					im->OnButtonUp((int)port, GetMouseButtonInputCode(i));
+					buttons[i] = false;
+				}
 			}
 		}
 
@@ -4020,11 +3969,6 @@ void ReleaseInput() {
 		inputCode = 0;
 	for(uint8& action : g_core.padKeyHeldActions)
 		action = 0;
-}
-
-void InvalidateSerializeCache() {
-	g_core.serializeCache.clear();
-	g_core.serializeCacheValid = false;
 }
 
 void RefreshSystemRam() {
@@ -4518,8 +4462,10 @@ bool IsAnalogRetropadDirectionDown(unsigned port, unsigned retroId) {
 }
 
 void UpdateInput() {
-	if (!g_inputState)
+	if (!g_inputState) {
+		PollKeyboardInput();
 		return;
+	}
 
 	const bool wasVkbdOpen = ATLibretroVkbdIsOpen();
 	const uint16 port0JoypadStateForVkbd = GetRawRetropadStateMask(0);
@@ -4616,6 +4562,12 @@ void UpdateInput() {
 				g_core.buttonsHeld[port][i] = down;
 				g_core.buttonHeldCodes[port][i] = down ? inputCode : 0;
 
+				// A and B share Fire on joystick and paddle maps.
+				const auto& codes = g_core.buttonHeldCodes[port];
+				if (std::count(std::begin(codes), std::end(codes), inputCode)
+					> (down ? 1 : 0))
+					continue;
+
 				if (down)
 					im->OnButtonDown((int)port, inputCode);
 				else
@@ -4643,7 +4595,8 @@ void UpdateInput() {
 	g_core.resetCombosHeld[1] = coldResetCombo;
 
 	UpdatePadKeyMappings(port0JoypadState,
-		port0Active && !warmResetCombo && !coldResetCombo, port05200);
+		(port0Active || port05200) && !warmResetCombo && !coldResetCombo,
+		port05200);
 
 	for(size_t i = 0; i < std::size(kConsoleRetroIds); ++i) {
 		const bool down = port0Active
@@ -4655,7 +4608,7 @@ void UpdateInput() {
 			continue;
 
 		g_core.consoleHeld[i] = down;
-		g_sim.GetGTIA().SetConsoleSwitch(kConsoleSwitchBits[i], down);
+		UpdateConsoleSwitch(i);
 	}
 
 	PollKeyboardInput();
@@ -4664,6 +4617,10 @@ void UpdateInput() {
 size_t SubmitAudio(const sint16 *data, uint32 frames) {
 	if (!frames)
 		return 0;
+
+	// Keep the mixer and resampler advancing on speculative frames.
+	if (!g_core.audioEnabled)
+		return frames;
 
 	if (g_audioBatch)
 		return g_audioBatch(data, frames);
@@ -4691,6 +4648,8 @@ void SetStaticEnvironment() {
 	RegisterLedInterface();
 	ClearFastForwardOverride();
 	QueryInputBitmaskSupport();
+	bool canDupe = false;
+	g_core.canDupe = g_env(RETRO_ENVIRONMENT_GET_CAN_DUPE, &canDupe) && canDupe;
 	RegisterMemoryMaps();
 
 	bool supportsNoGame = true;
@@ -4901,7 +4860,6 @@ bool InitSimulator() {
 	g_sim.Resume();
 
 	g_core.simulatorInitialized = true;
-	g_core.lastStandard = g_sim.GetVideoStandard();
 	return true;
 }
 
@@ -4916,27 +4874,29 @@ void ApplyUpdatedCoreOptions() {
 		return;
 	}
 
-	const ATVideoStandard oldVideoStandard = g_sim.GetVideoStandard();
 	ReadCoreOptions();
 
 	const bool resetRequired = ApplyPendingResetOptions(false);
 	RegisterPerformanceLevel();
 
-	InvalidateSerializeCache();
 	ApplyLiveOptions();
 
 	if (resetRequired) {
 		g_sim.ColdReset();
 		g_sim.Resume();
-		RefreshSerializeFixedSize();
 	}
 
 	unsigned frameW = 0;
 	unsigned frameH = 0;
 	GetCurrentFrameGeometry(frameW, frameH);
 	ReportGeometry(frameW, frameH, false);
+}
 
-	if (oldVideoStandard != g_sim.GetVideoStandard()) {
+// Reset or state restore may change the standard before the next variable
+// update. SET_SYSTEM_AV_INFO must be sent from retro_run in all cases.
+void ReportTimingChange() {
+	if (g_env && g_core.lastStandard != g_sim.GetVideoStandard()) {
+		g_core.lastStandard = g_sim.GetVideoStandard();
 		UpdateAudioClockForStandard(g_sim.GetVideoStandard());
 		RegisterFrameTimeCallback();
 		retro_system_av_info av {};
@@ -4946,6 +4906,7 @@ void ApplyUpdatedCoreOptions() {
 }
 
 void ShutdownSimulator() {
+	SetKeyboardEventsEnabled(false);
 	if (!g_core.simulatorInitialized)
 		return;
 
@@ -5005,8 +4966,8 @@ bool BuildSerializePayload(std::vector<uint8_t>& payload) {
 
 	try {
 		vdrefptr<IATSerializable> snapshot;
-		vdrefptr<IATSerializable> snapshotInfo;
-		g_sim.CreateSnapshot(~snapshot, ~snapshotInfo);
+		// RetroArch captures its own thumbnail. Only the snapshot is loaded.
+		g_sim.CreateSnapshot(~snapshot, nullptr);
 
 		VDMemoryBufferStream stream;
 		vdautoptr<IVDZipArchiveWriter> zip(VDCreateZipArchiveWriter(stream));
@@ -5014,13 +4975,8 @@ bool BuildSerializePayload(std::vector<uint8_t>& payload) {
 		{
 			vdautoptr<IATSaveStateSerializer> ser(
 				ATCreateSaveStateSerializer(L"savestate.json"));
+			ser->SetCompressionLevel(VDDeflateCompressionLevel::Store);
 			ser->Serialize(*zip, *snapshot);
-		}
-
-		{
-			vdautoptr<IATSaveStateSerializer> ser(
-				ATCreateSaveStateSerializer(L"savestateinfo.json"));
-			ser->Serialize(*zip, *snapshotInfo);
 		}
 
 		zip->Finalize();
@@ -5041,47 +4997,21 @@ size_t RoundSerializeFixedSize(size_t size) {
 		/ kStateFixedSizeGranularity) * kStateFixedSizeGranularity;
 }
 
-void RefreshSerializeFixedSize() {
-	InvalidateSerializeCache();
-	g_core.serializeFixedSize = kStateFixedMaxSize;
-
+void InitializeSerializeSize() {
+	// libretro permits a single frontend allocation for the entire session.
+	// Store binary buffers uncompressed so later RAM entropy cannot affect
+	// sizing. Allow for live RAM changes up to 1088K, VBXE and device state.
+	constexpr size_t expansionReserve = 2 * 1024 * 1024;
 	std::vector<uint8_t> payload;
-	if (!BuildSerializePayload(payload))
+	if (!BuildSerializePayload(payload)
+		|| payload.size() > kStateFixedMaxSize - kStateHeaderSize - expansionReserve)
+	{
+		g_core.serializeFixedSize = kStateFixedMaxSize;
 		return;
-
-	if (payload.size() > kStateFixedMaxSize - kStateHeaderSize)
-		return;
-
-	const size_t payloadSlack = std::min(
-		payload.size(),
-		kStateFixedMaxSize - kStateHeaderSize - payload.size());
-	const size_t targetSize = kStateHeaderSize + payload.size() + payloadSlack;
-	g_core.serializeFixedSize =
-		std::min(kStateFixedMaxSize, RoundSerializeFixedSize(targetSize));
-}
-
-bool BuildSerializeCache() {
-	std::vector<uint8_t> payload;
-	if (!BuildSerializePayload(payload)) {
-		InvalidateSerializeCache();
-		return false;
 	}
 
-	const size_t fixedSize = g_core.serializeFixedSize;
-
-	if (!fixedSize || payload.size() > fixedSize - kStateHeaderSize)
-		return false;
-
-	g_core.serializeCache.assign(fixedSize, 0);
-	std::memcpy(g_core.serializeCache.data(), kStateMagic, sizeof kStateMagic);
-	WriteLE32(g_core.serializeCache.data() + 8, kStateVersion);
-	WriteLE32(g_core.serializeCache.data() + 12, (uint32)payload.size());
-	WriteLE32(g_core.serializeCache.data() + 16,
-		VDCRCTable::CRC32.CRC(payload.data(), payload.size()));
-	std::memcpy(g_core.serializeCache.data() + kStateHeaderSize,
-		payload.data(), payload.size());
-	g_core.serializeCacheValid = true;
-	return true;
+	g_core.serializeFixedSize = RoundSerializeFixedSize(
+		kStateHeaderSize + payload.size() + expansionReserve);
 }
 
 bool LoadSerializedState(const void *data, size_t size) {
@@ -5125,10 +5055,8 @@ bool LoadSerializedState(const void *data, size_t size) {
 		const bool ok = g_sim.ApplySnapshot(*snapshot, nullptr);
 		if (!ok) {
 			g_sim.ColdReset();
-			RefreshSerializeFixedSize();
 		}
 		g_sim.Resume();
-		InvalidateSerializeCache();
 		return ok;
 	} catch(...) {
 		return false;
@@ -5217,13 +5145,11 @@ RETRO_API void retro_set_controller_port_device(unsigned port, unsigned device) 
 
 RETRO_API void retro_reset(void) {
 	if (g_core.simulatorInitialized && g_core.gameLoaded) {
-		InvalidateSerializeCache();
 		ReadResetOptions();
 		ApplyPendingResetOptions(true);
 		ApplyLiveOptions();
 		g_sim.ColdReset();
 		g_sim.Resume();
-		RefreshSerializeFixedSize();
 		ApplyEnabledCheats();
 		RefreshSystemRam();
 	}
@@ -5249,6 +5175,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
 
 	ReadCoreOptions();
 	ApplyPendingResetOptions(true);
+	ApplyLiveOptions();
 	RegisterPerformanceLevel();
 	RegisterFrameTimeCallback();
 
@@ -5312,8 +5239,10 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
 
 	g_sim.ColdReset();
 	g_sim.Resume();
+	g_core.lastStandard = g_sim.GetVideoStandard();
 	g_core.gameLoaded = true;
-	RefreshSerializeFixedSize();
+	SetKeyboardEventsEnabled(true);
+	InitializeSerializeSize();
 	ApplyEnabledCheats();
 	RefreshSystemRam();
 
@@ -5351,6 +5280,12 @@ RETRO_API void retro_run(void) {
 
 	bool ranFrame = false;
 	if (g_core.gameLoaded) {
+		ReportTimingChange();
+		int av = 0;
+		if (!g_env || !g_env(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &av))
+			av = RETRO_AV_ENABLE_AUDIO | RETRO_AV_ENABLE_VIDEO;
+		g_core.audioEnabled = (av & RETRO_AV_ENABLE_AUDIO)
+			&& !(av & RETRO_AV_ENABLE_HARD_DISABLE_AUDIO);
 		UpdateInput();
 		ApplyEnabledCheats();
 
@@ -5368,9 +5303,15 @@ RETRO_API void retro_run(void) {
 		}
 
 		ApplyEnabledCheats();
-		SubmitCurrentFrame();
+		g_core.audioEnabled = true;
+		// Frontends may count refresh callbacks even with a null driver.
+		if ((av & RETRO_AV_ENABLE_VIDEO) || !g_core.canDupe
+			|| g_core.lastFrame.empty())
+			SubmitCurrentFrame();
+		else if (g_video)
+			g_video(nullptr, g_core.lastFrameW, g_core.lastFrameH,
+				g_core.lastFramePitch);
 		RefreshSystemRam();
-		InvalidateSerializeCache();
 		ranFrame = true;
 	} else
 	if (g_video)
@@ -5390,13 +5331,23 @@ RETRO_API size_t retro_serialize_size(void) {
 }
 
 RETRO_API bool retro_serialize(void *data, size_t size) {
-	if (!g_core.serializeCacheValid && !BuildSerializeCache())
+	const size_t required = retro_serialize_size();
+	if (!data || !required || size < required)
 		return false;
 
-	if (!data || size < g_core.serializeCache.size())
+	std::vector<uint8_t> payload;
+	if (!BuildSerializePayload(payload)
+		|| payload.size() > required - kStateHeaderSize)
 		return false;
 
-	std::memcpy(data, g_core.serializeCache.data(), g_core.serializeCache.size());
+	auto *dst = static_cast<uint8_t *>(data);
+	std::memcpy(dst, kStateMagic, sizeof kStateMagic);
+	WriteLE32(dst + 8, kStateVersion);
+	WriteLE32(dst + 12, (uint32)payload.size());
+	WriteLE32(dst + 16, VDCRCTable::CRC32.CRC(payload.data(), payload.size()));
+	std::memcpy(dst + kStateHeaderSize, payload.data(), payload.size());
+	const size_t used = kStateHeaderSize + payload.size();
+	std::memset(dst + used, 0, required - used);
 	return true;
 }
 
@@ -5462,6 +5413,7 @@ RETRO_API bool retro_load_game_special(unsigned gameType,
 
 	ReadCoreOptions();
 	ApplyPendingResetOptions(true);
+	ApplyLiveOptions();
 	RegisterPerformanceLevel();
 	RegisterFrameTimeCallback();
 
@@ -5482,7 +5434,6 @@ RETRO_API bool retro_load_game_special(unsigned gameType,
 	}
 
 	ClearMountedDiskTracking();
-	ClearPendingInitialDisk();
 
 	if (HasExtension(info[1].path, "m3u")) {
 		if (!LoadM3U(info[1].path)) {
@@ -5505,8 +5456,10 @@ RETRO_API bool retro_load_game_special(unsigned gameType,
 
 	g_sim.ColdReset();
 	g_sim.Resume();
+	g_core.lastStandard = g_sim.GetVideoStandard();
 	g_core.gameLoaded = true;
-	RefreshSerializeFixedSize();
+	SetKeyboardEventsEnabled(true);
+	InitializeSerializeSize();
 	ApplyEnabledCheats();
 	RefreshSystemRam();
 

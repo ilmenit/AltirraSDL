@@ -40,7 +40,7 @@ info_value() {
 CORE_DIR=$(dirname "$CORE")
 CORE_NAME=$(basename "$CORE")
 INFO_FILE="${INFO_FILE:-$CORE_DIR/altirra_libretro.info}"
-CORE_SOURCE_FILE="${4:-src/AltirraLibretro/libretro.cpp}"
+CORE_SOURCE_FILE="${4:-$(dirname "$CMAKE_FILE")/src/AltirraLibretro/libretro.cpp}"
 
 [ -f "$INFO_FILE" ] || fail "core info not found: $INFO_FILE"
 
@@ -146,11 +146,12 @@ check_runtime_system_info() {
     [ -n "$expected_extensions" ] \
         || fail "core info missing supported_extensions: $INFO_FILE"
 
-    python3 - "$CORE" "$expected_extensions" <<'PY'
+    python3 - "$CORE" "$expected_extensions" "$(info_value display_version)" <<'PY'
 import ctypes
+import os
 import sys
 
-core_path = sys.argv[1]
+core_path = os.path.abspath(sys.argv[1])
 expected_extensions = sys.argv[2].encode("ascii")
 
 class RetroSystemInfo(ctypes.Structure):
@@ -174,8 +175,10 @@ if info.library_name != b"Altirra":
     raise SystemExit(
         "unexpected retro_system_info.library_name: %r" % (info.library_name,))
 
-if not info.library_version:
-    raise SystemExit("missing retro_system_info.library_version")
+if info.library_version != sys.argv[3].encode("ascii"):
+    raise SystemExit(
+        "retro_system_info.library_version mismatch: %r != %s"
+        % (info.library_version, sys.argv[3]))
 
 if not info.valid_extensions:
     raise SystemExit("missing retro_system_info.valid_extensions")

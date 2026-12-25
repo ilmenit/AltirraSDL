@@ -6,7 +6,7 @@ set -euo pipefail
 
 INFO_FILE="${1:-src/AltirraLibretro/altirra_libretro.info}"
 CMAKE_FILE="${2:-CMakeLists.txt}"
-CORE_FILE="${3:-src/AltirraLibretro/libretro.cpp}"
+CORE_FILE="${3:-$(dirname "$CMAKE_FILE")/src/AltirraLibretro/libretro.cpp}"
 
 fail() {
     printf 'error: %s\n' "$*" >&2

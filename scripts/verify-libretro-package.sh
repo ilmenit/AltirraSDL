@@ -5,7 +5,7 @@
 set -euo pipefail
 
 ARCHIVE="${1:-}"
-CMAKE_FILE="${2:-CMakeLists.txt}"
+CMAKE_FILE="${2:-$(dirname "$0")/../CMakeLists.txt}"
 ROOT_DIR=""
 SOURCE_INFO_FILE=""
 SOURCE_README_FILE=""
@@ -79,6 +79,8 @@ for required in BUILD-INFO.txt LICENSE README.md altirra_libretro.info \
     [ -f "$PKG_DIR/$required" ] || fail "package missing $required"
 done
 
+cmp -s "$ROOT_DIR/src/AltirraLibretro/install-retroarch.sh" "$PKG_DIR/install-retroarch.sh" \
+    || fail "packaged installer does not match source"
 cmp -s "$SOURCE_INFO_FILE" "$PKG_DIR/altirra_libretro.info" \
     || fail "packaged altirra_libretro.info does not match source metadata"
 cmp -s "$SOURCE_README_FILE" "$PKG_DIR/README.md" \
@@ -121,21 +123,47 @@ esac
 bash "$(dirname "$0")/verify-libretro-artifact.sh" \
     "${CORES[0]}" "$PKG_DIR/altirra_libretro.info" "$CMAKE_FILE"
 
-INSTALL_SMOKE_DIR="$TMP_DIR/install-smoke"
+INSTALL_SMOKE_DIR="$TMP_DIR/install smoke"
 INSTALL_SMOKE_CFG="$INSTALL_SMOKE_DIR/retroarch.cfg"
 mkdir -p "$INSTALL_SMOKE_DIR"
-cat > "$INSTALL_SMOKE_CFG" <<EOF
-libretro_directory = "$INSTALL_SMOKE_DIR/cores"
-libretro_info_path = "$INSTALL_SMOKE_DIR/info"
+cat > "$INSTALL_SMOKE_CFG" <<'EOF'
+libretro_directory = "default"
+libretro_info_path = "/usr/share/altirra-install-smoke/info"
+video_fullscreen = "false"
 EOF
+cp "$INSTALL_SMOKE_CFG" "$TMP_DIR/original.cfg"
 
-bash "$PKG_DIR/install-retroarch.sh" \
-    --config "$INSTALL_SMOKE_CFG" \
-    --core "${CORES[0]}" \
-    --info "$PKG_DIR/altirra_libretro.info" \
-    --cores-dir "$INSTALL_SMOKE_DIR/cores" \
-    --info-dir "$INSTALL_SMOKE_DIR/info" \
-    --dry-run >/dev/null
+# Exercise the packaged installer without relying on or changing the user's
+# RetroArch profile. Pass the library explicitly for cross-built packages.
+install_smoke() {
+    bash "$PKG_DIR/install-retroarch.sh" --config "$INSTALL_SMOKE_CFG" \
+        --core "${CORES[0]}" "$@" >/dev/null
+}
+
+install_smoke --dry-run
+cmp -s "$INSTALL_SMOKE_CFG" "$TMP_DIR/original.cfg" \
+    || fail "installer dry run modified the config"
+[ ! -e "$INSTALL_SMOKE_DIR/cores" ] && [ ! -e "$INSTALL_SMOKE_DIR/info" ] \
+    || fail "installer dry run created directories"
+
+install_smoke
+cmp -s "$TMP_DIR/original.cfg" "$INSTALL_SMOKE_CFG.bak" \
+    || fail "installer did not preserve the original config"
+grep -Fxq "libretro_directory = \"$INSTALL_SMOKE_DIR/cores\"" "$INSTALL_SMOKE_CFG" \
+    || fail "installer did not update the core directory"
+grep -Fxq "libretro_info_path = \"$INSTALL_SMOKE_DIR/info\"" "$INSTALL_SMOKE_CFG" \
+    || fail "installer did not update the core info directory"
+grep -Fxq 'video_fullscreen = "false"' "$INSTALL_SMOKE_CFG" \
+    || fail "installer lost unrelated settings"
+cmp -s "${CORES[0]}" "$INSTALL_SMOKE_DIR/cores/$(basename "${CORES[0]}")" \
+    || fail "installed core does not match the package"
+cmp -s "$SOURCE_INFO_FILE" "$INSTALL_SMOKE_DIR/info/altirra_libretro.info" \
+    || fail "installed core info does not match the package"
+
+# Existing writable paths must survive a repeat installation.
+install_smoke
+cmp -s "$TMP_DIR/original.cfg" "$INSTALL_SMOKE_CFG.bak" \
+    || fail "reinstall overwrote the config backup"
 
 if ! grep -q '^AltirraLibretro ' "$PKG_DIR/BUILD-INFO.txt"; then
     fail "BUILD-INFO.txt missing AltirraLibretro header"

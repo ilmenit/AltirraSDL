@@ -16,50 +16,30 @@
 FLATPAK_SDK_REF="${ALTIRRA_LIBRETRO_FLATPAK_SDK:-org.kde.Sdk//6.10}"
 FLATPAK_RUNTIME_REF="${ALTIRRA_LIBRETRO_FLATPAK_RUNTIME:-org.kde.Platform//6.10}"
 
-detect_max_symbol_minor() {
-    local prefix="$1"
-    shift
+# Compare complete version names. GLIBCXX uses 3.4.x, while GLIBC
+# includes both 2.x and 2.x.y versions. Both checks run in the SDK.
+check_symbol_version_ceiling() {
+    local binary="$1" prefix="$2"
+    shift 2
+    local path required available highest
     local files=()
-
     for path in "$@"; do
-        [ -e "$path" ] && files+=("$path")
+        [ -f "$path" ] && files+=("$path")
     done
 
-    [ "${#files[@]}" -gt 0 ] || return 0
+    required=$(LC_ALL=C readelf --version-info "$binary" \
+        | sed -n "s/.*Name: ${prefix}_\([0-9.][0-9.]*\) .*/\1/p" \
+        | sort -V | tail -1)
+    [ -n "$required" ] || return 0
+    [ "${#files[@]}" -gt 0 ] || die "No ${prefix} provider found in $FLATPAK_SDK_REF"
 
-    strings "${files[@]}" 2>/dev/null \
-        | sed -n "s/^${prefix}_2\\.\\([0-9][0-9]*\\)$/\\1/p" \
-        | sort -n | tail -1
-}
-
-detect_required_symbol_minor() {
-    local binary="$1"
-    local prefix="$2"
-
-    { readelf --version-info "$binary" 2>/dev/null || true; } \
-        | sed -n "s/.*Name: ${prefix}_2\\.\\([0-9][0-9]*\\).*/\\1/p" \
-        | sort -n | tail -1
-}
-
-check_symbol_version_ceiling() {
-    local binary="$1"
-    local prefix="$2"
-    local available_minor="$3"
-
-    local required_minor
-    required_minor=$(detect_required_symbol_minor "$binary" "$prefix")
-
-    if [ -z "$required_minor" ]; then
-        return
-    fi
-
-    if [ -z "$available_minor" ]; then
-        warn "Could not determine ${prefix} ceiling from the Flatpak SDK; skipping ${prefix} ABI check"
-        return
-    fi
-
-    if [ "$required_minor" -gt "$available_minor" ]; then
-        die "Flatpak libretro core requires ${prefix}_2.${required_minor}; ${FLATPAK_RUNTIME_REF} provides ${prefix}_2.${available_minor}"
+    available=$(LC_ALL=C readelf --version-info "${files[@]}" \
+        | sed -n "s/.*Index: .*Name: ${prefix}_\([0-9.][0-9.]*\)$/\1/p" \
+        | sort -V | tail -1)
+    [ -n "$available" ] || die "Cannot determine ${prefix} ceiling in $FLATPAK_SDK_REF"
+    highest=$(printf '%s\n' "$required" "$available" | sort -V | tail -1)
+    if [ "$highest" != "$available" ]; then
+        die "Flatpak core requires ${prefix}_${required}; $FLATPAK_SDK_REF provides ${prefix}_${available}"
     fi
 }
 
@@ -140,7 +120,7 @@ if [ "${LIBRETRO_FLATPAK:-0}" = "1" ]; then
         ${CMAKE_EXTRA_ARGS:-} || die "CMake configure failed"
 else
     info "Configuring preset: ${C_BOLD}${PRESET}${C_RESET}"
-    cmake --preset "$PRESET" ${CMAKE_EXTRA_ARGS:-} || die "CMake configure failed"
+    cmake -S "$ROOT_DIR" --preset "$PRESET" ${CMAKE_EXTRA_ARGS:-} || die "CMake configure failed"
 fi
 
 info "Building libretro core with ${C_BOLD}${JOBS}${C_RESET} parallel jobs..."
@@ -201,31 +181,24 @@ ok "core info:     ${C_BOLD}${INFO_DST}${C_RESET}"
 info "Install the core into RetroArch's cores directory and altirra_libretro.info into RetroArch's Core Info directory."
 
 if [ "${LIBRETRO_FLATPAK:-0}" = "1" ]; then
-    AVAILABLE_GLIBC_MINOR=$(detect_max_symbol_minor GLIBC \
+    check_symbol_version_ceiling "$CORE" GLIBC \
         /usr/lib*/libc.so.6 \
         /usr/lib*/*/libc.so.6 \
         /lib*/libc.so.6 \
-        /lib*/*/libc.so.6)
-    AVAILABLE_GLIBCXX_MINOR=$(detect_max_symbol_minor GLIBCXX \
+        /lib*/*/libc.so.6
+    check_symbol_version_ceiling "$CORE" GLIBCXX \
         /usr/lib*/libstdc++.so.6 \
         /usr/lib*/*/libstdc++.so.6 \
         /lib*/libstdc++.so.6 \
-        /lib*/*/libstdc++.so.6)
-
-    check_symbol_version_ceiling "$CORE" GLIBC "$AVAILABLE_GLIBC_MINOR"
-    check_symbol_version_ceiling "$CORE" GLIBCXX "$AVAILABLE_GLIBCXX_MINOR"
+        /lib*/*/libstdc++.so.6
 
     ok "Flatpak ABI check passed for ${C_BOLD}${FLATPAK_RUNTIME_REF}${C_RESET}"
 fi
 
 if [ "${PACKAGE:-0}" = "1" ]; then
-    VERSION=$(sed -n 's/^project(Altirra[[:space:]]\+VERSION[[:space:]]\+\([^[:space:])]*\).*/\1/p' \
-        "$ROOT_DIR/CMakeLists.txt" | head -1)
-    if [ -z "$VERSION" ]; then
-        VERSION=$(sed -n 's/^#define[[:space:]]\\+AT_VERSION[[:space:]]\\+"\\([^"]*\\)".*/\\1/p' \
-            "$ROOT_DIR/src/Altirra/autobuild_default/version.h" | head -1)
-    fi
-    [ -n "$VERSION" ] || VERSION="dev"
+    # The validator above already checked this against PROJECT_VERSION.
+    VERSION=$(sed -n 's/^display_version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$INFO_SRC")
+    [ -n "$VERSION" ] || die "Could not read validated core version"
 
     ARCH=$(uname -m)
     if [ "${LIBRETRO_FLATPAK:-0}" = "1" ]; then

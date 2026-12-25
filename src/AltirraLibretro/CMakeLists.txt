@@ -87,11 +87,11 @@ set_target_properties(AltirraLibretro PROPERTIES
     VISIBILITY_INLINES_HIDDEN ON
 )
 
-add_custom_command(TARGET AltirraLibretro POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "${CMAKE_CURRENT_SOURCE_DIR}/altirra_libretro.info"
-        "$<TARGET_FILE_DIR:AltirraLibretro>/altirra_libretro.info"
-    COMMENT "Copying Altirra libretro core info"
+# Track metadata independently of the link step. Editing only the .info
+# file must also refresh the sidecar in each configuration's output folder.
+file(GENERATE
+    OUTPUT "$<TARGET_FILE_DIR:AltirraLibretro>/altirra_libretro.info"
+    INPUT "${CMAKE_CURRENT_SOURCE_DIR}/altirra_libretro.info"
 )
 
 target_compile_definitions(AltirraLibretro PRIVATE
@@ -165,6 +165,8 @@ if(MSVC)
 endif()
 
 if(UNIX AND NOT APPLE)
+    set_property(TARGET AltirraLibretro APPEND PROPERTY LINK_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/altirra_libretro.map")
     target_link_options(AltirraLibretro PRIVATE
         "LINKER:--version-script=${CMAKE_CURRENT_SOURCE_DIR}/altirra_libretro.map"
         "LINKER:--as-needed"

@@ -30,6 +30,27 @@ save states, metadata capability flags, and a post-shutdown
 The build script also validates the `.info` metadata and verifies the built
 core artifact before reporting success.
 
+## First launch in RetroArch
+
+1. Download the [nightly core](https://github.com/ilmenit/AltirraSDL/releases/tag/nightly-libretro)
+   for the architecture of your RetroArch installation. Extract the archive.
+2. In **Settings → Directory**, find **Cores** and **Core Info**. Copy the
+   shared library into Cores and the matching `altirra_libretro.info` into
+   Core Info. Restart RetroArch after replacing an installed core.
+3. Choose **Load Core → Altirra**, then **Load Content**. Built-in firmware
+   works without external ROMs. Use **Start Core** to boot without a game.
+4. Open **Quick Menu → Core Options**. Start with **System** and **Video
+   Standard** set to **Auto**. For a slower device try **Video → Performance
+   Tier → Performance**. For two players, choose a second controller in
+   **Input → Input Port 2 Device** and assign a RetroPad to port 2.
+5. For a game that needs different settings, use **Manage Core Options**
+   to save game-specific options.
+
+The core supports serialized save states. Its metadata does not advertise
+deterministic replay, so RetroArch can disable run-ahead. Keep that setting
+off for this core. The standalone SDL application's timing presets and
+online lobby are separate features.
+
 ## Controls
 
 The core is usable from a controller-only RetroArch device.
@@ -183,9 +204,9 @@ Before shipping a Linux core, check the required symbol versions:
 readelf --version-info altirra_libretro.so | grep -E 'GLIBC_|GLIBCXX_'
 ```
 
-The Flatpak build script rejects outputs that require a glibc newer than the
-RetroArch Flatpak runtime. A host-native Linux build does not, because it is
-intended for local/native use and may legitimately depend on the host ABI.
+The Flatpak build checks the required GLIBC and GLIBCXX versions against
+the selected SDK. Match the SDK to the RetroArch runtime. A native Linux
+build may depend on newer host libraries.
 
 GitHub Actions packages the standalone core for:
 
@@ -214,7 +235,7 @@ cmake --preset android-libretro-armv7a
 cmake --build --preset android-libretro-armv7a
 ```
 
-Android `armv7hf` Linux builds are not compatible with Android. Use the
+Linux `armv7hf` builds are not compatible with Android. Use the
 `armeabi-v7a` package for 32-bit Android RetroArch and the `arm64-v8a` package
 for 64-bit Android RetroArch. The CI verifier checks the Android artifacts'
 ELF identity explicitly: `armeabi-v7a` must be `ELF32`/`ARM`, and `arm64-v8a`
@@ -257,18 +278,18 @@ Verify a package archive:
 
 ```sh
 bash scripts/verify-libretro-package.sh \
-  build/linux-libretro/AltirraLibretro-4.50.30-linux-x86_64.tar.gz
+  build/linux-libretro/AltirraLibretro-4.50.32-linux-x86_64.tar.gz
 ```
 
-The package verifier also runs the packaged installer in `--dry-run` mode
-against a temporary RetroArch config, so installer option regressions are
-caught before a package is handed to testers.
+The verifier previews installation, installs the package twice in a temporary
+RetroArch profile, and checks both files, directory settings, and the original
+config backup.
 
 Run the package in a real RetroArch frontend with an isolated config:
 
 ```sh
 bash scripts/run-libretro-retroarch-smoke.sh \
-  --package build/linux-libretro/AltirraLibretro-4.50.30-linux-x86_64.tar.gz \
+  --package build/linux-libretro/AltirraLibretro-4.50.32-linux-x86_64.tar.gz \
   --verify-package
 ```
 
@@ -276,10 +297,10 @@ For Flathub/Flatpak RetroArch, use a package built with
 `./build.sh --libretro-flatpak --package` and pass `--retroarch flatpak`. The
 smoke runner installs the selected core and `.info` under
 `build/libretro-smoke/`, launches RetroArch with `--max-frames`, and checks
-the log for core load, no-content support, disk-control registration, geometry
+the log for core load, memory maps, options, no-content support, disk control, geometry
 initialization, content handoff, content-specific save paths, and clean unload.
 By default it runs no-content plus generated `.xex`, `.atr`, `.a52`, `.cas`,
-`.m3u`, and `.zip` fixtures; pass `--no-content-only` to restrict it to the
+`.m3u`, and `.zip` fixtures and checks an NTSC option override. Pass `--no-content-only` to restrict it to the
 frontend no-content path. The default smoke uses RetroArch's `null` video/input
 drivers for deterministic automation; pass explicit drivers such as
 `--video-driver gl --input-driver udev` when intentionally checking a visible
@@ -295,11 +316,21 @@ content browser may not filter for Atari extensions.
 
 RetroArch's `Install or Restore a Core` action may import only the shared
 library. It does not reliably install a sidecar `.info` file from the same
-directory. For packaged builds, run:
+directory. For a packaged desktop build, close RetroArch and run these
+commands from the extracted directory in Bash.
 
 ```sh
-./install-retroarch.sh
+bash install-retroarch.sh --dry-run
+bash install-retroarch.sh
 ```
+
+If several RetroArch profiles exist, pass `--config /path/to/retroarch.cfg`
+to both commands. The installer uses the configured directories when
+writable. For missing, default, or package-managed paths it sets `cores/`
+or `info/` next to the config and saves the original as `retroarch.cfg.bak`.
+Changing the cores directory can hide cores in the old location. To copy
+files without changing either setting, pass both `--cores-dir` and
+`--info-dir` with the writable paths you selected in RetroArch.
 
 On the Flatpak RetroArch build, check the active paths in
 `~/.var/app/org.libretro.RetroArch/config/retroarch/retroarch.cfg`:
@@ -321,7 +352,7 @@ A practical release-candidate pass is:
 
 ```sh
 bash scripts/run-libretro-retroarch-smoke.sh \
-  --package build/linux-libretro/AltirraLibretro-4.50.30-linux-x86_64.tar.gz \
+  --package build/linux-libretro/AltirraLibretro-4.50.32-linux-x86_64.tar.gz \
   --verify-package
 ```
 
@@ -335,12 +366,11 @@ covering only the interfaces used by this adapter:
 
 https://github.com/libretro/libretro-common/blob/master/include/libretro.h
 
-The subset was checked against the upstream `master` header during this
-implementation pass on 2026-06-23. The local browser/API path did not expose a
-verifiable commit SHA, so no SHA is recorded here. When refreshing this file,
-fetch the canonical header from upstream, record the exact commit SHA in this
-README, copy only the required ABI declarations/constants, and keep the MIT
-license notice in the header comment.
+The environment command IDs and A/V enable flags were checked against
+[libretro-common at 0dba3604873f41c37cd166dfb700a335743cc343](https://github.com/libretro/libretro-common/blob/0dba3604873f41c37cd166dfb700a335743cc343/include/libretro.h).
+When refreshing this file, fetch the canonical header from upstream, record
+the exact commit SHA here, copy only the required ABI declarations and
+constants, and keep the MIT license notice in the header comment.
 
 After refreshing `libretro.h`, rebuild the standalone core, run the smoke test,
 and verify the exported symbol list remains limited to `retro_*`.

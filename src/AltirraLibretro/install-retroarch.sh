@@ -45,10 +45,10 @@ Options:
   -h, --help          Show this help.
 
 The script reads RetroArch's configured libretro_directory and
-libretro_info_path from retroarch.cfg. If the Core Info directory points into a
-read-only package area such as Flatpak /app, Snap /snap, an AppImage mount, or
-/usr/share, it switches only libretro_info_path to a writable user directory
-and copies existing core-info files there when possible.
+libretro_info_path from retroarch.cfg. Missing, default or package-managed
+paths are redirected to cores/ or info/ next to the config. The original
+config is backed up as retroarch.cfg.bak. Explicit directory overrides copy
+the files without changing the corresponding configuration entries.
 USAGE
 }
 
@@ -129,11 +129,25 @@ CONFIG_DIR="$(cd "$(dirname "$CFG")" && pwd)"
 
 read_cfg_path() {
 	local key="$1"
-	sed -n "s/^${key}[[:space:]]*=[[:space:]]*\"\\(.*\\)\".*/\\1/p" "$CFG" | tail -1
+	sed -n "s/^[[:space:]]*${key}[[:space:]]*=[[:space:]]*\"\\([^\"]*\\)\".*/\\1/p" "$CFG" | tail -1
 }
 
-quote_sed_replacement() {
-	printf '%s\n' "$1" | sed 's/[\\&|]/\\&/g'
+resolve_cfg_path() {
+	local path="$1"
+	case "$path" in
+		""|default) return 0 ;;
+		:*)
+			# RetroArch's colon prefix denotes the application directory.
+			# Portable builds normally keep retroarch.cfg beside the binary.
+			if [ -f "$CONFIG_DIR/retroarch.exe" ] || [ -f "$CONFIG_DIR/retroarch" ]; then
+				path="${path#:}"
+				path="${path#/}"
+				printf '%s/%s\n' "$CONFIG_DIR" "${path#\\}"
+			else
+				die "Cannot resolve application path $path; pass --cores-dir or --info-dir"
+			fi ;;
+		*) expand_path "$path" ;;
+	esac
 }
 
 run_cmd() {
@@ -146,27 +160,35 @@ run_cmd() {
 	fi
 }
 
-set_cfg_path() {
-	local key="$1"
-	local value="$2"
-	local tmp="${CFG}.tmp.$$"
-	local quoted
-	quoted="$(quote_sed_replacement "$value")"
-
+update_config() {
+	[ -n "$NEW_CORE_DIR$NEW_INFO_DIR" ] || return 0
 	if [ "$DRY_RUN" = "1" ]; then
-		info "Would set $key = \"$value\" in $CFG"
+		info "Would back up and update $CFG"
+		[ -z "$NEW_CORE_DIR" ] || info "Would set libretro_directory to $NEW_CORE_DIR"
+		[ -z "$NEW_INFO_DIR" ] || info "Would set libretro_info_path to $NEW_INFO_DIR"
 		return 0
 	fi
 
-	if grep -q "^${key}[[:space:]]*=" "$CFG"; then
-		sed "s|^${key}[[:space:]]*=.*|${key} = \"${quoted}\"|" "$CFG" > "$tmp"
-	else
-		cp "$CFG" "$tmp"
-		printf '%s = "%s"\n' "$key" "$value" >> "$tmp"
-	fi
-
-	cp "$CFG" "${CFG}.bak"
-	mv "$tmp" "$CFG"
+	# Apply both changes together so .bak always contains the original
+	# configuration, even if both directories needed to move.
+	local tmp
+	tmp=$(mktemp "${CFG}.tmp.XXXXXX")
+	NEW_CORE_DIR="$NEW_CORE_DIR" NEW_INFO_DIR="$NEW_INFO_DIR" awk '
+		BEGIN {
+			cores = ENVIRON["NEW_CORE_DIR"]
+			info = ENVIRON["NEW_INFO_DIR"]
+		}
+		cores && /^[[:space:]]*libretro_directory[[:space:]]*=/ { next }
+		info && /^[[:space:]]*libretro_info_path[[:space:]]*=/ { next }
+		{ print }
+		END {
+			if (cores) print "libretro_directory = \"" cores "\""
+			if (info) print "libretro_info_path = \"" info "\""
+		}
+	' "$CFG" > "$tmp" && cp -p "$CFG" "${CFG}.bak" && mv "$tmp" "$CFG" || {
+		rm -f "$tmp"
+		die "Cannot update $CFG"
+	}
 }
 
 path_is_package_managed() {
@@ -192,33 +214,20 @@ path_is_existing_unusable_dir() {
 	return 0
 }
 
-ensure_writable_config_path() {
-	local outvar="$1"
-	local label="$2"
-	local key="$3"
-	local override="$4"
-	local raw="$5"
-	local expanded="$6"
-	local fallback="$7"
-	local result="$expanded"
-
-	if [ -z "$override" ]; then
-		if path_is_package_managed "$raw" "$expanded" \
-			|| path_is_existing_unusable_dir "$expanded"; then
-			result="$fallback"
-			run_cmd mkdir -p "$result"
-			set_cfg_path "$key" "$result"
-			info "Using writable $label directory: $result"
-		fi
-	fi
-
-	printf -v "$outvar" '%s' "$result"
-}
-
 copy_existing_info_files() {
 	local old_raw="$1"
 	local old_expanded="$2"
 	local target="$3"
+
+	# Read the application files on the host. Running RetroArch's shell
+	# with its own XDG_CONFIG_HOME would write to the wrong profile when
+	# --config selects a different location.
+	if [[ "$old_raw" == /app/* ]] && command -v flatpak >/dev/null 2>&1; then
+		local location
+		if location=$(flatpak info --show-location org.libretro.RetroArch 2>/dev/null); then
+			old_expanded="$location/files/${old_raw#/app/}"
+		fi
+	fi
 
 	if [ -d "$old_expanded" ]; then
 		info "Copying existing core-info files from: $old_expanded"
@@ -229,46 +238,42 @@ copy_existing_info_files() {
 				-exec cp -n {} "$target/" \; 2>/dev/null || true
 		fi
 	fi
-
-	if [[ "$old_raw" == /app/* ]] \
-		&& command -v flatpak >/dev/null 2>&1 \
-		&& flatpak info org.libretro.RetroArch >/dev/null 2>&1; then
-		info "Copying Flatpak bundled core-info files to writable RetroArch config"
-		if [ "$DRY_RUN" = "1" ]; then
-			info "Would run Flatpak copy from /app/share/libretro/info"
-		else
-			flatpak run --command=sh org.libretro.RetroArch -c \
-				'mkdir -p "$XDG_CONFIG_HOME/retroarch/info"; cp -n /app/share/libretro/info/*.info "$XDG_CONFIG_HOME/retroarch/info/" 2>/dev/null || true' \
-				|| true
-		fi
-	fi
 }
 
-CORE_DIR_RAW="${CORE_DIR_OVERRIDE:-$(read_cfg_path libretro_directory)}"
-[ -n "$CORE_DIR_RAW" ] || CORE_DIR_RAW="$CONFIG_DIR/cores"
-CORE_DIR="$(expand_path "$CORE_DIR_RAW")"
-ensure_writable_config_path CORE_DIR "Cores" libretro_directory \
-	"$CORE_DIR_OVERRIDE" "$CORE_DIR_RAW" "$CORE_DIR" "$CONFIG_DIR/cores"
+NEW_CORE_DIR=""
+NEW_INFO_DIR=""
+CORE_DIR="$(expand_path "$CORE_DIR_OVERRIDE")"
+INFO_DIR="$(expand_path "$INFO_DIR_OVERRIDE")"
 
-INFO_DIR_RAW="${INFO_DIR_OVERRIDE:-$(read_cfg_path libretro_info_path)}"
-[ -n "$INFO_DIR_RAW" ] || INFO_DIR_RAW="$CONFIG_DIR/info"
-INFO_DIR="$(expand_path "$INFO_DIR_RAW")"
+if [ -z "$CORE_DIR" ]; then
+	CORE_DIR_RAW="$(read_cfg_path libretro_directory)"
+	CORE_DIR="$(resolve_cfg_path "$CORE_DIR_RAW")"
+	if [ -z "$CORE_DIR" ] || path_is_package_managed "$CORE_DIR_RAW" "$CORE_DIR" \
+		|| path_is_existing_unusable_dir "$CORE_DIR"; then
+		NEW_CORE_DIR="$CONFIG_DIR/cores"
+		if [ -n "$CORE_DIR" ] && [ "$CORE_DIR" != "$NEW_CORE_DIR" ]; then
+			warn "Switching cores to $NEW_CORE_DIR may hide cores in $CORE_DIR"
+		fi
+		CORE_DIR="$NEW_CORE_DIR"
+	fi
+fi
 
-if [ -z "$INFO_DIR_OVERRIDE" ]; then
-	if path_is_package_managed "$INFO_DIR_RAW" "$INFO_DIR" \
+if [ -z "$INFO_DIR" ]; then
+	INFO_DIR_RAW="$(read_cfg_path libretro_info_path)"
+	INFO_DIR="$(resolve_cfg_path "$INFO_DIR_RAW")"
+	if [ -z "$INFO_DIR" ] || path_is_package_managed "$INFO_DIR_RAW" "$INFO_DIR" \
 		|| path_is_existing_unusable_dir "$INFO_DIR"; then
 		NEW_INFO_DIR="$CONFIG_DIR/info"
 		run_cmd mkdir -p "$NEW_INFO_DIR"
 		copy_existing_info_files "$INFO_DIR_RAW" "$INFO_DIR" "$NEW_INFO_DIR"
 		INFO_DIR="$NEW_INFO_DIR"
-		set_cfg_path libretro_info_path "$INFO_DIR"
-		info "Using writable Core Info directory: $INFO_DIR"
 	fi
 fi
 
 run_cmd mkdir -p "$CORE_DIR" "$INFO_DIR"
 run_cmd cp "$CORE" "$CORE_DIR/"
 run_cmd cp "$INFO_FILE" "$INFO_DIR/altirra_libretro.info"
+update_config
 
 ok "RetroArch config:     $CFG"
 ok "Installed core:       $CORE_DIR/$(basename "$CORE")"
