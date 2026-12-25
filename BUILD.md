@@ -20,12 +20,13 @@ uses `build/`).
 
 ### Desktop display backends
 
-SDL_GPU is the default desktop display backend. OpenGL is selected
-automatically if SDL_GPU initialization fails. Set
-`ALTIRRA_DISPLAY_BACKEND=opengl` to force the fallback or `sdlrenderer` to test
-the final compatibility backend. The renderer can also be selected persistently
+Auto checks SDL_GPU and OpenGL, with SDL_Renderer as the final fallback.
+It tries OpenGL first on FreeBSD, DragonFly BSD, NetBSD and OpenBSD. See the
+[renderer selection and recovery guide](docs/shader-startup-recovery.md).
+Set `ALTIRRA_DISPLAY_BACKEND=opengl` to request OpenGL or `sdlrenderer` to
+test the compatibility backend. The renderer can also be selected persistently
 from **View > Renderer** in the Desktop interface and **Settings > Display** in
-the Gaming interface; changes apply on the next launch. Use
+the Gaming interface. Changes apply on the next launch. Use `--renderer auto`,
 `--renderer sdlgpu`, `--renderer opengl`, or
 `--renderer sdlrenderer` for a one-launch command-line override.
 
@@ -50,7 +51,7 @@ be removed after equivalent builds are recreated under `build/`.
 
 ## Upstream Baseline
 
-This tree is based on upstream Altirra 4.50 test30 source, with the
+This tree is based on upstream Altirra 4.50 test32 source, with the
 SDL3/CMake frontend and cross-platform adaptations layered on top.
 
 ---
@@ -139,7 +140,7 @@ recording by default. On Windows SDL3 builds this path currently
 requires a prebuilt static FFmpeg prefix passed with
 `-DALTIRRA_FFMPEG_ROOT=...`.
 ```
-AltirraSDL-4.50.30-linux.zip
+AltirraSDL-4.50.32-linux.zip
     AltirraSDL          (executable — SDL3 + SDL3_image linked in)
     build-version.txt    (version, build timestamp, and commit)
     Copying             (GPL v2+ license)
@@ -191,7 +192,7 @@ for the per-command reference.
 If you just want to use the bridge, **don't build it yourself**.
 Every push to `main` produces cross-platform packages for Linux
 x86_64, macOS arm64, and Windows x86_64 on the
-[`nightly-bridge`](../../releases/tag/nightly-bridge) release.
+[`nightly-bridge`](https://github.com/ilmenit/AltirraSDL/releases/tag/nightly-bridge) release.
 Each archive is self-contained: headless server binary, both SDKs,
 docs, prebuilt C example binaries, RE case studies, and the
 Claude Code skill. No compilation, no install.
@@ -293,8 +294,8 @@ The package also ships three higher-level modules for reverse
 engineering: `altirra_bridge.loader` (XEX parser),
 `altirra_bridge.project` (persistent RE project state), and
 `altirra_bridge.asm_writer` (MADS source exporter). See
-[`docs/api/python-client.md`](src/AltirraSDL/AltirraBridge/docs/api/python-client.md)
-for the full reference.
+the [Python SDK guide](src/AltirraSDL/AltirraBridge/sdk/python/README.md)
+for usage and examples.
 
 ### Installing the Claude Code skill
 
@@ -406,7 +407,7 @@ To create a distributable folder:
 
 ```bash
 cmake --build build/linux-release --target package_altirra
-# Creates: build/linux-release/AltirraSDL-4.50.30/
+# Creates: build/linux-release/AltirraSDL-4.50.32/
 ```
 
 ### Install Target

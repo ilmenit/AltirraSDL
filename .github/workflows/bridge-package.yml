@@ -928,7 +928,7 @@ jobs:
             ## Quick start
 
                 # Linux / macOS
-                tar xzf AltirraBridge-*-linux-x86_64.tar.gz
+                tar xzf AltirraBridge-*-linux-x86_64.tar.gz  # On macOS use the macos-arm64 archive
                 cd AltirraBridge-*/
                 ./AltirraBridgeServer --bridge=tcp:127.0.0.1:0
                 # In another shell, run a prebuilt C example:
@@ -943,12 +943,9 @@ jobs:
             guide, and `BUILD-INFO.txt` for the exact version / commit
             and per-platform install notes (macOS Gatekeeper, etc.).
 
-            ## What this is NOT
-
-            This package does not replace the regular AltirraSDL
-            desktop builds. Those are still published separately as
-            AppImage / DMG / installer / APK by the platform-specific
-            workflows. Use those if you want the GUI emulator.
+            [Getting started](https://github.com/${{ github.repository }}/blob/${{ github.sha }}/src/AltirraSDL/AltirraBridge/docs/GETTING_STARTED.md)
+            · [Command reference](https://github.com/${{ github.repository }}/blob/${{ github.sha }}/src/AltirraSDL/AltirraBridge/docs/COMMANDS.md)
+            · [Download the graphical emulator](https://github.com/${{ github.repository }}/releases/tag/nightly)
           files: |
             dist/*.tar.gz
             dist/*.zip

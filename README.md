@@ -1,8 +1,23 @@
 # AltirraSDL
 
-**Unofficial** SDL3 + Dear ImGui fork of [Altirra](https://www.virtualdub.org/altirra.html), the cycle-accurate 8-bit Atari computer emulator by Avery Lee (phaeron).
+AltirraSDL is an independent fork of [Altirra](https://www.virtualdub.org/altirra.html),
+Avery Lee’s cycle-accurate emulator for Atari 8-bit computers and the 5200.
+It uses SDL3 and Dear ImGui for desktop, handheld and browser interfaces.
+The upstream author does not maintain or support this fork.
 
-> **This is not an official Altirra release.** It is an independent, community-maintained fork that replaces the native Windows UI with a cross-platform SDL3 + Dear ImGui frontend, and expands the capabilities into new directions. It is not affiliated with, endorsed by, or supported by the original author. For the official Altirra emulator, please visit [virtualdub.org/altirra.html](https://www.virtualdub.org/altirra.html).
+## Downloads
+
+These rolling **nightly prereleases** are built from `main`.
+
+| Package | Platforms and files |
+| --- | --- |
+| [AltirraSDL](https://github.com/ilmenit/AltirraSDL/releases/tag/nightly) | Linux AppImage (x86-64 or ARM64), Windows ZIP (x86-64), macOS DMG or ZIP (Apple silicon), Android APK (ARM64 or ARMv7), experimental WebAssembly ZIP |
+| [AltirraBridge](https://github.com/ilmenit/AltirraSDL/releases/tag/nightly-bridge) | Headless server and scripting SDKs for Linux, macOS and Windows |
+| [Libretro core](https://github.com/ilmenit/AltirraSDL/releases/tag/nightly-libretro) | RetroArch core for Linux, macOS, Windows and Android |
+
+For a first game, open AltirraSDL, choose the built-in AltirraOS and
+keep **Standard** timing. You can [adjust latency and performance](#timing-presets)
+later. The `.update.txt` files are for the built-in updater.
 
 ## What is Altirra?
 
@@ -23,7 +38,7 @@ AltirraSDL provides an SDL3 frontend for graphics, input, and audio,
 and Dear ImGui for the user interface. It uses upstream Altirra’s
 emulation engine, with cross-platform adaptations
 and targeted fixes maintained in this fork. The current upstream baseline is
-**Altirra 4.50 test22** (project/package version **4.50.22**).
+**Altirra 4.50 test32** (project/package version **4.50.32**).
 
 ### Goals
 
@@ -33,10 +48,6 @@ and targeted fixes maintained in this fork. The current upstream baseline is
 - Match the native Windows frontend’s functionality, menu structure,
   and configuration options using SDL3 + Dear ImGui, while preserving
   explicitly added fork features.
-
-### Non-goals
-
-- Replacing or competing with the official Windows build of Altirra (use the real thing on Windows — it's better)
 
 ## What this fork adds on top of upstream Altirra
 
@@ -82,10 +93,12 @@ installation. The hosted web build saves its browser data before
 reloading. Builds managed by another installer can open the
 [Nightly downloads](https://github.com/ilmenit/AltirraSDL/releases/tag/nightly).
 
-### Rendering: SDL_GPU with OpenGL fallback
+### Rendering and performance
 
-- **SDL_GPU display backend** as the primary desktop renderer, using Metal
-  on macOS and Vulkan or another native GPU API where supported.
+- **Auto** checks renderer compatibility at startup. It tries SDL_GPU first
+  on most native systems and OpenGL first on supported BSD systems.
+  Choose **View → Renderer** to override it for subsequent launches.
+  See [renderer selection and recovery](docs/shader-startup-recovery.md).
 - **OpenGL 3.3 fallback** retains the complete built-in effects pipeline
   when SDL_GPU initialization or shader support is unavailable. A basic
   `SDL_Renderer` backend remains the final compatibility fallback.
@@ -98,6 +111,28 @@ reloading. Builds managed by another installer can open the
   need conversion; see the [effect format and porting guide](docs/custom-display-effects.md).
 - The macOS loop drains an autorelease pool every frame to prevent unbounded
   memory growth in graphics and window-system calls.
+
+#### Timing presets
+
+Choose a preset during setup or change it while playing under
+**Configure System → Speed** on desktop or **Settings → Performance** in
+Gaming Mode. Settings follow the active profile.
+
+| Preset | When to use it | What changes |
+| --- | --- | --- |
+| **Standard** | Start here | Full-rate display, no run-ahead or frame delay |
+| **Responsive** | A local game feels slow to respond | Predicts one frame in compatible games and allows up to 4 ms of delay before sampling input with VSync on native builds |
+| **Efficient** | A slower computer or phone falls behind | Skips display updates as needed while emulation and audio continue |
+
+You can set a **run-ahead limit** of one to three frames. Start with one
+and reduce it if movement jumps. Prediction backs off under load and
+recovers up to your saved limit. Return to the same page to see the last
+timing measurements or why prediction is unavailable.
+
+Online play suspends run-ahead, frame delay and frame skipping. Attached
+disks, FujiNet, stereo POKEY and some video effects also prevent prediction.
+See [latency and frame skipping](docs/frame-timing.md) for compatibility,
+VSync, GPU queue depth and a repeatable performance check.
 
 ### Gaming Mode UI (touch / mobile)
 
@@ -112,6 +147,14 @@ toggled on desktop.
   with three size presets, three stick styles (analog / 8-way / 4-way
   d-pad), haptic feedback on Android, and layouts that respect
   status-bar / nav-bar / notch safe-area insets.
+- In **Settings → Controls**, turn on **Keep Joystick with Keyboard** to
+  steer and fire while pressing Atari keys. In portrait, the keyboard sits
+  above the game and the joystick stays below. In landscape, the keyboard
+  sits beside the game.
+- Under **Fire Buttons**, choose **Standard** (one), **Joy2B** (two) or
+  **Joy2B+** (three) for compatible computer games. Extra buttons use
+  port 1’s paddle inputs. Switch back to Standard for paddle games.
+  Online Play uses one computer fire button, and the 5200 keeps A/B.
 - **Full gamepad navigation** of every menu and dialog (ImGui
   `NavEnableGamepad`), so the emulator is usable on a phone with a
   clip-on controller and no touchscreen interaction at all.
@@ -136,9 +179,9 @@ toggled on desktop.
   **Input → Keyboard Placement → Second Screen**. If the AYN Thor
   redirects its controller when you touch the lower panel, set the
   handheld's focus mode to **Top Screen** in the AYN quick menu.
-- **First-run firmware setup wizard** that walks new users through
-  picking an OS/BASIC/game ROM once, instead of diving straight into
-  the full Configure System dialog.
+- **Quick setup** offers timing and hardware choices, a firmware folder
+  picker and the built-in AltirraOS. Choose **More options** for the full
+  wizard. Opening a game directly bypasses setup.
 - **Automatic suspend / resume on Android** — the emulator snapshots
   its state when the app goes to background and can restore it on next
   launch after process termination. An explicit boot image takes precedence.
@@ -308,15 +351,18 @@ See [desktop search and profiles](docs/desktop-search-profiles.md) and
   with uploaded games and firmware kept in persistent browser storage.
   It uses SDL_Renderer/WebGL2 and supports netplay through the lobby’s
   WebSocket bridge. Native screen effects and AltirraBridge are
-  unavailable in this target. See
+  unavailable in this target. For embedded games, add `escmenu=0` to the
+  launch URL to send Escape to the Atari during play. See
   [BUILD.md](BUILD.md#webassembly-build-experimental-browser-target)
   and the [embedding kit](src/AltirraSDL/cmake/embed_kit/README.md).
 - **RetroArch/libretro core** builds independently of the SDL frontend
   on Linux, macOS, Windows, and Android. It includes controller mappings,
   a virtual Atari/5200 keyboard, save states, disk playlists, safe disk
   sidecar saves, and memory access for achievements and POKE cheats.
-  Build with `./build.sh --libretro`; see the
-  [core guide](src/AltirraLibretro/README.md) for controls and options.
+  Install both the core and its matching `.info` file. Start with **System**
+  and **Video Standard** set to **Auto**. The SDL timing presets apply
+  only to the standalone emulator. See [RetroArch setup](src/AltirraLibretro/README.md#first-launch-in-retroarch)
+  for installation, options and save-state limitations.
 
 ### Small quality-of-life differences
 
@@ -401,6 +447,8 @@ Altirra is licensed under the **GNU General Public License v2 or later (GPLv2+)*
   systemd, and behind an HTTPS reverse proxy).
 - [FujiNet](docs/fujinet.md) — automatic setup, FujiNet Game Lobby,
   BBS directory, local/URL software and external devices.
+- [Frame timing](docs/frame-timing.md) — run-ahead, frame delay, VSync and frame skipping.
+- [Renderer selection](docs/shader-startup-recovery.md) — Auto, manual overrides and startup recovery.
 - [Custom display effects](docs/custom-display-effects.md) — portable
   shader packages and conversion from native Windows presets.
 - [Emulated-screen accessibility](docs/emulated-screen-accessibility.md) —

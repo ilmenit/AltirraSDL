@@ -1,5 +1,34 @@
 # AltirraSDL changes
 
+## Nightly — 2026-12-25
+
+- Choose Standard, Responsive or Efficient timing in first-time setup,
+  Desktop Mode or Gaming Mode. Standard keeps the previous timing defaults.
+- Set a one-to-three-frame run-ahead limit for compatible local games.
+  Prediction backs off under load and resumes automatically. The settings
+  page shows measured frame costs and compatibility issues.
+- Adjust adaptive frame delay with VSync, control the SDL_GPU queue, or
+  skip display updates on slower devices. Online sessions suspend local
+  timing optimizations. See the [timing guide](docs/frame-timing.md).
+- Auto checks renderer compatibility at startup and tries OpenGL first
+  on supported BSD systems. Manual renderer choices remain available.
+- Fixed first-run setup on Android and kept direct game launches free of
+  setup prompts. Responsive setup avoids suggesting incompatible add-ons.
+- Gaming Mode can keep the joystick active alongside the keyboard or
+  5200 keypad. Choose Joy2B or Joy2B+ in Settings → Controls for a
+  second or third fire button in supported Atari computer games.
+- Embedded browser games can use `escmenu=0` to route Escape to the
+  emulated Atari during gameplay. The default still opens the menu.
+- Fixed RetroArch option registration, controller routing, Atari 5200
+  memory configuration, memory map and achievement reporting, and
+  save-state buffer sizing. The [core guide](src/AltirraLibretro/README.md)
+  covers installation and game-specific settings.
+- Improved libretro package verification and Flatpak compatibility checks.
+  The installer preserves existing writable directories and the original
+  configuration backup.
+- Passed the macOS SDK and deployment target to the bundled x264 and
+  FFmpeg builds. Thanks to @grzegorzzyla for [#125](https://github.com/ilmenit/AltirraSDL/pull/125).
+
 ## Unreleased — 2026-10-22
 
 ### Desktop frontend and Android recovery

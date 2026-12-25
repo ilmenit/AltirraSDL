@@ -149,6 +149,7 @@ jobs:
             tests/ui/test_upstream_test28.py \
             tests/ui/test_upstream_test30.py \
             tests/ui/test_speed_menu_pause.py tests/ui/test_video_outputs.py \
+            tests/ui/test_frame_timing.py tests/ui/test_run_ahead.py tests/ui/test_setup_timing.py \
             tests/ui/test_media_url.py tests/ui/test_library_url.py \
             tests/ui/test_fujinet.py tests/ui/test_fujinet_restart.py \
             tests/ui/test_fujinet_file.py tests/ui/test_fujinet_install.py \
@@ -280,28 +281,25 @@ jobs:
             Commit: `${{ github.sha }}`
             Built: ${{ github.run_id }}
 
-            **Linux:** Download the `.AppImage` matching your CPU
-            architecture, `chmod +x`, and run.
+            ### Choose a download
 
-            | Architecture | File                                      | Targets |
-            |--------------|-------------------------------------------|---------|
-            | x86_64       | `AltirraSDL-nightly-linux-x86_64.AppImage`  | Intel / AMD 64-bit desktops & laptops |
-            | aarch64      | `AltirraSDL-nightly-linux-aarch64.AppImage` | Raspberry Pi 4 / 5 / 500 (64-bit OS), generic arm64 Linux |
+            | Platform | File |
+            | --- | --- |
+            | Linux x86-64 or ARM64 | `.AppImage` for your CPU. Make it executable with `chmod +x` before running. Requires glibc 2.35 or later. |
+            | Windows x86-64 | Extract the Windows ZIP and run AltirraSDL. |
+            | macOS on Apple silicon | Open the DMG or extract the macOS ZIP. |
+            | Android | Choose the ARM64 APK for most phones or ARMv7 for a 32-bit device. |
+            | Browser | The experimental WebAssembly ZIP is for [web hosting](https://github.com/${{ github.repository }}/blob/${{ github.sha }}/HOSTING.md). |
 
-            Requires glibc ≥ 2.35 (Ubuntu 22.04+, Debian 12+ /
-            Raspberry Pi OS Bookworm+, Fedora 36+, RHEL 9+).
+            The `.update.txt` files are for automatic updates. Platform builds finish independently.
 
-            ---
+            [Changes](https://github.com/${{ github.repository }}/blob/${{ github.sha }}/CHANGELOG.md)
+            · [Timing presets and run-ahead](https://github.com/${{ github.repository }}/blob/${{ github.sha }}/docs/frame-timing.md)
+            · [Renderer recovery](https://github.com/${{ github.repository }}/blob/${{ github.sha }}/docs/shader-startup-recovery.md)
 
-            ### Looking for headless / scripting?
-
-            The **AltirraBridge** package — headless emulator binary,
-            Python and C SDKs, full documentation, case studies, and
-            a Claude Code skill for AI-driven Atari work — is built
-            and released separately. See the
-            [`nightly-bridge`](https://github.com/${{ github.repository }}/releases/tag/nightly-bridge)
-            release for the latest rolling build, or look for the
-            `AltirraBridge-*.tar.gz` asset attached to this release.
+            Separate downloads are available for the
+            [headless Bridge server and SDKs](https://github.com/${{ github.repository }}/releases/tag/nightly-bridge)
+            and the [RetroArch core](https://github.com/${{ github.repository }}/releases/tag/nightly-libretro).
           files: dist/*.AppImage
           fail_on_unmatched_files: true
       - name: Publish updater records
