@@ -27,9 +27,11 @@ void ATTouchLayout_Update(ATTouchLayout &layout, int screenW, int screenH,
 	const ATTouchLayoutConfig &config,
 	const ATTouchLayoutInsets &insets)
 {
+	layout.keyboardVisible = config.keyboardVisible;
 	layout.screenW = screenW;
 	layout.screenH = screenH;
 	layout.landscape = (screenW > screenH);
+	layout.fireButtons = config.fireButtons;
 	layout.lastControlSize = config.controlSize;
 	layout.lastContentScale = config.contentScale;
 	layout.insets = insets;
@@ -60,9 +62,7 @@ void ATTouchLayout_Update(ATTouchLayout &layout, int screenW, int screenH,
 
 	// Fire button dimensions — bumped from 56/48 to 72/64 dp so the
 	// default size is comfortable on a high-DPI phone without needing
-	// to change the setting.  Fire B is hidden in non-5200 mode
-	// (see touch_controls.cpp); the slot is still laid out so the
-	// fire zone stays in the same place.
+	// to change the setting.
 	float fireASize = dp(72.0f * sizeMult);
 	float fireBSize = dp(64.0f * sizeMult);
 
@@ -139,15 +139,6 @@ void ATTouchLayout_Update(ATTouchLayout &layout, int screenW, int screenH,
 		// inbound overlay doesn't have to push past it (it anchors
 		// top-LEFT, the emote is top-RIGHT).
 		layout.chromeTopBottomPx = topBarY1;
-
-		// Fire buttons (right side, stacked vertically)
-		float fireCenterX = (float)screenW - insetR - fireASize * 0.5f - dp(24.0f);
-		float fireSpacing = dp(16.0f);
-		float fireAY = (float)screenH - insetB - fireASize * 0.5f - dp(48.0f);
-		float fireBY = fireAY - fireASize * 0.5f - fireSpacing - fireBSize * 0.5f;
-		layout.btnFireA = MakeButton(fireCenterX, fireAY, fireASize, fireASize);
-		layout.btnFireB = MakeButton(fireCenterX, fireBY, fireBSize, fireBSize);
-
 	} else {
 		// ---- PORTRAIT LAYOUT ----
 		float topBarY0 = insetT;
@@ -236,13 +227,47 @@ void ATTouchLayout_Update(ATTouchLayout &layout, int screenW, int screenH,
 		layout.joystickZone = { insetLN, controlsTopN, insetLN + 0.50f, insetBN };
 		layout.fireZone     = { insetRN - 0.40f, controlsTopN, insetRN, insetBN };
 		layout.displayArea  = { insetLN, displayTopN, insetRN, controlsTopN };
-
-		// Fire buttons (bottom-right, stacked)
-		float fireCenterX = (float)screenW - insetR - fireASize * 0.5f - dp(32.0f);
-		float fireSpacing = dp(16.0f);
-		float fireAY = (float)screenH - insetB - fireASize * 0.5f - dp(48.0f);
-		float fireBY = fireAY - fireASize * 0.5f - fireSpacing - fireBSize * 0.5f;
-		layout.btnFireA = MakeButton(fireCenterX, fireAY, fireASize, fireASize);
-		layout.btnFireB = MakeButton(fireCenterX, fireBY, fireBSize, fireBSize);
 	}
+
+	if (layout.keyboardVisible) {
+		const ATTouchRect stick = ATTouchLayout_ToPixels(layout.joystickZone,
+			screenW, screenH);
+		layout.joyMaxRadius = std::max(1.0f, std::min({layout.joyMaxRadius,
+			stick.Width() * 0.5f, stick.Height() * 0.5f}));
+		layout.joyDeadZone = layout.joyMaxRadius * 0.15f;
+	}
+
+	// Stack Fire 2 above Fire 1 and place Fire 3 to its left. Preserve
+	// the default margins where possible, then scale the group to fit.
+	const float right = screenW - insetR;
+	const float bottom = screenH - insetB;
+	float x = right - dp(layout.landscape ? 24.0f : 32.0f);
+	float y = bottom - dp(48.0f);
+	float gap = dp(16.0f);
+	if (layout.fireButtons >= 2 || layout.keyboardVisible) {
+		// In landscape, keep the center clear for the keyboard even
+		// with large controls and all three fire buttons enabled.
+		const float left = layout.keyboardVisible && layout.landscape
+			? insetL + usableW * 0.68f : layout.joystickZone.x1 * screenW;
+		const float top = layout.landscape
+			? (layout.keyboardVisible ? insetT : layout.chromeTopBottomPx)
+			: layout.fireZone.y0 * screenH;
+		const float span = layout.fireButtons >= 2
+			? fireASize + gap + fireBSize : fireASize;
+		const float width = layout.fireButtons == 3 ? span : fireASize;
+		const float scale = std::max(0.0f, std::min({1.0f,
+			(right - left) / width, (bottom - top) / span}));
+		x = std::max(x, left + width * scale);
+		y = std::max(y, top + span * scale);
+		fireASize *= scale;
+		fireBSize *= scale;
+		gap *= scale;
+	}
+
+	const float cx = x - fireASize * 0.5f;
+	const float cy = y - fireASize * 0.5f;
+	const float offset = (fireASize + fireBSize) * 0.5f + gap;
+	layout.btnFireA = MakeButton(cx, cy, fireASize, fireASize);
+	layout.btnFireB = MakeButton(cx, cy - offset, fireBSize, fireBSize);
+	layout.btnFireC = MakeButton(cx - offset, cy, fireBSize, fireBSize);
 }

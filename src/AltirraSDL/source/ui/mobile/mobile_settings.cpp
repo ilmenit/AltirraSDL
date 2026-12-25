@@ -28,6 +28,7 @@
 #include "ui_main.h"
 #include "app/frame_timing.h"
 #include "touch_controls.h"
+#include "netplay/netplay_input.h"
 #include "touch_widgets.h"
 #include "simulator.h"
 #include "gtia.h"
@@ -830,6 +831,14 @@ void RenderSettings(ATSimulator &sim, ATUIState &uiState,
 			SaveMobileConfig(mobileState);
 		}
 
+		ImGui::BeginDisabled(!mobileState.showTouchControls);
+		if (ATTouchToggle("Keep Joystick with Keyboard",
+				&mobileState.joystickWithKeyboard))
+			SaveMobileConfig(mobileState);
+		ImGui::EndDisabled();
+		ATTouchMutedText("Keep the joystick and fire buttons available "
+			"when you open the keyboard or 5200 keypad.");
+
 		// Show hamburger menu button — independent of the gameplay
 		// touch controls so the user can leave the menu visible while
 		// watching a demo with a gamepad or just the keyboard.
@@ -879,6 +888,21 @@ void RenderSettings(ATSimulator &sim, ATUIState &uiState,
 				mobileState.layoutConfig.joystickStyle = (ATTouchJoystickStyle)js;
 				SaveMobileConfig(mobileState);
 			}
+		}
+
+		// Computer joystick extension. The 5200 has its own A/B pair.
+		if (sim.GetHardwareMode() != kATHardwareMode_5200) {
+			int mode = mobileState.layoutConfig.fireButtons - 1;
+			static const char *modes[] = { "Standard", "Joy2B", "Joy2B+" };
+			ImGui::BeginDisabled(ATNetplayInput::IsActive());
+			if (ATTouchSegmented("Fire Buttons", &mode, modes, 3)) {
+				mobileState.layoutConfig.fireButtons = mode + 1;
+				SaveMobileConfig(mobileState);
+			}
+			ImGui::EndDisabled();
+			ATTouchMutedText(ATNetplayInput::IsActive()
+				? "Online Play uses one fire button."
+				: "Joy2B adds Fire 2. Joy2B+ also adds Fire 3.");
 		}
 
 		// Control size

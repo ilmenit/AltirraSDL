@@ -62,8 +62,8 @@ void ATUIVirtualKeyboard_SetGamepadConsoleSwitch(ATSimulator& sim,
 	uint8_t bits, bool down);
 
 // Returns the pixel insets the keyboard panel needs from the emulator viewport.
-// outBottom and outRight are set based on current placement mode.
-void ATUIVirtualKeyboard_GetDisplayInset(bool visible, int placement, float *outBottom, float *outRight);
+void ATUIVirtualKeyboard_GetDisplayInset(bool visible, int placement,
+	float &top, float &bottom, float &right);
 
 // Returns true if the native text input mode (mobile phone keyboard) is active.
 bool ATUIVirtualKeyboard_IsNativeTextInputActive();

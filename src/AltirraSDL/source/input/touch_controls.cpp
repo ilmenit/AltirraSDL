@@ -5,11 +5,13 @@
 //	to the computer's console switches or the 5200 controller keypad.
 
 #include <stdafx.h>
+#include <algorithm>
 #include <cfloat>
 #include <cmath>
 #include <imgui.h>
 #include <SDL3/SDL.h>
 #include "touch_controls.h"
+#include "joy2b.h"
 #include "inputmanager.h"
 #include "inputdefs.h"
 #include "gtia.h"
@@ -68,11 +70,17 @@ static bool s_effectiveJoyUses5200Codes = false;
 static uint8 s_extJoyDirMask = 0;
 static bool s_extTrigHeld = false;
 
-// Fire button finger tracking
-static SDL_FingerID s_fireFinger = 0;
-static bool s_fireActive = false;
-static bool s_fireAHeld = false;
-static bool s_fireBHeld = false;
+// Track contacts separately so sliding onto a held button, then lifting
+// either finger, leaves the other finger's press intact.
+struct FireContact {
+	SDL_FingerID id;
+	bool active;
+	int button; // 0 when dragged outside the fire zone
+};
+static FireContact s_fireContacts[3]{};
+static int s_computerFireButtons = 1;
+static bool s_fireHeld[4]{};
+static bool s_effective5200FireB = false;
 static bool s_effectiveFireAHeld = false;
 
 // Auto-fire (embedder hook — see touch_controls.h).  When enabled, a
@@ -197,6 +205,13 @@ static void UpdateEffectiveJoystick() {
 	const uint8 newMask = (s_joyDirMask | s_extJoyDirMask) & 0x0F;
 	const bool is5200 = Is5200();
 	const bool hardwareChanged = is5200 != s_effectiveJoyUses5200Codes;
+	// A secondary contact must never cross between a POT line and
+	// the 5200 trigger when changing machines.
+	for (auto& contact : s_fireContacts) {
+		if (contact.button > 1 && (hardwareChanged
+			|| contact.button > ATTouchControls_GetFireButtonCount()))
+			contact = {};
+	}
 	if (hardwareChanged) {
 		// A hardware switch can happen while a finger or embedder direction
 		// is held. Release the old code family before pressing the new one.
@@ -210,7 +225,23 @@ static void UpdateEffectiveJoystick() {
 		s_effectiveJoyDirMask = newMask;
 	}
 
-	const bool fireHeld = s_fireAHeld || s_extTrigHeld;
+	for (bool& held : s_fireHeld)
+		held = false;
+	for (const auto& contact : s_fireContacts) {
+		if (contact.active && contact.button)
+			s_fireHeld[contact.button] = true;
+	}
+
+	const bool fireB = is5200 && s_fireHeld[2];
+	if (fireB != s_effective5200FireB) {
+		if (s_pInputManager)
+			s_pInputManager->OnVirtualButtonChanged(kATInputCode_JoyButton0 + 1, fireB);
+		s_effective5200FireB = fireB;
+	}
+	ATTouchJoy2B_Update(is5200 ? 1 : s_computerFireButtons,
+		s_fireHeld[2], s_fireHeld[3]);
+
+	const bool fireHeld = s_fireHeld[1] || s_extTrigHeld;
 	bool fireA = fireHeld;
 	if (hardwareChanged && s_effectiveFireAHeld) {
 		// RebuildMappings() creates a new controller but intentionally does
@@ -283,15 +314,6 @@ static void ReleaseConsoleButton() {
 	}
 }
 
-static void SetFireB(bool down) {
-	if (s_fireBHeld != down) {
-		if (s_pInputManager)
-			s_pInputManager->OnVirtualButtonChanged(kATInputCode_JoyButton0 + 1,
-				down);
-		s_fireBHeld = down;
-	}
-}
-
 // -------------------------------------------------------------------------
 // Public API
 // -------------------------------------------------------------------------
@@ -303,6 +325,7 @@ void ATTouchControls_Init(ATInputManager *inputMgr, ATGTIAEmulator *gtia) {
 }
 
 void ATTouchControls_Shutdown() {
+	s_computerFireButtons = 1;
 	ATTouchControls_ReleaseAll();
 	s_pInputManager = nullptr;
 	s_pGTIA = nullptr;
@@ -315,11 +338,8 @@ void ATTouchControls_ReleaseAll() {
 		s_joyActive = false;
 	}
 
-	// Release fire buttons
-	if (s_fireAHeld)
-		s_fireAHeld = false;
-	SetFireB(false);
-	s_fireActive = false;
+	for (auto& contact : s_fireContacts)
+		contact = {};
 
 	ReleaseConsoleButton();
 
@@ -336,15 +356,16 @@ void ATTouchControls_ReleaseAll() {
 	s_menuMouseActive = false;
 }
 
-void ATTouchControls_Tick() {
+int ATTouchControls_GetFireButtonCount() {
+	return Is5200() ? 2 : s_computerFireButtons;
+}
+
+void ATTouchControls_Tick(int fireButtons) {
 	const bool is5200 = Is5200();
 	if (s_consoleButton && s_consoleButton->mConsoleSwitch
 		&& s_consoleButtonUses5200 != is5200)
 		ReleaseConsoleButton();
-	if (!is5200 && s_fireBHeld) {
-		SetFireB(false);
-		s_fireActive = false;
-	}
+	s_computerFireButtons = ATNetplayInput::IsActive() ? 1 : fireButtons;
 
 	// Also detects hardware-mode changes while a direction or fire button
 	// is held, independently of touch movement and autofire.
@@ -382,7 +403,11 @@ bool ATTouchControls_GetAutoFire() {
 }
 
 bool ATTouchControls_IsActive() {
-	return s_joyActive || s_fireActive || ATTouchControls_IsTopBarActive();
+	for (const auto& contact : s_fireContacts) {
+		if (contact.active)
+			return true;
+	}
+	return s_joyActive || ATTouchControls_IsTopBarActive();
 }
 
 bool ATTouchControls_IsTopBarActive() {
@@ -407,6 +432,8 @@ static void GetDPadAnchor(const ATTouchLayout &layout,
 	if (ax < joyPx.x0 + r) ax = joyPx.x0 + r;
 	if (ay > joyPx.y1 - r) ay = joyPx.y1 - r;
 	if (ay < joyPx.y0 + r) ay = joyPx.y0 + r;
+	if (layout.keyboardVisible && ax > joyPx.x1 - r)
+		ax = joyPx.x1 - r;
 }
 
 // 4-way direction mask — picks a single dominant cardinal.  |dx|>|dy|
@@ -421,16 +448,29 @@ static uint8 ComputeDirectionMask4(float dx, float dy, float deadZone) {
 		return (dy < 0.0f) ? 0x04 : 0x08;
 }
 
-static bool IsFireZone(const ATTouchLayout &layout, float px, float py) {
-	return layout.btnFireA.Contains(px, py)
-		|| (Is5200() && layout.btnFireB.Contains(px, py))
-		|| layout.fireZone.Contains(px / layout.screenW, py / layout.screenH);
+static int FireButtonAt(const ATTouchLayout &layout, float px, float py) {
+	if (layout.fireButtons >= 3 && layout.btnFireC.Contains(px, py))
+		return 3;
+	if (layout.fireButtons >= 2 && layout.btnFireB.Contains(px, py))
+		return 2;
+	// Keep the full right-thumb area as the primary fire target.
+	if (layout.btnFireA.Contains(px, py)
+		|| layout.fireZone.Contains(px / layout.screenW, py / layout.screenH))
+		return 1;
+	return 0;
 }
 
 bool ATTouchControls_IsGameplayZone(const ATTouchLayout &layout, float x, float y) {
 	return layout.screenW > 0 && layout.screenH > 0
 		&& (layout.joystickZone.Contains(x, y)
-			|| IsFireZone(layout, x * layout.screenW, y * layout.screenH));
+			|| FireButtonAt(layout, x * layout.screenW, y * layout.screenH));
+}
+
+// The keyboard takes over the top bar, including the emote button's
+// location. Keep hit testing and rendering in sync.
+static bool ShowEmoteButton(const ATTouchLayout& layout, bool showControls) {
+	return showControls && !layout.keyboardVisible
+		&& ATNetplayGlue::IsLockstepping() && ATEmoteNetplay::GetSendEnabled();
 }
 
 bool ATTouchControls_HandleEvent(const SDL_Event &ev, const ATTouchLayout &layout,
@@ -471,9 +511,7 @@ bool ATTouchControls_HandleEvent(const SDL_Event &ev, const ATTouchLayout &layou
 				s_menuMouseActive = true;
 				return true;
 			}
-			if (showControls
-				&& ATNetplayGlue::IsLockstepping()
-				&& ATEmoteNetplay::GetSendEnabled()
+			if (ShowEmoteButton(layout, showControls)
 				&& layout.btnEmote.Contains(mx, my))
 			{
 				ATEmotePicker::Open();
@@ -530,9 +568,7 @@ bool ATTouchControls_HandleEvent(const SDL_Event &ev, const ATTouchLayout &layou
 		// Only active during netplay lockstep with Send Emotes enabled
 		// AND the touch chrome visible — same gate as the renderer
 		// above, so a hidden button can never receive a phantom tap.
-		if (showControls
-			&& ATNetplayGlue::IsLockstepping()
-			&& ATEmoteNetplay::GetSendEnabled()
+		if (ShowEmoteButton(layout, showControls)
 			&& layout.btnEmote.Contains(px, py))
 		{
 			ATEmotePicker::Open();
@@ -591,17 +627,16 @@ bool ATTouchControls_HandleEvent(const SDL_Event &ev, const ATTouchLayout &layou
 		}
 
 		// --- FIRE BUTTON ZONE (right side) ---
-		if (IsFireZone(layout, px, py) && !s_fireActive) {
-			s_fireFinger = fid;
-			s_fireActive = true;
+		if (const int button = FireButtonAt(layout, px, py)) {
+			for (auto& contact : s_fireContacts) {
+				if (contact.active)
+					continue;
 
-			SetFireB(Is5200() && layout.btnFireB.Contains(px, py));
-			// If finger lands between buttons (or Fire B is disabled),
-			// default to Fire A for the whole zone.
-			s_fireAHeld = !s_fireBHeld;
-			UpdateEffectiveJoystick();
-			HapticPulse(15);
-			return true;
+				contact = {fid, true, button};
+				UpdateEffectiveJoystick();
+				HapticPulse(15);
+				return true;
+			}
 		}
 
 		return false;
@@ -642,22 +677,12 @@ bool ATTouchControls_HandleEvent(const SDL_Event &ev, const ATTouchLayout &layou
 			return true;
 		}
 
-		// Fire finger motion — allow sliding between fire A and fire B
-		if (s_fireActive && fid == s_fireFinger) {
-			const bool fireBEnabled = Is5200();
-			bool nowB = fireBEnabled && layout.btnFireB.Contains(px, py);
-			bool nowA = !nowB && IsFireZone(layout, px, py);
-
-			if (nowA && !s_fireAHeld) {
-				s_fireAHeld = true;
+		for (auto& contact : s_fireContacts) {
+			if (contact.active && contact.id == fid) {
+				contact.button = FireButtonAt(layout, px, py);
 				UpdateEffectiveJoystick();
-			} else if (!nowA && s_fireAHeld) {
-				s_fireAHeld = false;
-				UpdateEffectiveJoystick();
+				return true;
 			}
-
-			SetFireB(nowB);
-			return true;
 		}
 
 		return false;
@@ -672,15 +697,12 @@ bool ATTouchControls_HandleEvent(const SDL_Event &ev, const ATTouchLayout &layou
 			return true;
 		}
 
-		// --- FIRE RELEASE ---
-		if (s_fireActive && fid == s_fireFinger) {
-			if (s_fireAHeld) {
-				s_fireAHeld = false;
+		for (auto& contact : s_fireContacts) {
+			if (contact.active && contact.id == fid) {
+				contact = {};
 				UpdateEffectiveJoystick();
+				return true;
 			}
-			SetFireB(false);
-			s_fireActive = false;
-			return true;
 		}
 
 		// --- MENU BUTTON RELEASE ---
@@ -906,7 +928,7 @@ void ATTouchControls_Render(const ATTouchLayout &layout, const ATTouchLayoutConf
 	// Controls" off in mobile settings hides the emote button along
 	// with the joystick / fire / console keys — matches the user's
 	// expectation that "controls off" means a clean emulator canvas.
-	if (showControls && ATNetplayGlue::IsLockstepping() && ATEmoteNetplay::GetSendEnabled()) {
+	if (ShowEmoteButton(layout, showControls)) {
 		const ATTouchRect &e = layout.btnEmote;
 		DrawButton(dl, e, "", labelSize, btnConsole, textColor, false);
 		// Speech-bubble glyph drawn procedurally so we don't depend on
@@ -936,15 +958,19 @@ void ATTouchControls_Render(const ATTouchLayout &layout, const ATTouchLayoutConf
 		return;
 
 	// --- Fire buttons ---
-	// The 5200 has two fire buttons. The computer's single button is
-	// labeled "FIRE".
-	const bool fireBEnabled = Is5200();
+	const bool is5200 = Is5200();
+	const bool multi = layout.fireButtons >= 2;
+	const float fireLabel = multi && !is5200
+		? layout.btnFireB.Width() * 0.21f : labelSize;
 	DrawButton(dl, layout.btnFireA,
-		fireBEnabled ? "A" : "FIRE", labelSize,
-		btnFireA, textColor, s_fireAHeld);
-	if (fireBEnabled)
-		DrawButton(dl, layout.btnFireB, "B", labelSize,
-			btnFireB, textColor, s_fireBHeld);
+		is5200 ? "A" : multi ? "FIRE 1" : "FIRE", fireLabel,
+		btnFireA, textColor, s_fireHeld[1]);
+	if (multi)
+		DrawButton(dl, layout.btnFireB, is5200 ? "B" : "FIRE 2", fireLabel,
+			btnFireB, textColor, s_fireHeld[2]);
+	if (layout.fireButtons == 3)
+		DrawButton(dl, layout.btnFireC, "FIRE 3", fireLabel,
+			IM_COL32(30, 140, 80, (int)(160 * alpha)), textColor, s_fireHeld[3]);
 
 	// --- Joystick ---
 	const ATTouchJoystickStyle style = config.joystickStyle;
@@ -966,17 +992,10 @@ void ATTouchControls_Render(const ATTouchLayout &layout, const ATTouchLayoutConf
 		// left of the joystick zone so the user sees where to put
 		// their thumb.  Bumped to 22% opacity with a 2dp stroke plus
 		// a faint fill and crosshair.
-		ATTouchRect joyPx = ATTouchLayout_ToPixels(layout.joystickZone, layout.screenW, layout.screenH);
-		float cs = (config.contentScale < 1.0f) ? 1.0f : config.contentScale;
-		float margin = 80.0f * cs;  // 80dp inset from the zone edges
-		float r = layout.joyMaxRadius;
-
-		float hintX = joyPx.x0 + margin;
-		float hintY = joyPx.y1 - margin;
-		// Clamp inside zone
-		if (hintX < joyPx.x0 + r) hintX = joyPx.x0 + r;
-		if (hintY > joyPx.y1 - r) hintY = joyPx.y1 - r;
-		if (hintY < joyPx.y0 + r) hintY = joyPx.y0 + r;
+		const float cs = std::max(1.0f, config.contentScale);
+		const float r = layout.joyMaxRadius;
+		float hintX, hintY;
+		GetDPadAnchor(layout, config, hintX, hintY);
 
 		ImU32 hintRing = IM_COL32(255, 255, 255, (int)(160 * alpha));
 		ImU32 hintFill = IM_COL32(255, 255, 255, (int)(35  * alpha));

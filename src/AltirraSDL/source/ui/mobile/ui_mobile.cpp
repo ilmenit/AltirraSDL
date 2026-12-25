@@ -114,6 +114,8 @@ static void LoadMobileConfig(ATMobileUIState &mobileState) {
 	int js = key.getInt("JoystickStyle", (int)ATTouchJoystickStyle::Analog);
 	if (js < 0 || js > 2) js = 0;
 	mobileState.layoutConfig.joystickStyle = (ATTouchJoystickStyle)js;
+	const int buttons = key.getInt("FireButtons", 1);
+	mobileState.layoutConfig.fireButtons = buttons >= 1 && buttons <= 3 ? buttons : 1;
 	mobileState.interfaceScale = key.getInt("InterfaceScale", 1);
 	if (mobileState.interfaceScale < 0 || mobileState.interfaceScale > 2)
 		mobileState.interfaceScale = 1;
@@ -122,6 +124,7 @@ static void LoadMobileConfig(ATMobileUIState &mobileState) {
 #else
 	mobileState.showTouchControls = key.getBool("ShowTouchControls", false);
 #endif
+	mobileState.joystickWithKeyboard = key.getBool("JoystickWithKeyboard", false);
 	mobileState.showHamburgerMenu = key.getBool("ShowHamburgerMenu", true);
 	mobileState.autoHideTouchOverlay = key.getBool("AutoHideTouchOverlay", true);
 	mobileState.fullScreenImmersive = key.getBool("FullScreenImmersive", false);
@@ -150,9 +153,11 @@ void SaveMobileConfig(const ATMobileUIState &mobileState) {  // shared via mobil
 		key.setBool("FxVignette",       mobileState.fxVignette);
 		key.setInt("PerformancePreset", mobileState.performancePreset);
 		key.setInt("Scrolling", static_cast<int>(mobileState.scrolling));
+		key.setInt("FireButtons", mobileState.layoutConfig.fireButtons);
 		key.setInt("JoystickStyle", (int)mobileState.layoutConfig.joystickStyle);
 		key.setInt("InterfaceScale", mobileState.interfaceScale);
 		key.setBool("ShowTouchControls", mobileState.showTouchControls);
+		key.setBool("JoystickWithKeyboard", mobileState.joystickWithKeyboard);
 		key.setBool("ShowHamburgerMenu", mobileState.showHamburgerMenu);
 		key.setBool("AutoHideTouchOverlay", mobileState.autoHideTouchOverlay);
 		key.setBool("FullScreenImmersive", mobileState.fullScreenImmersive);
@@ -817,13 +822,12 @@ void ATMobileUI_InvalidateFileBrowser() {
 extern bool s_menuTapped;
 static constexpr float kTouchOverlayTimeout = 4.0f;
 
-static bool TouchOverlayAvailable(const ATUIState &uiState) {
+static bool TouchOverlayAvailable() {
 #ifdef ALTIRRA_NETPLAY_ENABLED
 	if (ATNetplayUI_IsActive())
 		return false;
 #endif
-	return (!uiState.showVirtualKeyboard || ATUIVirtualKeyboard_IsOnSecondaryDisplay())
-		&& !ATUIIsEmuErrorDialogOpen()
+	return !ATUIIsEmuErrorDialogOpen()
 		&& !s_infoModalOpen && !s_confirmActive
 		&& !ATEmotePicker::IsOpen()
 		&& !ATDisplayRecovery::Active() && !ATDisplayAdvisor::Active();
@@ -843,14 +847,18 @@ ATMobileTouchOverlayVisibility ATMobileUI_GetTouchOverlayVisibility(
 	const ATUIState &uiState, const ATMobileUIState &state)
 {
 	if (!state.gameLoaded || state.currentScreen != ATMobileUIScreen::None
-		|| !TouchOverlayAvailable(uiState))
+		|| !TouchOverlayAvailable())
 		return {};
 
-	const bool gameplay = !uiState.showVirtualKeyboard && state.showTouchControls
+	const bool keyboardHere = uiState.showVirtualKeyboard
+		&& !ATUIVirtualKeyboard_IsOnSecondaryDisplay();
+	const bool gameplay = (!uiState.showVirtualKeyboard || state.joystickWithKeyboard)
+		&& state.showTouchControls
 		&& (!state.autoHideTouchOverlay
 			|| state.touchOverlayIdleSeconds < kTouchOverlayTimeout);
-	return { gameplay, gameplay && state.topBarEnabled && state.topBarVisible,
-		TouchMenuVisible(state) };
+	// The keyboard already has its own console keys and Menu button.
+	return { gameplay, gameplay && !keyboardHere && state.topBarEnabled
+		&& state.topBarVisible, !keyboardHere && TouchMenuVisible(state) };
 }
 
 static bool ConsumeMenuTap() {
@@ -980,7 +988,13 @@ void ATMobileUI_UpdateLayout(ATMobileUIState &mobileState, SDL_Window *window) {
 #endif
 
 	// Update layout if screen size, config, or insets changed
+	const int fireButtons = ATTouchControls_GetFireButtonCount();
+	const bool keyboardVisible = g_uiState.showVirtualKeyboard
+		&& mobileState.UseJoystickWithKeyboard()
+		&& !ATUIVirtualKeyboard_IsOnSecondaryDisplay();
 	if (w != mobileState.layout.screenW || h != mobileState.layout.screenH
+		|| keyboardVisible != mobileState.layout.keyboardVisible
+		|| fireButtons != mobileState.layout.fireButtons
 		|| mobileState.layoutConfig.controlSize != mobileState.layout.lastControlSize
 		|| mobileState.layoutConfig.contentScale != mobileState.layout.lastContentScale
 		|| insets.top    != mobileState.layout.lastInsets.top
@@ -988,7 +1002,10 @@ void ATMobileUI_UpdateLayout(ATMobileUIState &mobileState, SDL_Window *window) {
 		|| insets.left   != mobileState.layout.lastInsets.left
 		|| insets.right  != mobileState.layout.lastInsets.right)
 	{
-		ATTouchLayout_Update(mobileState.layout, w, h, mobileState.layoutConfig, insets);
+		auto config = mobileState.layoutConfig;
+		config.fireButtons = fireButtons;
+		config.keyboardVisible = keyboardVisible;
+		ATTouchLayout_Update(mobileState.layout, w, h, config, insets);
 	}
 }
 
@@ -1105,9 +1122,17 @@ void ATMobileUI_Render(ATSimulator &sim, ATUIState &uiState,
 
 	const bool touchOverlayAvailable =
 		mobileState.currentScreen == ATMobileUIScreen::None
-		&& mobileState.gameLoaded && TouchOverlayAvailable(uiState);
+		&& mobileState.gameLoaded && TouchOverlayAvailable();
 	if (!touchOverlayAvailable)
 		ATTouchControls_SetConsoleKeysVisible(false);
+
+	// External UI commands can hide the controls without going through
+	// OpenMenu. Release any fingers whose controls just disappeared.
+	const bool keyboardOnly = uiState.showVirtualKeyboard
+		&& !mobileState.UseJoystickWithKeyboard()
+		&& !ATUIVirtualKeyboard_IsOnSecondaryDisplay();
+	if ((!touchOverlayAvailable || keyboardOnly) && ATTouchControls_IsActive())
+		ATTouchControls_ReleaseAll();
 
 	switch (mobileState.currentScreen) {
 	case ATMobileUIScreen::None:
@@ -1118,6 +1143,10 @@ void ATMobileUI_Render(ATSimulator &sim, ATUIState &uiState,
 			break;
 		}
 
+		if (keyboardOnly) {
+			ATTouchControls_SetConsoleKeysVisible(false);
+			break;
+		}
 		if (touchOverlayAvailable) {
 			const bool held = ATTouchControls_IsActive();
 			const bool holdTopBar = mobileState.autoHideTouchOverlay
@@ -1201,7 +1230,11 @@ void ATMobileUI_Render(ATSimulator &sim, ATUIState &uiState,
 // FINGER_UP and treats it as a click on whatever item happens to be
 // under the finger — typically the close button or the first menu row.
 namespace {
-	std::vector<SDL_FingerID> s_gameOwnedFingers;
+	struct GameFinger {
+		SDL_FingerID id;
+		bool keyboard;
+	};
+	std::vector<GameFinger> s_gameOwnedFingers;
 }
 
 bool ATMobileUI_HandleEvent(const SDL_Event &ev, ATMobileUIState &mobileState) {
@@ -1212,7 +1245,7 @@ bool ATMobileUI_HandleEvent(const SDL_Event &ev, ATMobileUIState &mobileState) {
 		|| ev.type == SDL_EVENT_FINGER_MOTION;
 	const bool inGame = mobileState.currentScreen == ATMobileUIScreen::None
 		&& mobileState.gameLoaded;
-	const bool overlayAvailable = inGame && TouchOverlayAvailable(g_uiState);
+	const bool overlayAvailable = inGame && TouchOverlayAvailable();
 
 	if (ev.type == SDL_EVENT_WINDOW_FOCUS_LOST
 		|| ev.type == SDL_EVENT_WILL_ENTER_BACKGROUND
@@ -1223,47 +1256,55 @@ bool ATMobileUI_HandleEvent(const SDL_Event &ev, ATMobileUIState &mobileState) {
 		if (overlayAvailable)
 			mobileState.touchOverlayIdleSeconds = 0.0f;
 
-		const auto owned = std::find(s_gameOwnedFingers.begin(),
-			s_gameOwnedFingers.end(), ev.tfinger.fingerID);
+		const auto owned = std::find_if(s_gameOwnedFingers.begin(),
+			s_gameOwnedFingers.end(), [&](const GameFinger &finger) {
+				return finger.id == ev.tfinger.fingerID;
+			});
 		if (owned != s_gameOwnedFingers.end()) {
-			if (!fingerDown) {
-				ATTouchControls_HandleEvent(ev, mobileState.layout,
+			// A reused ID must first cancel its previous owner, even
+			// when the new press lands on a different input surface.
+			SDL_Event routed = ev;
+			if (fingerDown)
+				routed.type = SDL_EVENT_FINGER_CANCELED;
+			if (owned->keyboard)
+				ATUIVirtualKeyboard_HandleEvent(routed, g_sim, true);
+			else
+				ATTouchControls_HandleEvent(routed, mobileState.layout,
 					mobileState.layoutConfig, true, true);
-				if (fingerRelease)
-					s_gameOwnedFingers.erase(owned);
+			if (fingerDown || fingerRelease)
+				s_gameOwnedFingers.erase(owned);
+			if (!fingerDown)
 				return true;
-			}
-
-			// Android may reuse an ID after delivering a new touch without
-			// the previous release (for example, when the canvas resized).
-			SDL_Event cancel = ev;
-			cancel.type = SDL_EVENT_FINGER_CANCELED;
-			ATTouchControls_HandleEvent(cancel, mobileState.layout,
-				mobileState.layoutConfig, true, true);
-			s_gameOwnedFingers.erase(owned);
-		}
-
-		if (!inGame)
-			return false;
-
-		if (g_uiState.showVirtualKeyboard
-			&& !ATUIVirtualKeyboard_IsOnSecondaryDisplay()) {
-			ATUIVirtualKeyboard_HandleEvent(ev, g_sim, true);
-			return true;
 		}
 
 		if (!overlayAvailable)
 			return false;
 
+		const bool keyboardHere = g_uiState.showVirtualKeyboard
+			&& !ATUIVirtualKeyboard_IsOnSecondaryDisplay();
+		if (keyboardHere) {
+			if (!fingerDown)
+				return true;
+			// Keyboard gaps must not activate hidden top-bar controls.
+			if (ATUIVirtualKeyboard_HandleEvent(ev, g_sim, true)
+				|| !mobileState.UseJoystickWithKeyboard()
+				|| !ATTouchControls_IsGameplayZone(mobileState.layout,
+					ev.tfinger.x, ev.tfinger.y))
+			{
+				s_gameOwnedFingers.push_back({ev.tfinger.fingerID, true});
+				return true;
+			}
+			ATTouchControls_SetConsoleKeysVisible(false);
+		}
+
 		const float x = ev.tfinger.x;
 		const float y = ev.tfinger.y;
 		const bool inTopBar = mobileState.layout.topBar.Contains(x, y);
-		// A separate display leaves room for the Menu button on the game
-		// screen while the keyboard still replaces the gameplay touch pad.
-		const bool gameplayControls = !g_uiState.showVirtualKeyboard && mobileState.showTouchControls;
+		const bool gameplayControls = mobileState.showTouchControls
+			&& (!g_uiState.showVirtualKeyboard || mobileState.joystickWithKeyboard);
 		const bool inPlayZone = gameplayControls && !inTopBar
 			&& ATTouchControls_IsGameplayZone(mobileState.layout, x, y);
-		if (fingerDown && (mobileState.autoHideTouchOverlay ? !inPlayZone : inTopBar)) {
+		if (!keyboardHere && fingerDown && (mobileState.autoHideTouchOverlay ? !inPlayZone : inTopBar)) {
 			const bool wakingTopBar = !mobileState.topBarVisible
 				&& ((gameplayControls && mobileState.topBarEnabled)
 					|| (mobileState.autoHideTouchOverlay && mobileState.showHamburgerMenu));
@@ -1273,23 +1314,25 @@ bool ATMobileUI_HandleEvent(const SDL_Event &ev, ATMobileUIState &mobileState) {
 			if (wakingTopBar) {
 				// The reveal gesture must finish before a newly visible
 				// Start, Fast Forward or Menu button can fire.
-				s_gameOwnedFingers.push_back(ev.tfinger.fingerID);
+				s_gameOwnedFingers.push_back({ev.tfinger.fingerID, false});
 				return true;
 			}
 		}
 
 		const bool consumed = ATTouchControls_HandleEvent(ev, mobileState.layout,
 			mobileState.layoutConfig, gameplayControls,
-			TouchMenuVisible(mobileState));
+			!keyboardHere && TouchMenuVisible(mobileState));
 		if (consumed && fingerDown)
-			s_gameOwnedFingers.push_back(ev.tfinger.fingerID);
+			s_gameOwnedFingers.push_back({ev.tfinger.fingerID, false});
 		return consumed;
 	}
 
 	// Desktop mouse fallback for the menu. Ignore SDL's synthetic mouse
 	// events because their finger events have already been routed above.
 	const bool mouseDown = ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
-	if (overlayAvailable && (mouseDown || ev.type == SDL_EVENT_MOUSE_BUTTON_UP)
+	if (overlayAvailable
+		&& (!g_uiState.showVirtualKeyboard || ATUIVirtualKeyboard_IsOnSecondaryDisplay())
+		&& (mouseDown || ev.type == SDL_EVENT_MOUSE_BUTTON_UP)
 		&& ev.button.which != SDL_TOUCH_MOUSEID
 		&& ev.button.button == SDL_BUTTON_LEFT)
 	{

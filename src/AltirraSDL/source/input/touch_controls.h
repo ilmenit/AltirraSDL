@@ -32,7 +32,8 @@ void ATTouchControls_ReleaseAll();
 
 // Advance time-dependent touch input state. Call once from the main loop,
 // independently of whether the controls are currently being rendered.
-void ATTouchControls_Tick();
+void ATTouchControls_Tick(int fireButtons);
+int ATTouchControls_GetFireButtonCount();
 
 // True if a touch at normalized coordinates can start joystick or fire input.
 bool ATTouchControls_IsGameplayZone(const ATTouchLayout &layout, float x, float y);

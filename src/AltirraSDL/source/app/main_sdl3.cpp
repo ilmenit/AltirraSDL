@@ -683,7 +683,11 @@ static void HandleEvents() {
 				ATUIVirtualKeyboard_ReleaseAll(g_sim);
 				continue;
 			}
-			if (ATUIVirtualKeyboard_HandleEvent(ev, g_sim, true))
+			// Gaming Mode tracks each finger across both input surfaces.
+			const bool mobileTouch = ATUIIsGamingMode() && (
+				ev.type == SDL_EVENT_FINGER_DOWN || ev.type == SDL_EVENT_FINGER_UP
+				|| ev.type == SDL_EVENT_FINGER_MOTION || ev.type == SDL_EVENT_FINGER_CANCELED);
+			if (!mobileTouch && ATUIVirtualKeyboard_HandleEvent(ev, g_sim, true))
 				continue;
 		}
 
@@ -743,8 +747,12 @@ static void HandleEvents() {
 					if (!g_uiState.showVirtualKeyboard)
 						ATUIVirtualKeyboard_ReleaseAll(g_sim);
 					else {
-						// The 5200 poll owns its deltas in both UI modes.
-						bool releaseJoystick = !keyboardIs5200;
+						// Gaming Mode and 5200 gamepad polling send physical
+						// release deltas. A blanket release would also drop
+						// virtual buttons still held on the touch surface.
+						const bool keepTouch = ATUIIsGamingMode()
+							&& g_mobileState.UseJoystickWithKeyboard();
+						bool releaseJoystick = !keyboardIs5200 && !keepTouch;
 #ifdef __ANDROID__
 						releaseJoystick &= ATUIVirtualKeyboard_GetEffectivePlacement(
 								g_uiState.oskPlacement) != kOSKPlacement_SecondScreen;
@@ -753,7 +761,10 @@ static void HandleEvents() {
 							if (ATInputManager *im = g_sim.GetInputManager())
 								im->ReleaseButtons(kATInputCode_JoyClass, 0xFFFF);
 						}
-						ATTouchControls_ReleaseAll();  // hide touch controls cleanly
+						if (!keepTouch)
+							ATTouchControls_ReleaseAll();
+						else
+							ATTouchControls_SetConsoleKeysVisible(false);
 					}
 					continue;
 				}
@@ -1374,13 +1385,14 @@ static SDL_FRect ComputeDisplayRect() {
 
 	// Reserve space for the virtual keyboard panel if visible
 	{
-		float kbdBottom = 0, kbdRight = 0;
+		float kbdTop, kbdBottom, kbdRight;
 		ATUIVirtualKeyboard_GetDisplayInset(
 			g_uiState.showVirtualKeyboard && (!ATUIIsGamingMode()
 				|| g_mobileState.currentScreen == ATMobileUIScreen::None),
-			g_uiState.oskPlacement, &kbdBottom, &kbdRight);
+			g_uiState.oskPlacement, kbdTop, kbdBottom, kbdRight);
+		menuH += kbdTop;
 		viewportW -= kbdRight;
-		viewportH -= kbdBottom;
+		viewportH -= kbdTop + kbdBottom;
 	}
 
 	float w = viewportW;
@@ -3294,7 +3306,8 @@ int main(int argc, char *argv[]) {
 		// Advance time-dependent touch input independently of UI rendering.
 		// External WASM controls remain active when touch chrome is hidden,
 		// and auto-fire must continue through alternate mobile screens.
-		ATTouchControls_Tick();
+		ATTouchControls_Tick(ATUIIsGamingMode() && g_mobileState.showTouchControls
+			? g_mobileState.layoutConfig.fireButtons : 1);
 
 		// Update SDL window title from current simulator config
 		// (no-op unless config or active profile actually changed).
@@ -4037,6 +4050,9 @@ int main(int argc, char *argv[]) {
 	extern void ATSocketPreShutdown();
 	ATSocketPreShutdown();
 
+	// Release keyboard, fire buttons and paddle lines before simulator teardown.
+	ATUIVirtualKeyboard_ReleaseAll(g_sim);
+	ATTouchControls_Shutdown();
 	ATInputSDL3_Shutdown();
 	ATSDLVideoOutputShutdown();
 	g_sim.Shutdown();
@@ -4046,7 +4062,6 @@ int main(int argc, char *argv[]) {
 	ATSocketShutdown();
 
 	ATUIShutdownProgressSDL3();
-	ATTouchControls_Shutdown();
 
 #ifdef ALTIRRA_NETPLAY_ENABLED
 	// Best-effort: send a clean Bye to the peer and free the

@@ -731,3 +731,65 @@ def test_touch_overlay_respects_saved_idle_preference(emu):
     emu.send("mobile_screen none")
     wait_for(emu, lambda: not mobile(emu)["touchOverlay"]["console"])
     assert mobile(emu)["touchOverlay"] == dict(gameplay=True, console=False, menu=True)
+
+
+@pytest.mark.parametrize("emu", [False], indirect=True)
+@pytest.mark.parametrize("mode, count", [("Joy2B", 2), ("Joy2B+", 3)])
+def test_combined_keyboard_and_joy2b(emu, tmp_path, mode, count):
+    emu.send("set_window_size 800 1440")
+    emu.send("mobile_screen settings")
+    emu.wait_frames(6)
+    window = "##MobileSettings"
+    cats = [i for i in emu.list_items(window) if i["label"] == "##cat"]
+    c = cats[4]
+    emu.send(f"click_at {c['x'] + c['w']/2} {c['y'] + c['h']/2}")
+    emu.wait_frames(5)
+    assert mobile(emu)["fireButtons"] == 1
+    for label in ("Keep Joystick with Keyboard", mode):
+        assert emu.click(window, label)["ok"], [i["label"] for i in emu.list_items(window)]
+        emu.wait_frames(5)
+    emu.send("mobile_screen none")
+    emu.boot_image(str(tmp_path / "games/Test Game 00.xex"))
+    emu.resume()
+    emu.wait_frames(90)
+    emu.send("mobile_hamburger")
+    emu.wait_frames(6)
+    assert emu.click("##MobileMenu", "Keyboard: OFF")["ok"]
+    window = "##VirtualKeyboardMobile"
+    wait_for(emu, lambda: emu.find_item(window, "SPACE"))
+    for w, h in ((800, 1440), (1440, 800)):
+        emu.send(f"set_window_size {w} {h}")
+        emu.wait_frames(8)
+        m = mobile(emu)
+        assert m["fireButtons"] == count
+        key = emu.find_item(window, "SPACE")
+        x, y = (key["x"] + key["w"]/2)/w, (key["y"] + key["h"]/2)/h
+        if h > w:
+            assert y < .4
+        # The guest OS copies POT0 and POT1 to PADDL0 and PADDL1.
+        idle = [0, 0 if count == 3 else 228]
+        wait_for(emu, lambda: emu.mem_read(0x270, 2) == idle)
+
+        def touch(action, finger, x, y):
+            emu.send(f"physical_touch {action} {finger} {x} {y}")
+            emu.wait_frames(6)
+        touch("down", 10, .12, .86)
+        touch("move", 10, .23, .86)
+        for i, (l, t, r, b) in enumerate(m["fireRects"][:count]):
+            touch("down", i+1, (l+r)/(2*w), (t+b)/(2*h))
+        touch("down", 11, x, y)
+        assert emu.mem_read(0xD300)[0] & 8 == 0  # stick right
+        assert emu.mem_read(0xD010) == [0]  # primary trigger
+        assert emu.send("netplay_input status")["rawMask"] == 1 << 0x21
+        wait_for(emu, lambda: emu.mem_read(0x270, 2) == [228, 228])
+        touch("cancel", 2, 0, 0)
+        wait_for(emu, lambda: emu.mem_read(0x270, 2) == [0, 228])
+        assert emu.mem_read(0xD010) == [0]
+        emu.send("physical_focus lost")
+        emu.wait_frames(6)
+        emu.send("physical_focus gained")
+        emu.wait_frames(6)
+        assert emu.mem_read(0xD300)[0] & 15 == 15
+        assert emu.mem_read(0xD010) == [1]
+        assert emu.send("netplay_input status")["rawMask"] == 0
+        wait_for(emu, lambda: emu.mem_read(0x270, 2) == idle)

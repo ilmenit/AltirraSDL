@@ -1832,6 +1832,10 @@ void ATWasmSetGamingMode(int on) {
 	if (ATUIIsGamingMode() == wantGaming)
 		return;
 
+	// Switching input routers may divert the rest of a touch sequence.
+	ATUIVirtualKeyboard_ReleaseAll(g_sim);
+	if (ATTouchControls_IsActive())
+		ATTouchControls_ReleaseAll();
 	ATUISetMode(wantGaming ? ATUIMode::Gaming : ATUIMode::Desktop);
 	ATUISaveMode();
 

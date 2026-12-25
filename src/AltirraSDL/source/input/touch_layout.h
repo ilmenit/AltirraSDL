@@ -31,8 +31,10 @@ enum class ATTouchJoystickStyle : int {
 };
 
 struct ATTouchLayoutConfig {
+	bool keyboardVisible = false;
 	ATTouchControlSize controlSize = ATTouchControlSize::Medium;
 	ATTouchJoystickStyle joystickStyle = ATTouchJoystickStyle::Analog;
+	int fireButtons = 1; // Computer joystick, Joy2B or Joy2B+
 	float controlOpacity = 0.5f;
 	bool hapticEnabled = true;
 	float contentScale = 1.0f;		// DPI scale factor from SDL_GetDisplayContentScale()
@@ -46,6 +48,7 @@ struct ATTouchLayoutInsets {
 };
 
 struct ATTouchLayout {
+	bool keyboardVisible = false;
 	// Screen dimensions (pixels)
 	int screenW = 0;
 	int screenH = 0;
@@ -80,6 +83,8 @@ struct ATTouchLayout {
 	// Fire buttons
 	ATTouchRect btnFireA;
 	ATTouchRect btnFireB;
+	ATTouchRect btnFireC;
+	int fireButtons = 1; // Effective count including hardware overrides
 
 	// Joystick parameters
 	float joyMaxRadius;        // Max joystick displacement in pixels

@@ -516,6 +516,16 @@ static std::string BuildStateJson(ATSimulator &sim, ATUIState &state) {
 	json += ",\"navFocusId\":" + std::to_string(ImGui::GetCurrentContext()->NavId);
 	json += ",\"navCursorVisible\":";
 	json += ImGui::GetCurrentContext()->NavCursorVisible ? "true" : "false";
+	const auto& layout = g_mobileState.layout;
+	json += ",\"fireButtons\":" + std::to_string(layout.fireButtons);
+	json += ",\"fireRects\":[";
+	for (const auto *rect : { &layout.btnFireA, &layout.btnFireB, &layout.btnFireC }) {
+		if (rect != &layout.btnFireA)
+			json += ',';
+		json += "[" + std::to_string(rect->x0) + "," + std::to_string(rect->y0)
+			+ "," + std::to_string(rect->x1) + "," + std::to_string(rect->y1) + "]";
+	}
+	json += "]";
 	const auto touch = ATMobileUI_GetTouchOverlayVisibility(state, g_mobileState);
 	json += ",\"touchOverlay\":{\"gameplay\":";
 	json += touch.gameplay ? "true" : "false";

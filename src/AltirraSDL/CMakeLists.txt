@@ -70,6 +70,7 @@ target_sources(AltirraSDL PRIVATE
     source/input/input_sdl3.cpp
     source/input/input_pointer_sdl3.cpp
     source/input/joystick_sdl3.cpp
+    source/input/joy2b.cpp
     source/input/keyboard_keymap_sdl3.cpp
     source/input/paste_text.cpp
     source/input/touch_layout.cpp

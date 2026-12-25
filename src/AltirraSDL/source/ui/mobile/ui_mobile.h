@@ -115,6 +115,13 @@ struct ATMobileUIState {
 	bool showTouchControls = false;
 #endif
 
+	// Gaming Mode can keep the touch stick and fire controls alongside
+	// the virtual keyboard. Desktop keyboard placement is independent.
+	bool joystickWithKeyboard = false;
+	bool UseJoystickWithKeyboard() const {
+		return showTouchControls && joystickWithKeyboard;
+	}
+
 	// --- On-screen hamburger menu button ---
 	// Independent of showTouchControls so the user can hide the joystick
 	// / fire / console controls while keeping the menu icon visible

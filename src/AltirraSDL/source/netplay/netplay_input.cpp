@@ -12,6 +12,7 @@
 #include "devicemanager.h"
 #include "cpu.h"
 #include "input/input_sdl3.h"  // ATInputSDL3_ReleaseAllKeys
+#include "input/joy2b.h"
 
 #include <at/atcore/deviceport.h>
 #include <at/ataudio/pokey.h>
@@ -233,6 +234,8 @@ void BeginSession(ATNetplay::ControllerLayout layout) {
 	// set of things our suppression gate will then block from
 	// firing again.
 	ATInputSDL3_ReleaseAllKeys();
+	// Extra touch buttons drive POT lines outside the redirected maps.
+	ATTouchJoy2B_Update(1, false, false);
 
 	if (ATInputManager *im = g_sim.GetInputManager()) {
 		// ATInputSDL3_ReleaseAllKeys only clears keyboard-class codes

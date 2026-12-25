@@ -223,10 +223,6 @@ struct MobileTouchHold {
 };
 static std::vector<MobileTouchHold> s_mobileTouchHolds;
 
-// Previous-frame insets for display rect computation
-static float s_lastBottomInset = 0;
-static float s_lastRightInset = 0;
-
 // Touch finger tracking (for mobile)
 static SDL_FingerID s_touchFinger = 0;
 static bool s_touchActive = false;
@@ -739,36 +735,32 @@ static void ComputeKeyboardRect(int placement, ImVec2 *outPos, ImVec2 *outSize) 
 
 static void ComputeMobileKeyboardRect(int placement, ImVec2& pos, ImVec2& size);
 
+// The keyboard and the game must agree about the space occupied by
+// touch controls, including when those controls fade out while idle.
+static bool CombinedLayout() {
+	return ATUIIsGamingMode() && g_mobileState.UseJoystickWithKeyboard()
+		&& !ATUIVirtualKeyboard_IsOnSecondaryDisplay();
+}
+
 void ATUIVirtualKeyboard_GetDisplayInset(bool visible, int placement,
-	float *outBottom, float *outRight)
+	float &top, float &bottom, float &right)
 {
-	if (!visible || ATUIVirtualKeyboard_IsOnSecondaryDisplay()) {
-		s_lastBottomInset = 0;
-		s_lastRightInset = 0;
-		*outBottom = 0;
-		*outRight = 0;
+	top = bottom = right = 0;
+	if (!visible || ATUIVirtualKeyboard_IsOnSecondaryDisplay())
 		return;
-	}
 
 	ImVec2 pos, size;
 	ComputeMobileKeyboardRect(placement, pos, size);
-
 	int winW, winH;
 	GetUIWindowSize(winW, winH);
 
-	int resolved = ResolveAutoPlacement(placement);
-	if (resolved == kOSKPlacement_Right) {
-		s_lastBottomInset = 0;
-		// Inset is distance from right edge of window to left edge of keyboard
-		s_lastRightInset = (float)winW - pos.x;
-	} else {
-		// Inset is distance from bottom edge of window to top edge of keyboard
-		s_lastBottomInset = (float)winH - pos.y;
-		s_lastRightInset = 0;
-	}
-
-	*outBottom = s_lastBottomInset;
-	*outRight = s_lastRightInset;
+	if (CombinedLayout() && winW <= winH) {
+		top = pos.y + size.y - g_menuBarHeight;
+		bottom = winH * (1.0f - g_mobileState.layout.joystickZone.y0);
+	} else if (CombinedLayout() || ResolveAutoPlacement(placement) == kOSKPlacement_Right)
+		right = winW - pos.x;
+	else
+		bottom = winH - pos.y;
 }
 
 // ---------------------------------------------------------------------------
@@ -951,7 +943,19 @@ static void ComputeMobileKeyboardRect(int placement, ImVec2& pos, ImVec2& size) 
 	const float availH = (float)winH - top - insetB;
 	const float fontH = ImGui::GetFontSize();
 
-	if (resolved == kOSKPlacement_Right) {
+	const bool combined = CombinedLayout();
+	if (combined && winW > winH) {
+		// In landscape, split the area left of the fire buttons between
+		// the game (with the usual joystick overlay) and the keyboard.
+		const auto &layout = g_mobileState.layout;
+		float right = std::min(layout.fireZone.x0 * winW, layout.btnFireA.x0);
+		if (layout.fireButtons == 3)
+			right = std::min(right, layout.btnFireC.x0);
+		const float split = std::max(layout.joystickZone.x1 * winW,
+			insetL + (right - insetL) * (s_keyboard5200 ? 0.60f : 0.5f));
+		pos = ImVec2(split, top);
+		size = ImVec2(std::max(1.0f, right - split), availH);
+	} else if (!combined && resolved == kOSKPlacement_Right) {
 		size.x = availW * (s_keyboard5200 ? 0.36f : 0.48f);
 		const float minW = s_keyboard5200 ? std::max(260.0f, fontH * 10.0f)
 			: std::max(420.0f, fontH * 12.0f);
@@ -981,6 +985,12 @@ static void ComputeMobileKeyboardRect(int placement, ImVec2& pos, ImVec2& size) 
 		size.y = std::min(availH * (s_keyboard5200 ? 0.60f : 0.78f), desiredH);
 		pos.x = insetL;
 		pos.y = (float)winH - insetB - size.y;
+		if (combined) {
+			// Leave at least half the area above the stick for the game.
+			const float controlsTop = g_mobileState.layout.joystickZone.y0 * winH;
+			size.y = std::min(desiredH, std::max(1.0f, (controlsTop - top) * 0.5f));
+			pos.y = top;
+		}
 	}
 }
 
@@ -1111,9 +1121,9 @@ static void MobileDrawKey(const MobileKey& key, float width, float height) {
 		dl->AddRect(min, max, IM_COL32(74, 78, 91, 255), rounding, 0, border);
 	ImVec2 ts = ImGui::CalcTextSize(key.label);
 	float labelScale = 1.0f;
-	if (key.keypadTrigger && ts.x > 0 && ts.y > 0) {
+	if ((key.keypadTrigger || CombinedLayout()) && ts.x > 0 && ts.y > 0) {
 		labelScale = std::clamp(std::min((width - 4.0f) / ts.x,
-			(height - 4.0f) / ts.y), 0.5f, 1.5f);
+			(height - 4.0f) / ts.y), 0.5f, key.keypadTrigger ? 1.5f : 1.0f);
 		ts.x *= labelScale;
 		ts.y *= labelScale;
 	}
@@ -1498,7 +1508,9 @@ bool ATUIRenderVirtualKeyboard(ATSimulator &sim, bool visible, int& placement) {
 	MobileKey toolbar[4] = {
 		{placementLabel, nullptr, MobileAction::Placement, 0},
 	};
-	int toolbarCount = 1;
+	// Combined mode fixes placement to keep both thumbs clear. Retain
+	// the user's original setting when they return to keyboard alone.
+	int toolbarCount = CombinedLayout() ? 0 : 1;
 #ifdef __ANDROID__
 	if (!s_keyboard5200)
 		toolbar[toolbarCount++] = {"PHONE", nullptr, MobileAction::NativeText, 0};
