@@ -822,7 +822,8 @@ static bool TouchOverlayAvailable(const ATUIState &uiState) {
 	if (ATNetplayUI_IsActive())
 		return false;
 #endif
-	return !uiState.showVirtualKeyboard && !ATUIIsEmuErrorDialogOpen()
+	return (!uiState.showVirtualKeyboard || ATUIVirtualKeyboard_IsOnSecondaryDisplay())
+		&& !ATUIIsEmuErrorDialogOpen()
 		&& !s_infoModalOpen && !s_confirmActive
 		&& !ATEmotePicker::IsOpen()
 		&& !ATDisplayRecovery::Active() && !ATDisplayAdvisor::Active();
@@ -845,7 +846,7 @@ ATMobileTouchOverlayVisibility ATMobileUI_GetTouchOverlayVisibility(
 		|| !TouchOverlayAvailable(uiState))
 		return {};
 
-	const bool gameplay = state.showTouchControls
+	const bool gameplay = !uiState.showVirtualKeyboard && state.showTouchControls
 		&& (!state.autoHideTouchOverlay
 			|| state.touchOverlayIdleSeconds < kTouchOverlayTimeout);
 	return { gameplay, gameplay && state.topBarEnabled && state.topBarVisible,
@@ -879,6 +880,7 @@ void ATMobileUI_OpenMenu(ATSimulator &sim, ATMobileUIState &mobileState) {
 	s_wasPausedBeforeMenu = sim.IsPaused();
 	s_menuPauseActive = true;
 	sim.Pause();
+	ATUIVirtualKeyboard_ReleaseAll(sim);
 	ATTouchControls_ReleaseAll();
 	mobileState.currentScreen = ATMobileUIScreen::HamburgerMenu;
 }
@@ -1025,14 +1027,10 @@ void ATMobileUI_Render(ATSimulator &sim, ATUIState &uiState,
 		mobileState.currentScreen = ATMobileUIScreen::FirstRunWizard;
 	}
 
-	// The Atari virtual keyboard writes to POKEY/GTIA; it is not an ImGui
-	// text-entry keyboard. Never carry it onto Game Library, Search, Details,
-	// File Browser, Settings, or another Gaming Mode screen where it would
-	// cover UI without entering text. Those screens use SDL/ImGui text input,
-	// which opens the platform keyboard on mobile. The hamburger can still
-	// enable the Atari keyboard: that action closes the menu and returns to
-	// the emulation canvas later in this same frame.
+	// Park the Atari keyboard during a trip through the pause menu or
+	// Settings. A different screen (for example Game Library) ends that trip.
 	if (mobileState.currentScreen != ATMobileUIScreen::None
+		&& !mobileState.IsPauseMenuScreen()
 		&& uiState.showVirtualKeyboard)
 	{
 		ATUIVirtualKeyboard_ReleaseAll(sim);
@@ -1260,11 +1258,14 @@ bool ATMobileUI_HandleEvent(const SDL_Event &ev, ATMobileUIState &mobileState) {
 		const float x = ev.tfinger.x;
 		const float y = ev.tfinger.y;
 		const bool inTopBar = mobileState.layout.topBar.Contains(x, y);
-		const bool inPlayZone = mobileState.showTouchControls && !inTopBar
+		// A separate display leaves room for the Menu button on the game
+		// screen while the keyboard still replaces the gameplay touch pad.
+		const bool gameplayControls = !g_uiState.showVirtualKeyboard && mobileState.showTouchControls;
+		const bool inPlayZone = gameplayControls && !inTopBar
 			&& ATTouchControls_IsGameplayZone(mobileState.layout, x, y);
 		if (fingerDown && (mobileState.autoHideTouchOverlay ? !inPlayZone : inTopBar)) {
 			const bool wakingTopBar = !mobileState.topBarVisible
-				&& ((mobileState.showTouchControls && mobileState.topBarEnabled)
+				&& ((gameplayControls && mobileState.topBarEnabled)
 					|| (mobileState.autoHideTouchOverlay && mobileState.showHamburgerMenu));
 			mobileState.topBarTimer = 0.0f;
 			mobileState.topBarVisible = true;
@@ -1278,7 +1279,7 @@ bool ATMobileUI_HandleEvent(const SDL_Event &ev, ATMobileUIState &mobileState) {
 		}
 
 		const bool consumed = ATTouchControls_HandleEvent(ev, mobileState.layout,
-			mobileState.layoutConfig, mobileState.showTouchControls,
+			mobileState.layoutConfig, gameplayControls,
 			TouchMenuVisible(mobileState));
 		if (consumed && fingerDown)
 			s_gameOwnedFingers.push_back(ev.tfinger.fingerID);

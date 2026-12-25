@@ -764,14 +764,16 @@ static void RenderInputMenu(ATSimulator &sim, ATUIState &state) {
 		state.showVirtualKeyboard = !state.showVirtualKeyboard;
 
 	if (ImGui::BeginMenu("Keyboard Placement")) {
-		if (ImGui::MenuItem("Auto", nullptr, state.oskPlacement == 0))
+		if (ImGui::MenuItem("Auto", nullptr,
+				ATUIVirtualKeyboard_GetEffectivePlacement(state.oskPlacement) == kOSKPlacement_Auto))
 			state.oskPlacement = 0;
 		if (ImGui::MenuItem("Bottom", nullptr, state.oskPlacement == 1))
 			state.oskPlacement = 1;
 		if (ImGui::MenuItem("Right", nullptr, state.oskPlacement == 2))
 			state.oskPlacement = 2;
 #ifdef __ANDROID__
-		if (ImGui::MenuItem("Second Screen", nullptr,
+		if (ATUIVirtualKeyboard_IsSecondaryDisplayAvailable()
+			&& ImGui::MenuItem("Second Screen", nullptr,
 				state.oskPlacement == kOSKPlacement_SecondScreen))
 			state.oskPlacement = kOSKPlacement_SecondScreen;
 #endif

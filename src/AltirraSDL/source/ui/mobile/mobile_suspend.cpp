@@ -440,6 +440,8 @@ bool ATMobileUI_ContinueGame(ATSimulator &sim, ATMobileUIState &mobileState,
 	else
 		sim.Resume();
 	ATSetLastBootMediaPathSDL3(game);
+	if (mobileState.IsPauseMenuScreen())
+		g_uiState.showVirtualKeyboard = false;
 	mobileState.gameLoaded = true;
 	mobileState.currentScreen = ATMobileUIScreen::None;
 	if (startup)

@@ -19,6 +19,8 @@
 #include "inputmanager.h"
 #include "inputmap.h"
 #include "mobile_gamepad.h"
+#include "ui_mobile.h"
+#include "ui_mode.h"
 #include "touch_widgets.h"
 #include <at/ataudio/pokey.h>
 #include "uikeyboard.h"
@@ -96,11 +98,13 @@ static bool s_secondaryDisplayAvailable = false;
 static bool s_presentation5200 = false;
 static bool s_secondaryReset = false;
 static bool s_secondaryClose = false;
+static bool s_secondaryMenu = false;
 
 // Emulator-thread state.
 static bool s_secondaryVisible = false;
 static bool s_secondaryRequested = false;
 static bool s_secondaryRequested5200 = false;
+static bool s_secondaryGamingMode = false;
 static int s_secondaryModifiers = 0;
 struct SecondaryKeyHold {
 	int page;
@@ -109,7 +113,8 @@ struct SecondaryKeyHold {
 };
 static std::vector<SecondaryKeyHold> s_secondaryHeld;
 
-static void SetSecondaryPresentation(bool visible, int modifiers, bool is5200) {
+static void SetSecondaryPresentation(bool visible, int modifiers, bool is5200,
+	bool gamingMode) {
 	auto *env = static_cast<JNIEnv *>(SDL_GetAndroidJNIEnv());
 	if (!env)
 		return;
@@ -118,10 +123,10 @@ static void SetSecondaryPresentation(bool visible, int modifiers, bool is5200) {
 		return;
 	jclass cls = env->GetObjectClass(activity);
 	if (cls) {
-		jmethodID method = env->GetMethodID(cls, "setSecondaryKeyboard", "(ZIZ)V");
+		jmethodID method = env->GetMethodID(cls, "setSecondaryKeyboard", "(ZIZZ)V");
 		if (method)
 			env->CallVoidMethod(activity, method, (jboolean)visible,
-				(jint)modifiers, (jboolean)is5200);
+				(jint)modifiers, (jboolean)is5200, (jboolean)gamingMode);
 		env->DeleteLocalRef(cls);
 	}
 	if (env->ExceptionCheck()) {
@@ -135,11 +140,20 @@ bool ATUIVirtualKeyboard_IsOnSecondaryDisplay() {
 	return s_secondaryVisible;
 }
 
-static bool IsSecondaryDisplayAvailable() {
+bool ATUIVirtualKeyboard_IsSecondaryDisplayAvailable() {
 	std::lock_guard lock(s_secondaryMutex);
 	return s_secondaryDisplayAvailable;
 }
 #endif
+
+int ATUIVirtualKeyboard_GetEffectivePlacement(int placement) {
+#ifdef __ANDROID__
+	if (placement == kOSKPlacement_SecondScreen
+		&& !ATUIVirtualKeyboard_IsSecondaryDisplayAvailable())
+		return kOSKPlacement_Auto;
+#endif
+	return placement;
+}
 
 // ---------------------------------------------------------------------------
 // Texture state
@@ -176,7 +190,7 @@ static uint8_t s_gamepadConsoleSwitches = 0;
 // rather than by ImGui: gamepad events are intercepted before ImGui receives
 // them so that they cannot leak into the running emulation.
 enum class MobileAction : uint8_t {
-	Key, Shift, Control, Page, Placement, NativeText, Close
+	Key, Shift, Control, Page, Placement, NativeText, Menu, Close
 };
 struct MobileKey {
 	const char *label;
@@ -197,6 +211,10 @@ static int s_mobilePressedHit = -1;
 static int s_mobilePressedOSK = -1;
 static int s_mobileFirstConsole = 0;
 static int *s_mobilePlacement = nullptr;
+static SDL_JoystickID s_mobileMenuGamepad = 0;
+static SDL_Scancode s_mobileMenuKeyboard = SDL_SCANCODE_UNKNOWN;
+static bool s_mobileMenuMouse = false;
+extern ATMobileUIState g_mobileState;
 struct MobileTouchHold {
 	SDL_FingerID finger;
 	int oskIndex;
@@ -265,7 +283,7 @@ static ImTextureID EnsureTexture() {
 void ATUIVirtualKeyboard_Shutdown() {
 #ifdef __ANDROID__
 	if (s_secondaryRequested)
-		SetSecondaryPresentation(false, 0, false);
+		SetSecondaryPresentation(false, 0, false, false);
 #endif
 	if (s_sdlTexture) {
 		SDL_DestroyTexture(s_sdlTexture);
@@ -465,6 +483,9 @@ static void ReleaseKey(ATSimulator &sim, int index) {
 }
 
 void ATUIVirtualKeyboard_ReleaseAll(ATSimulator &sim) {
+	s_mobileMenuGamepad = 0;
+	s_mobileMenuKeyboard = SDL_SCANCODE_UNKNOWN;
+	s_mobileMenuMouse = false;
 	if (s_mobilePressedOSK >= kOSKKeyCount)
 		ReleaseKey(sim, s_mobilePressedOSK);
 #ifdef __ANDROID__
@@ -1026,9 +1047,10 @@ static void MobileActivateAction(ATSimulator& sim, int hitIndex) {
 			break;
 		case MobileAction::Placement:
 			if (s_mobilePlacement) {
-				int next = (*s_mobilePlacement + 1) % (kOSKPlacement_Last + 1);
+				int next = (ATUIVirtualKeyboard_GetEffectivePlacement(*s_mobilePlacement) + 1)
+					% (kOSKPlacement_Last + 1);
 #ifdef __ANDROID__
-				if (next == kOSKPlacement_SecondScreen && !IsSecondaryDisplayAvailable())
+				if (next == kOSKPlacement_SecondScreen && !ATUIVirtualKeyboard_IsSecondaryDisplayAvailable())
 					next = kOSKPlacement_Auto;
 #endif
 				*s_mobilePlacement = next;
@@ -1042,6 +1064,9 @@ static void MobileActivateAction(ATSimulator& sim, int hitIndex) {
 			else
 				SDL_StopTextInput(g_pWindow);
 #endif
+			break;
+		case MobileAction::Menu:
+			ATMobileUI_OpenMenu(sim, g_mobileState);
 			break;
 		case MobileAction::Close:
 			s_closeRequested = true;
@@ -1058,7 +1083,7 @@ static ImU32 MobileKeyColor(const MobileKey& key, bool focused, bool pressed) {
 	if (key.action == MobileAction::Placement) return IM_COL32(47, 63, 82, 255);
 	if (key.action == MobileAction::NativeText && s_nativeTextInputActive)
 		return IM_COL32(43, 112, 62, 255);
-	if (key.action == MobileAction::Close) return IM_COL32(65, 67, 76, 255);
+	if (key.action == MobileAction::Close || key.action == MobileAction::Menu) return IM_COL32(65, 67, 76, 255);
 	if (focused) return IM_COL32(62, 72, 88, 255);
 	return IM_COL32(49, 52, 62, 255);
 }
@@ -1096,7 +1121,7 @@ static void MobileDrawKey(const MobileKey& key, float width, float height) {
 		ImVec2(min.x + (width - ts.x) * 0.5f,
 			min.y + (height - ts.y) * 0.5f), IM_COL32_WHITE, key.label);
 	ImGui::PushID(index);
-	ImGui::InvisibleButton("##osk", ImVec2(width, height));
+	ImGui::InvisibleButton(key.label, ImVec2(width, height));
 	ImGui::PopID();
 	s_mobileHits.push_back({min, max, key});
 }
@@ -1313,9 +1338,14 @@ Java_org_altirra_app_SecondaryKeyboard_nativeKey(
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_org_altirra_app_SecondaryKeyboard_nativeClose(JNIEnv *, jclass) {
+Java_org_altirra_app_SecondaryKeyboard_nativeDismiss(JNIEnv *, jclass,
+	jboolean openMenu)
+{
 	std::lock_guard lock(s_secondaryMutex);
-	s_secondaryClose = s_presentationVisible;
+	if (s_presentationVisible) {
+		s_secondaryClose = !openMenu;
+		s_secondaryMenu = openMenu;
+	}
 }
 
 static void ApplySecondaryKeyEvent(ATSimulator &sim,
@@ -1356,38 +1386,46 @@ bool ATUIVirtualKeyboard_UpdateSecondaryDisplay(ATSimulator &sim, bool requested
 	std::vector<SecondaryKeyEvent> events;
 	bool visible;
 	bool close;
+	bool menu;
 	bool reset;
 	{
 		std::lock_guard lock(s_secondaryMutex);
 		visible = requested && s_presentationVisible && s_presentation5200 == s_keyboard5200;
 		close = visible && s_secondaryClose;
+		menu = visible && s_secondaryMenu && ATUIIsGamingMode();
 		reset = s_secondaryReset;
 		s_secondaryClose = false;
+		s_secondaryMenu = false;
 		s_secondaryReset = false;
 		events.swap(s_secondaryEvents);
 	}
 
-	if (reset || visible != s_secondaryVisible || close)
+	if (reset || visible != s_secondaryVisible || close || menu)
 		ATUIVirtualKeyboard_ReleaseAll(sim);
-	s_secondaryVisible = visible && !close;
+	s_secondaryVisible = visible && !close && !menu;
 
 	if (s_secondaryVisible) {
 		for (const auto& event : events)
 			ApplySecondaryKeyEvent(sim, event);
 	}
 
-	requested &= !close;
+	requested &= !close && !menu;
 	const int modifiers = s_secondaryVisible
 		? (IsShiftActive() ? 1 : 0) | (IsControlActive() ? 2 : 0)
 		: 0;
 	const bool request5200 = requested && s_keyboard5200;
+	const bool gamingMode = requested && ATUIIsGamingMode();
 	if (s_secondaryRequested != requested || s_secondaryModifiers != modifiers
-		|| s_secondaryRequested5200 != request5200) {
+		|| s_secondaryRequested5200 != request5200
+		|| s_secondaryGamingMode != gamingMode) {
 		s_secondaryRequested = requested;
 		s_secondaryModifiers = modifiers;
 		s_secondaryRequested5200 = request5200;
-		SetSecondaryPresentation(requested, modifiers, request5200);
+		s_secondaryGamingMode = gamingMode;
+		SetSecondaryPresentation(requested, modifiers, request5200, gamingMode);
 	}
+	if (menu)
+		ATMobileUI_OpenMenu(sim, g_mobileState);
 	return close;
 }
 #endif
@@ -1450,26 +1488,24 @@ bool ATUIRenderVirtualKeyboard(ATSimulator &sim, bool visible, int& placement) {
 		: s_mobilePage == 0 ? "ABC"
 		: s_mobilePage == 1 ? "SYMBOLS" : "ATARI / EDIT";
 	ImGui::TextDisabled("%s", caption);
+	const int effectivePlacement = ATUIVirtualKeyboard_GetEffectivePlacement(placement);
 	const char* placementLabel =
 #ifdef __ANDROID__
-		placement == kOSKPlacement_SecondScreen ? "SECOND SCREEN" :
+		effectivePlacement == kOSKPlacement_SecondScreen ? "SECOND SCREEN" :
 #endif
-		placement == kOSKPlacement_Auto ? "AUTO"
-		: placement == kOSKPlacement_Bottom ? "BOTTOM" : "RIGHT";
-	MobileKey toolbar[] = {
+		effectivePlacement == kOSKPlacement_Auto ? "AUTO"
+		: effectivePlacement == kOSKPlacement_Bottom ? "BOTTOM" : "RIGHT";
+	MobileKey toolbar[4] = {
 		{placementLabel, nullptr, MobileAction::Placement, 0},
-		{"CLOSE", nullptr, MobileAction::Close, 0},
-#ifdef __ANDROID__
-		{"PHONE", nullptr, MobileAction::NativeText, 0},
-#endif
 	};
-	int toolbarCount = 2;
+	int toolbarCount = 1;
 #ifdef __ANDROID__
-	if (!s_keyboard5200) {
-		std::swap(toolbar[1], toolbar[2]);
-		++toolbarCount;
-	}
+	if (!s_keyboard5200)
+		toolbar[toolbarCount++] = {"PHONE", nullptr, MobileAction::NativeText, 0};
 #endif
+	if (ATUIIsGamingMode())
+		toolbar[toolbarCount++] = {"MENU", nullptr, MobileAction::Menu, 0};
+	toolbar[toolbarCount++] = {"CLOSE", nullptr, MobileAction::Close, 0};
 	MobileDrawRow(toolbar, nullptr, toolbarCount, width, toolbarH, gap);
 
 	s_mobileFirstConsole = (int)s_mobileHits.size();
@@ -1495,11 +1531,23 @@ bool ATUIRenderVirtualKeyboard(ATSimulator &sim, bool visible, int& placement) {
 				continue;
 			if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
 				s_mobileFocus = i;
-				if (hit.key.action == MobileAction::Key) MobilePressKey(sim, i);
-				else MobileActivateAction(sim, i);
+				if (hit.key.action == MobileAction::Menu)
+					s_mobileMenuMouse = true;
+				else if (hit.key.action == MobileAction::Key)
+					MobilePressKey(sim, i);
+				else
+					MobileActivateAction(sim, i);
+			}
+			if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)
+				&& s_mobileMenuMouse && hit.key.action == MobileAction::Menu) {
+				MobileActivateAction(sim, i);
+				break;
 			}
 		}
-		if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) MobileReleaseKey(sim);
+		if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+			s_mobileMenuMouse = false;
+			MobileReleaseKey(sim);
+		}
 	}
 
 	ImGui::End();
@@ -1798,6 +1846,11 @@ static bool MobileMoveFocus(int dir) {
 		s_mobileFocus = 0;
 		return true;
 	}
+	if (dir < 2 && s_mobileFocus < s_mobileFirstConsole) {
+		s_mobileFocus = std::clamp(s_mobileFocus + (dir == 0 ? -1 : 1),
+			0, s_mobileFirstConsole - 1);
+		return true;
+	}
 	const MobileHit& from = s_mobileHits[s_mobileFocus];
 	const float fx = (from.min.x + from.max.x) * 0.5f;
 	const float fy = (from.min.y + from.max.y) * 0.5f;
@@ -1836,8 +1889,14 @@ bool ATUIVirtualKeyboard_HandleEvent(const SDL_Event &ev, ATSimulator &sim, bool
 			case SDLK_RETURN:
 			case SDLK_KP_ENTER:
 				if (!ev.key.repeat && s_mobileFocus >= 0
-					&& s_mobileFocus < (int)s_mobileHits.size())
-					MobileActivateAction(sim, s_mobileFocus);
+					&& s_mobileFocus < (int)s_mobileHits.size()) {
+					if (s_mobileHits[s_mobileFocus].key.action == MobileAction::Menu) {
+						if (s_mobileMenuKeyboard == SDL_SCANCODE_UNKNOWN)
+							s_mobileMenuKeyboard = ev.key.scancode;
+					} else {
+						MobileActivateAction(sim, s_mobileFocus);
+					}
+				}
 				return true;
 			case SDLK_PAGEUP:
 				if (!s_keyboard5200 && !ev.key.repeat) {
@@ -1862,6 +1921,11 @@ bool ATUIVirtualKeyboard_HandleEvent(const SDL_Event &ev, ATSimulator &sim, bool
 		switch (ev.key.key) {
 			case SDLK_RETURN:
 			case SDLK_KP_ENTER:
+				if (s_mobileMenuKeyboard != SDL_SCANCODE_UNKNOWN
+					&& s_mobileMenuKeyboard == ev.key.scancode) {
+					ATMobileUI_OpenMenu(sim, g_mobileState);
+					return true;
+				}
 				MobileReleaseKey(sim);
 				return true;
 			case SDLK_LEFT:
@@ -1884,8 +1948,14 @@ bool ATUIVirtualKeyboard_HandleEvent(const SDL_Event &ev, ATSimulator &sim, bool
 			case SDL_GAMEPAD_BUTTON_DPAD_UP:    return MobileMoveFocus(2);
 			case SDL_GAMEPAD_BUTTON_DPAD_DOWN:  return MobileMoveFocus(3);
 			case SDL_GAMEPAD_BUTTON_SOUTH:
-				if (s_mobileFocus >= 0 && s_mobileFocus < (int)s_mobileHits.size())
-					MobileActivateAction(sim, s_mobileFocus);
+				if (s_mobileFocus >= 0 && s_mobileFocus < (int)s_mobileHits.size()) {
+					if (s_mobileHits[s_mobileFocus].key.action == MobileAction::Menu) {
+						if (!s_mobileMenuGamepad)
+							s_mobileMenuGamepad = ev.gbutton.which;
+					} else {
+						MobileActivateAction(sim, s_mobileFocus);
+					}
+				}
 				return true;
 			case SDL_GAMEPAD_BUTTON_WEST:
 				if (!s_keyboard5200) {
@@ -1911,6 +1981,10 @@ bool ATUIVirtualKeyboard_HandleEvent(const SDL_Event &ev, ATSimulator &sim, bool
 	if (ev.type == SDL_EVENT_GAMEPAD_BUTTON_UP) {
 		switch (ev.gbutton.button) {
 			case SDL_GAMEPAD_BUTTON_SOUTH:
+				if (s_mobileMenuGamepad && s_mobileMenuGamepad == ev.gbutton.which) {
+					ATMobileUI_OpenMenu(sim, g_mobileState);
+					return true;
+				}
 				MobileReleaseKey(sim);
 				return true;
 			case SDL_GAMEPAD_BUTTON_WEST:
@@ -1966,7 +2040,9 @@ bool ATUIVirtualKeyboard_HandleEvent(const SDL_Event &ev, ATSimulator &sim, bool
 		if (hit >= 0) {
 			s_mobileFocus = hit;
 			const MobileKey& key = s_mobileHits[hit].key;
-			if (key.action == MobileAction::Key) {
+			if (key.action == MobileAction::Menu) {
+				s_mobileTouchHolds.push_back({ev.tfinger.fingerID, -1, hit, s_mobilePage});
+			} else if (key.action == MobileAction::Key) {
 				const int osk = GetMobileKeyIndex(key);
 				if (osk >= 0) {
 					MobileApplyForcedModifiers(sim, key.forcedModifiers);
@@ -1989,7 +2065,16 @@ bool ATUIVirtualKeyboard_HandleEvent(const SDL_Event &ev, ATSimulator &sim, bool
 				continue;
 			if (it->oskIndex >= 0)
 				ReleaseKey(sim, it->oskIndex);
+			const bool menuHeld = it->oskIndex < 0;
+			const int heldHit = it->hitIndex;
 			s_mobileTouchHolds.erase(it);
+			if (menuHeld && ev.type == SDL_EVENT_FINGER_UP) {
+				int winW, winH;
+				GetUIWindowSize(winW, winH);
+				const int hit = MobileHitTest(ev.tfinger.x * winW, ev.tfinger.y * winH);
+				if (hit >= 0 && hit == heldHit && s_mobileHits[hit].key.action == MobileAction::Menu)
+					MobileActivateAction(sim, hit);
+			}
 			return true;
 		}
 	}

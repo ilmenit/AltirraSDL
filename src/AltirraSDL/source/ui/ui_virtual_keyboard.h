@@ -39,9 +39,12 @@ void ATUISet5200Key(ATSimulator& sim, uint32_t trigger, bool down,
 bool ATUIVirtualKeyboard_UpdateSecondaryDisplay(ATSimulator &sim,
 	bool requested);
 bool ATUIVirtualKeyboard_IsOnSecondaryDisplay();
+bool ATUIVirtualKeyboard_IsSecondaryDisplayAvailable();
 #else
 inline bool ATUIVirtualKeyboard_IsOnSecondaryDisplay() { return false; }
 #endif
+
+int ATUIVirtualKeyboard_GetEffectivePlacement(int placement);
 
 // Main render function — call from ATUIRenderFrame().
 // Returns true if the keyboard requested to be closed (close button pressed).

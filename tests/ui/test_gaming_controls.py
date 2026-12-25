@@ -604,6 +604,67 @@ def test_controller_sticks_match_navigation_and_scrolling(emu):
     emu.send(f"virtual_controller detach {controller}")
 
 
+@pytest.mark.parametrize("use_controller", [False, True])
+def test_keyboard_menu_parks_keyboard_through_settings(emu, use_controller):
+    emu.send("set_window_size 1280 900")
+    emu.send("mobile_hamburger")
+    window = "##VirtualKeyboardMobile"
+
+    def click(window, label):
+        wait_for(emu, lambda: emu.find_item(window, label))
+        assert emu.click(window, label)["ok"]
+
+    click("##MobileMenu", "Keyboard: OFF")
+    wait_for(emu, lambda: emu.find_item(window, "MENU"))
+    emu.pause()
+    if use_controller:
+        pad = emu.send("virtual_controller attach gamepad")["index"]
+        other_pad = emu.send("virtual_controller attach gamepad")["index"]
+
+        def button(code, down, controller=pad):
+            emu.send(f"virtual_controller button {controller} {code} {int(down)}")
+            emu.wait_frames(3)
+
+        emu.wait_frames(4)
+        for direction in (11, 14):  # Up to the toolbar, then right to Menu.
+            button(direction, True)
+            button(direction, False)
+        button(0, True)
+        button(0, True, other_pad)
+        button(0, False, other_pad)
+        assert not pane(emu, "##MobileMenu")
+        button(0, False)
+    else:
+        menu = emu.find_item(window, "MENU")
+        x = (menu["x"] + menu["w"] * .5) / 1280
+        y = (menu["y"] + menu["h"] * .5) / 900
+
+        def touch(action):
+            emu.send(f"physical_touch {action} 5 {x} {y}")
+            emu.wait_frames(3)
+
+        touch("down")
+        assert not pane(emu, "##MobileMenu")
+        touch("cancel")
+        assert not pane(emu, "##MobileMenu")
+        touch("down")
+        touch("up")
+
+    wait_for(emu, lambda: emu.find_item("##MobileMenu", "Keyboard: ON"))
+    assert not pane(emu, window)
+    click("##MobileMenu", "Settings")
+    wait_for(emu, lambda: pane(emu, "##MobileSettings"))
+    assert not pane(emu, window)
+    click("##MobileSettings", "<")
+    click("##MobileMenu", "Resume")
+    wait_for(emu, lambda: emu.find_item(window, "MENU"))
+    assert emu.get_sim_state()["paused"]
+
+    # Explicit Close still dismisses the keyboard.
+    click(window, "CLOSE")
+    wait_for(emu, lambda: not pane(emu, window))
+
+
 def test_touch_overlay_reveals_by_zone_and_ignores_hidden_buttons(emu):
     emu.send("mobile_hamburger")
     emu.send("mobile_screen none")

@@ -1024,6 +1024,9 @@ void ATUIPollDeferredActions() {
 							ATMobileUI_ShowInfoModal("Could not update recovery",
 								"The previous startup checkpoint could not be retired.");
 						extern ATMobileUIState g_mobileState;
+						extern ATUIState g_uiState;
+						if (g_mobileState.IsPauseMenuScreen())
+							g_uiState.showVirtualKeyboard = false;
 						g_mobileState.gameLoaded = true;
 						g_mobileState.currentScreen = ATMobileUIScreen::None;
 					}
@@ -3094,7 +3097,9 @@ void ATUIRenderFrame(ATSimulator &sim, VDVideoDisplaySDL3 &display,
 		ATUIVirtualKeyboard_ReleaseAll(sim);
 		state.showVirtualKeyboard = false;
 	}
-	if (ATUIRenderVirtualKeyboard(sim, state.showVirtualKeyboard, state.oskPlacement)) {
+	const bool keyboardVisible = state.showVirtualKeyboard
+		&& (!ATUIIsGamingMode() || g_mobileState.currentScreen == ATMobileUIScreen::None);
+	if (ATUIRenderVirtualKeyboard(sim, keyboardVisible, state.oskPlacement)) {
 		ATUIVirtualKeyboard_ReleaseAll(sim);
 		state.showVirtualKeyboard = false;
 	}

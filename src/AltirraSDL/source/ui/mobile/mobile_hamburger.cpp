@@ -380,12 +380,14 @@ void RenderHamburgerMenu(ATSimulator &sim, ATUIState &uiState,
 		if (ATTouchButton("Online — Browse", btnSize,
 		                  ATTouchButtonStyle::Accent, ICON_MD_PUBLIC)) {
 			ATNetplayUI_OpenBrowser();
+			uiState.showVirtualKeyboard = false;
 			ATMobileUI_CloseMenu(sim, mobileState);
 		}
 		ImGui::Spacing();
 		if (ATTouchButton("Online — Host Games", btnSize,
 				ATTouchButtonStyle::Neutral, ICON_MD_GROUP_ADD)) {
 			ATNetplayUI_OpenMyHostedGames();
+			uiState.showVirtualKeyboard = false;
 			ATMobileUI_CloseMenu(sim, mobileState);
 		}
 		ImGui::Spacing();
@@ -397,6 +399,7 @@ void RenderHamburgerMenu(ATSimulator &sim, ATUIState &uiState,
 
 		if (ATTouchButton("Switch to Desktop Mode", btnSize,
 				ATTouchButtonStyle::Neutral, ICON_MD_DESKTOP_WINDOWS)) {
+			uiState.showVirtualKeyboard = false;
 			ATUISetMode(ATUIMode::Desktop);
 			ATUISaveMode();
 			ATMobileUI_CloseMenu(sim, mobileState);

@@ -814,15 +814,14 @@ void RenderSettings(ATSimulator &sim, ATUIState &uiState,
 		ATTouchSection("Controls");
 
 #ifdef __ANDROID__
-		bool secondScreen = uiState.oskPlacement == kOSKPlacement_SecondScreen;
-		if (ATTouchToggle("Keyboard on Second Screen", &secondScreen)) {
-			uiState.oskPlacement = secondScreen
-				? kOSKPlacement_SecondScreen : kOSKPlacement_Auto;
-			ATPersistMobileEdit();
+		if (ATUIVirtualKeyboard_IsSecondaryDisplayAvailable()) {
+			bool secondScreen = uiState.oskPlacement == kOSKPlacement_SecondScreen;
+			if (ATTouchToggle("Keyboard on Second Screen", &secondScreen)) {
+				uiState.oskPlacement = secondScreen
+					? kOSKPlacement_SecondScreen : kOSKPlacement_Auto;
+				ATPersistMobileEdit();
+			}
 		}
-		if (secondScreen)
-			ATTouchMutedText("Open the Atari keyboard from the game menu. "
-				"It uses the game screen if Android cannot use a second display.");
 #endif
 
 		// Show on-screen touch controls (joystick, fire, console keys)

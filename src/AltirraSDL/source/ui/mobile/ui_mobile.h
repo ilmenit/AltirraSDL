@@ -29,6 +29,11 @@ enum class ATMobileUIScreen {
 struct ATMobileUIState {
 	ATMobileUIScreen currentScreen = ATMobileUIScreen::None;
 
+	bool IsPauseMenuScreen() const {
+		return currentScreen == ATMobileUIScreen::HamburgerMenu
+			|| currentScreen == ATMobileUIScreen::Settings;
+	}
+
 	// Touch layout
 	ATTouchLayout layout;
 	ATTouchLayoutConfig layoutConfig;

@@ -736,7 +736,8 @@ static void HandleEvents() {
 						// The 5200 poll owns its deltas in both UI modes.
 						bool releaseJoystick = !keyboardIs5200;
 #ifdef __ANDROID__
-						releaseJoystick &= g_uiState.oskPlacement != kOSKPlacement_SecondScreen;
+						releaseJoystick &= ATUIVirtualKeyboard_GetEffectivePlacement(
+								g_uiState.oskPlacement) != kOSKPlacement_SecondScreen;
 #endif
 						if (releaseJoystick) {
 							if (ATInputManager *im = g_sim.GetInputManager())
@@ -1365,8 +1366,9 @@ static SDL_FRect ComputeDisplayRect() {
 	{
 		float kbdBottom = 0, kbdRight = 0;
 		ATUIVirtualKeyboard_GetDisplayInset(
-			g_uiState.showVirtualKeyboard, g_uiState.oskPlacement,
-			&kbdBottom, &kbdRight);
+			g_uiState.showVirtualKeyboard && (!ATUIIsGamingMode()
+				|| g_mobileState.currentScreen == ATMobileUIScreen::None),
+			g_uiState.oskPlacement, &kbdBottom, &kbdRight);
 		viewportW -= kbdRight;
 		viewportH -= kbdBottom;
 	}
