@@ -104,6 +104,10 @@ def test_basic_overlap_is_a_real_three_way_decision(media, tmp_path, decision):
 
 @pytest.mark.parametrize("accept", [False, True])
 def test_kernel_mismatch_cancel_and_continue_use_the_validated_bytes(media, tmp_path, accept):
+    # Accept resumes execution. Keep the guest in a JMP loop so a cold
+    # boot cannot clear the marker between confirmation and observation.
+    media.send("debugger_console e 2000 4C 00 20")
+    media.send("debugger_console r pc 2000")
     media.send("debugger_console e 4000 5A")
     path = tmp_path / "mismatch.atstate2"
     media.send("save_state " + str(path))
@@ -161,6 +165,12 @@ def test_profile_cancel_restores_configuration_runtime_and_dirty_media(media, tm
     media.send("run_command View.ToggleAutoHidePointer")
     original = profiles(media)
     original_ids = profile_ids(media)
+    media.send("hold_keys")
+    media.send("physical_key down F2")
+    media.wait_frames(2)
+    media.send("physical_key up F2")
+    media.wait_frames(2)
+    assert media.get_sim_state()["pendingHeldSwitches"] == 1
     media.send("debugger_console e 4000 77")
     disk = dirty_disk(media)
     image = program(tmp_path / "profile-overlap.xex", 0xA000)
@@ -181,6 +191,8 @@ def test_profile_cancel_restores_configuration_runtime_and_dirty_media(media, tm
     assert restored["diskObject"] == disk["diskObject"]
     assert restored["diskDirty"] and restored["diskByte"] == 113
     assert media.get_sim_state()["paused"]
+    assert media.get_sim_state()["holdKeys"]
+    assert media.get_sim_state()["pendingHeldSwitches"] == 1
     assert profile_ids(media) == original_ids
     # The abandoned target must retain its original settings rather than
     # receiving a save of the transaction's temporary configuration.
@@ -250,7 +262,9 @@ def test_hardware_switch_cancel_restores_5200_session(media, tmp_path):
     media.send("physical_key up F2")
     media.wait_frames(2)
     before = media.get_sim_state()
-    assert before["holdKeys"] and before["pendingHeldSwitches"] == 1
+    # F2 drives Start on the 5200 keypad. It must not also latch the
+    # computer's console switch. The XL rollback test covers that latch.
+    assert before["holdKeys"] and before["pendingHeldSwitches"] == 0
     media.send("debugger_console e 1000 5D")
     disk = dirty_disk(media)
     image = program(tmp_path / "computer-overlap.xex", 0xA000)
@@ -262,7 +276,7 @@ def test_hardware_switch_cancel_restores_5200_session(media, tmp_path):
     media.wait_frames(3)
     assert media.get_sim_state()["hardwareMode"] == before["hardwareMode"]
     assert media.get_sim_state()["holdKeys"]
-    assert media.get_sim_state()["pendingHeldSwitches"] == 1
+    assert media.get_sim_state()["pendingHeldSwitches"] == 0
     assert profiles(media)["current"] == original and not profiles(media)["temporary"]
     assert media.get_sim_state()["paused"]
     assert media.send("get_speed")["percent"] == pytest.approx(155)

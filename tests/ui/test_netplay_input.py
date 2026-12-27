@@ -345,6 +345,14 @@ def test_5200_keypad_and_selected_controller_restore(emu):
         control.pause()
         # Shared digital joystick routing must never replace 5200 controls.
         assert emu.send("netplay_input begin shared")["controllerLayout"] == 0
+        # F2 is 5200 keypad Start (index 0x0C), independent of the
+        # computer console-switch latch. SetKeyState mirrors each pair.
+        emu.send("physical_key down F2")
+        emu.wait_frames(3)
+        assert emu.send("netplay_input poll")["keyHeldMask"] == (3 << 24) | (3 << 56)
+        emu.send("physical_key up F2")
+        emu.wait_frames(3)
+        assert emu.send("netplay_input poll")["keyHeldMask"] == 0
         # The keypad-0 matrix follows AT5200ControllerController::SetKeyState:
         # key index 2 sets doubled slots 4/5 and their +0x20 counterparts.
         keypad0 = (1 << 4) | (1 << 5) | (1 << 36) | (1 << 37)
