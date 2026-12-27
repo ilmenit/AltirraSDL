@@ -162,3 +162,32 @@ def test_viewport_failure_status_recovers_after_resize(renderer, tmp_path):
     renderer.wait_frames(5)
     result = renderer.send("custom_effect")
     assert result["error"] == "" and result["active"] == str(package)
+
+
+def test_light_pen_tracks_crt_shader_and_bypass(renderer):
+    import math
+
+    renderer.send("pointer_overlay setup Mouse -> Light Pen (CX-70/CX-75)")
+    renderer.send("run_command Input.ToggleAutoCaptureMouse")
+    renderer.resume()
+    renderer.wait_frames(8)
+    state = renderer.send("pointer_overlay query")
+    x, y, w, h = state["displayRect"]
+    left, top, sw, sh = state["scan"]
+    px, py = int(x + .22 * w), int(y + .32 * h)
+    u, v = (px + .5 - x) / w - .5, (py + .5 - y) / h - .5
+    # Default ATArtifactingParams and the inverse UV transform in both
+    # shaders_screenfx.inl and sdlgpu_screenfx.frag.hlsl.
+    rx = math.sin(math.radians(35) / 2)
+    ry = rx * .9 / (w / h)
+    scale = 2 / math.sqrt(1 - min(rx, ry) ** 2)
+    d = scale ** 2 / 4 - (u * rx * scale) ** 2 - (v * ry * scale) ** 2
+    for mode, divisor in (("basic", math.sqrt(d)), ("none", 1)):
+        renderer.send(f"screen_effects {mode}")
+        renderer.wait_frames(5)
+        renderer.send(f"physical_mouse move {px} {py}")
+        renderer.wait_frames(3)
+        beam = renderer.send("pointer_overlay query")["position"]
+        expected = (left + (.5 + u / divisor) * sw - .5,
+                    top + (.5 + v / divisor) * sh - .5)
+        assert beam == pytest.approx(expected, abs=.003)

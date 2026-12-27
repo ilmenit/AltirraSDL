@@ -1,10 +1,12 @@
 // AltirraSDL cursor policy and emulated tablet/light-pen pointer overlays.
 #include <stdafx.h>
 #include <algorithm>
+#include <vd2/VDDisplay/internal/screenfx.h>
 #include <SDL3/SDL.h>
 #include <imgui.h>
 #include "input_pointer_sdl3.h"
 #include "inputmanager.h"
+#include "inputdefs.h"
 #include "simulator.h"
 #include "gtia.h"
 #include "uiaccessors.h"
@@ -15,10 +17,43 @@
 extern ATSimulator g_sim;
 
 namespace {
+float s_remainderX = 0, s_remainderY = 0;
+constexpr uint32 kMouseButtons[] = {
+	0, kATInputCode_MouseLMB, kATInputCode_MouseMMB, kATInputCode_MouseRMB,
+	kATInputCode_MouseX1B, kATInputCode_MouseX2B
+};
+static_assert(SDL_BUTTON_LEFT == 1 && SDL_BUTTON_MIDDLE == 2
+	&& SDL_BUTTON_RIGHT == 3 && SDL_BUTTON_X1 == 4 && SDL_BUTTON_X2 == 5);
+
 bool HasMousePopup() {
 	return ATUIIsConfirmDialogActive() || ImGui::IsPopupOpen(nullptr,
 		ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
 }
+}
+
+uint32_t ATInputSDL3_MouseButtonCode(int button) {
+	return (unsigned)button < std::size(kMouseButtons) ? kMouseButtons[button] : 0;
+}
+
+void ATInputSDL3_RelativeMotion(ATInputManager& im, float x, float y) {
+	// SDL delivers subpixel deltas. Preserve slow motion on high-DPI mice.
+	s_remainderX += x;
+	s_remainderY += y;
+	const int dx = (int)s_remainderX, dy = (int)s_remainderY;
+	s_remainderX -= dx;
+	s_remainderY -= dy;
+	if (dx || dy)
+		im.OnMouseMove(0, dx, dy);
+}
+
+void ATInputSDL3_ReleaseMouseInputs() {
+	s_remainderX = s_remainderY = 0;
+	if (auto *im = g_sim.GetInputManager()) {
+		for (uint32 code : kMouseButtons)
+			if (code)
+				im->OnButtonUp(0, code);
+		im->SetMouseVirtualStickPos(0, 0);
+	}
 }
 
 bool ATInputSDL3_GetDisplayRect(float& x, float& y, float& w, float& h) {
@@ -141,8 +176,13 @@ void ATInputSDL3_UpdatePointer(SDL_Window *window) {
 				py = (pointer.mPos.y * 0.5f + 0.5f) * (dh - 1);
 			} else if (pointer.mCoordSpace == ATInputPointerCoordinateSpace::Beam
 				&& scan.width() > 0 && scan.height() > 0) {
-				px = (pointer.mPos.x - scan.left) * dw / scan.width();
-				py = (pointer.mPos.y - scan.top) * dh / scan.height();
+				vdfloat2 pt {(pointer.mPos.x - scan.left) / scan.width(),
+					(pointer.mPos.y - scan.top) / scan.height()};
+				VDDisplayDistortionMapping mapping;
+				if (ATInputSDL3_GetBeamDistortion(mapping) && !mapping.MapImageToScreen(pt))
+					continue;
+				px = pt.x * dw;
+				py = pt.y * dh;
 			} else
 				continue;
 			const ImVec2 p(lo.x + px, lo.y + py);

@@ -199,3 +199,72 @@ def test_debugger_tablet_overlay_uses_embedded_image_bounds(emu, tmp_path):
     assert len(added) > 100
     assert all(x - 1 <= px < x + width + 1 and y - 1 <= py < y + height + 1
                for px, py in added), (rect, min(added), max(added))
+
+
+def pointer_mouse(emu, action, x, y, args=""):
+    emu.send(f"physical_mouse {action} {x} {y} {args}")
+    emu.wait_frames(3)
+    return emu.send("pointer_overlay query")
+
+
+def test_capture_toggle_mapped_middle_button_and_release(emu):
+    emu.send("pointer_overlay setup")
+    emu.resume()
+    emu.wait_frames(6)
+    state = emu.send("pointer_overlay query")
+    x, y, w, h = state["displayRect"]
+    cx, cy = x + w / 2, y + h / 2
+    assert state["autoCapture"]
+    assert not pointer_mouse(emu, "down", cx, cy, 2)["pressed"]
+    pointer_mouse(emu, "up", cx, cy, 2)
+    first = pointer_mouse(emu, "down", cx, cy, 1)
+    assert first["captured"] and not first["pressed"]
+    pointer_mouse(emu, "up", cx, cy, 1)
+    held = pointer_mouse(emu, "down", cx, cy, 2)
+    assert held["captured"] and held["pressed"]
+    emu.send("run_command Input.CaptureMouse")
+    released = emu.send("pointer_overlay query")
+    assert not released["captured"] and not released["pressed"]
+    pointer_mouse(emu, "up", cx, cy, 2)
+    emu.send("run_command Input.ToggleAutoCaptureMouse")
+    assert pointer_mouse(emu, "down", cx, cy, 1)["pressed"]
+    emu.send("physical_focus lost")
+    emu.wait_frames(2)
+    assert not emu.send("pointer_overlay query")["pressed"]
+
+
+@pytest.mark.parametrize("device", ["Light Pen (CX-70/CX-75)", "Light Gun (XG-1)"])
+def test_beam_pointer_targets_pixel_centers_and_ignores_borders(emu, device):
+    emu.send(f"pointer_overlay setup Mouse -> {device}")
+    emu.send("run_command Input.ToggleAutoCaptureMouse")
+    emu.resume()
+    emu.wait_frames(8)
+    state = emu.send("pointer_overlay query")
+    x, y, w, h = state["displayRect"]
+    left, top, sw, sh = state["scan"]
+    px, py = int(x + .4 * w), int(y + .6 * h)
+    expected = (left + (px - x + .5) * sw / w - .5,
+                top + (py - y + .5) * sh / h - .5)
+    pointed = pointer_mouse(emu, "move", px, py)
+    assert pointed["position"] == pytest.approx(expected, abs=.003)
+    outside = pointer_mouse(emu, "move", x - 1, py)
+    assert outside["position"] == pointed["position"]
+
+
+def test_paddle_accumulates_subpixel_motion_and_releases_capture(emu):
+    emu.send("pointer_overlay setup Mouse -> Paddle A (port 1)")
+    emu.resume()
+    emu.wait_frames(6)
+    emu.send("netplay_input begin")
+    try:
+        emu.send("run_command Input.CaptureMouse")
+        assert emu.send("pointer_overlay query")["captured"]
+        pointer_mouse(emu, "move", 300, 240, "3 0")
+        before = emu.send("netplay_input poll")["capturedPot0"]
+        for _ in range(4):
+            pointer_mouse(emu, "move", 300, 240, "0.25 0")
+        after = emu.send("netplay_input poll")["capturedPot0"]
+        assert before != after
+        assert not pointer_mouse(emu, "down", 300, 240, 2)["captured"]
+    finally:
+        emu.send("netplay_input end")

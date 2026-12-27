@@ -227,8 +227,16 @@ static void CmdTogglePause() {
 	else g_sim.Pause();
 }
 
+static bool IsMouseMapped() {
+	auto *im = g_sim.GetInputManager();
+	return im && im->IsMouseMapped();
+}
+
 static void CmdCaptureMouse() {
-	ATUICaptureMouse();
+	if (ATUIIsMouseCaptured())
+		ATUIReleaseMouse();
+	else
+		ATUICaptureMouse();
 }
 
 static void CmdToggleFullScreen() {
@@ -1277,7 +1285,11 @@ static const ATUICommand kSDL3Commands[] = {
 	{ "View.NextGTIAVisMode",          CmdNextGTIAVisMode,      nullptr, nullptr, nullptr },
 	{ "System.TogglePause",            CmdTogglePause,          IsNetplayNotLockstepping, [] { return ToChecked(g_sim.IsPaused()); }, nullptr },
 	{ "Netplay.OpenEmotePicker",       CmdOpenEmotePicker,      nullptr, nullptr, nullptr },
-	{ "Input.CaptureMouse",            CmdCaptureMouse,         nullptr, nullptr, nullptr },
+	{ "Input.CaptureMouse", CmdCaptureMouse, IsMouseMapped,
+		[] { return ToChecked(ATUIIsMouseCaptured()); }, nullptr },
+	{ "Input.ToggleAutoCaptureMouse",
+		[] { ATUISetMouseAutoCapture(!ATUIGetMouseAutoCapture()); },
+		IsMouseMapped, [] { return ToChecked(ATUIGetMouseAutoCapture()); }, nullptr },
 	{ "View.ToggleFullScreen",         CmdToggleFullScreen,     nullptr, [] { return ToChecked(IsFullscreen()); }, nullptr },
 	{ "System.ToggleSlowMotion",       CmdToggleSlowMotion,     IsNetplaySessionNotEngaged, [] { return ToChecked(ATUIGetSlowMotion()); }, nullptr },
 	{ "Audio.ToggleChannel1",          CmdToggleChannel1,       nullptr, nullptr, nullptr },

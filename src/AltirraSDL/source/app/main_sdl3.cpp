@@ -71,6 +71,7 @@ extern "C" bool ATWasmBrokerIsActive();
 #include "../os/macos_autorelease_pool.h"
 #include <imgui.h>
 #include "display_sdl3_impl.h"
+#include <vd2/VDDisplay/internal/screenfx.h>
 #include "display_backend.h"
 #include "display_recovery.h"
 #include "display_advisor.h"
@@ -398,6 +399,22 @@ bool ATGetMainDisplayRect(float& x, float& y, float& w, float& h) {
 // ATUIRenderMainMenu() runs.  In fullscreen the menu is hidden and this is 0.
 float g_menuBarHeight = 0.0f;
 
+bool ATInputSDL3_GetBeamDistortion(VDDisplayDistortionMapping& mapping) {
+	if (ATUIDebuggerIsOpen() || !g_pBackend || !g_pBackend->SupportsScreenFX()
+		|| !g_pDisplay || !g_pDisplay->HasScreenFX()
+		|| g_displayRect.w <= 0 || g_displayRect.h <= 0
+		|| !ATDisplayAdvisor::EffectiveEffects(
+			g_uiState.screenEffectsMode != ATUIState::kSFXMode_None))
+		return false;
+
+	const auto& fx = g_pDisplay->GetLastScreenFX();
+	if (fx.mDistortionX <= 0)
+		return false;
+	mapping.Init(fx.mDistortionX, fx.mDistortionYRatio,
+		g_displayRect.w / g_displayRect.h);
+	return true;
+}
+
 // Update all mouse position inputs (pad, beam, virtual stick) from pixel coords.
 // Matches Windows ATUIVideoDisplayWindow::UpdateMousePosition().
 // Mouse coordinates are remapped relative to the display destination rectangle
@@ -409,44 +426,38 @@ static void UpdateMousePosition(ATInputManager *im, float mx, float my) {
 		|| dw < 1.0f || dh < 1.0f)
 		return;
 
-	const float relX = std::clamp((mx - dx) / dw, 0.0f, 1.0f);
-	const float relY = std::clamp((my - dy) / dh, 0.0f, 1.0f);
+	// The first and last pixel of the pad represent its full travel. Keep
+	// this inverse consistent with the normalized overlay in UpdatePointer.
+	const float x = mx - dx, y = my - dy;
+	const float sx = dw - 1, sy = dh - 1;
+	auto normalize = [](float pos, float span) {
+		return span > 0 ? std::clamp(pos / span, 0.0f, 1.0f) * 2 - 1 : 0.0f;
+	};
+	const float nx = normalize(x, sx), ny = normalize(y, sy);
+	im->SetMousePadPos(VDRoundToInt(nx * 65536), VDRoundToInt(ny * 65536));
 
-	// Pad position: map display area to [-0x10000, +0x10000]
-	int padX = (int)(relX * 131072.0f - 0x10000);
-	int padY = (int)(relY * 131072.0f - 0x10000);
-	im->SetMousePadPos(padX, padY);
-
-	// Beam position: map relative position to ANTIC beam coordinates.
-	{
-		ATGTIAEmulator& gtia = g_sim.GetGTIA();
-		const vdrect32 scanArea(gtia.GetFrameScanArea());
-
-		float hcyc = (float)scanArea.left
-			+ (relX * (float)scanArea.width()) - 0.5f;
-		float vcyc = (float)scanArea.top
-			+ (relY * (float)scanArea.height()) - 0.5f;
-
-		im->SetMouseBeamPos(
-			(int)((hcyc - 128.0f) * (65536.0f / 94.0f)),
-			(int)((vcyc - 128.0f) * (65536.0f / 188.0f)));
+	// Native MapPixelToBeamPosition samples pixel centers and ignores
+	// letterbox motion instead of dragging the pen to the nearest edge.
+	if (x >= 0 && y >= 0 && x < dw && y < dh) {
+		vdfloat2 pt {(x + 0.5f) / dw, (y + 0.5f) / dh};
+		VDDisplayDistortionMapping mapping;
+		if (!ATInputSDL3_GetBeamDistortion(mapping) || mapping.MapScreenToImage(pt)) {
+			const vdrect32 scan = g_sim.GetGTIA().GetFrameScanArea();
+			const float h = scan.left + pt.x * scan.width() - 0.5f;
+			const float v = scan.top + pt.y * scan.height() - 0.5f;
+			im->SetMouseBeamPos(
+				VDRoundToInt((h - 128) * (65536.0f / 94)),
+				VDRoundToInt((v - 128) * (65536.0f / 188)));
+		}
 	}
 
-	// Virtual stick: normalized [-1, +1] relative to display rect center.
-	{
-		float normX = relX * 2.0f - 1.0f;
-		float normY = relY * 2.0f - 1.0f;
-
-		// Apply aspect ratio correction based on display rect proportions.
-		if (dw > dh)
-			normX *= dw / dh;
-		else if (dh > dw)
-			normY *= dh / dw;
-
-		im->SetMouseVirtualStickPos(
-			(int)(normX * 131072.0f),
-			(int)(normY * 131072.0f));
-	}
+	// Virtual stick movement occupies the central half of the inscribed square.
+	const float span = std::min(sx, sy);
+	if (span > 0)
+		im->SetMouseVirtualStickPos(VDRoundToInt(nx * (sx / span) * 131072),
+			VDRoundToInt(ny * (sy / span) * 131072));
+	else
+		im->SetMouseVirtualStickPos(0, 0);
 }
 
 // Persist every piece of mutable state that lives only in memory:
@@ -512,13 +523,6 @@ static void ReleaseEmulatorInputsForUI() {
 	// AppKit may consume the release of a held warp accelerator. Preserve
 	// sticky turbo, but always release the temporary key-held pulse.
 	ATUISetTurboPulse(false);
-	if (auto *im = g_sim.GetInputManager()) {
-		im->OnButtonUp(0, kATInputCode_MouseLMB);
-		im->OnButtonUp(0, kATInputCode_MouseMMB);
-		im->OnButtonUp(0, kATInputCode_MouseRMB);
-		im->OnButtonUp(0, kATInputCode_MouseX1B);
-		im->OnButtonUp(0, kATInputCode_MouseX2B);
-	}
 	ATUIReleaseMouse();
 	ATTouchControls_ReleaseAll();
 	ATMobileGamepad_ReleaseAll(g_sim);
@@ -583,22 +587,8 @@ static void HandleEvents() {
 
 	// Release mouse capture when ImGui wants the mouse (menu/dialog open)
 	bool imguiMouseCapture = !ATInputSDL3_CanRouteMouseToDisplay();
-	if (imguiMouseCapture && !g_prevImGuiMouseCapture) {
+	if (imguiMouseCapture && !g_prevImGuiMouseCapture)
 		ATUIReleaseMouse();
-		if (auto *im = g_sim.GetInputManager()) {
-			// The image can lose mouse ownership without losing SDL focus
-			// (another debugger pane, menu, or dialog). Release every source
-			// whose physical button-up may now be consumed by that UI.
-			// Keep the normal input-manager path: netplay redirects these
-			// releases to its local capture port, then applies them in sync.
-			im->OnButtonUp(0, kATInputCode_MouseLMB);
-			im->OnButtonUp(0, kATInputCode_MouseMMB);
-			im->OnButtonUp(0, kATInputCode_MouseRMB);
-			im->OnButtonUp(0, kATInputCode_MouseX1B);
-			im->OnButtonUp(0, kATInputCode_MouseX2B);
-			im->SetMouseVirtualStickPos(0, 0);
-		}
-	}
 	g_prevImGuiMouseCapture = imguiMouseCapture;
 
 	SDL_Event ev;
@@ -933,7 +923,7 @@ static void HandleEvents() {
 						UpdateMousePosition(im, ev.motion.x, ev.motion.y);
 					} else {
 						// Relative mode: forward deltas for paddle/trackball
-						im->OnMouseMove(0, (int)ev.motion.xrel, (int)ev.motion.yrel);
+						ATInputSDL3_RelativeMotion(*im, ev.motion.xrel, ev.motion.yrel);
 					}
 				}
 			}
@@ -956,50 +946,39 @@ static void HandleEvents() {
 				break;
 			}
 			if (ATInputSDL3_CanRouteMouseToDisplay()) {
-				// Middle-click releases mouse capture when MMB isn't mapped
-				// as an input (matches Windows behavior).
-				if (ev.button.button == SDL_BUTTON_MIDDLE &&
-					ATUIIsMouseCaptured()) {
-					ATInputManager *im = g_sim.GetInputManager();
-					if (!im || !im->IsInputMapped(0, kATInputCode_MouseMMB))
+				auto *im = g_sim.GetInputManager();
+				if (!im || !im->IsMouseMapped() || (SDL_GetModState() & SDL_KMOD_ALT))
+					break;
+
+				if (im->HasNonBeamPointer()) {
+					float x, y, w, h;
+					if (!ATInputSDL3_GetDisplayRect(x, y, w, h)
+						|| ev.button.x < x || ev.button.x >= x + w
+						|| ev.button.y < y || ev.button.y >= y + h)
+						break;
+				}
+
+				// An unmapped middle button releases capture even while
+				// paused. A mapped one is a normal controller button.
+				if (ev.button.button == SDL_BUTTON_MIDDLE
+					&& !im->IsInputMapped(0, kATInputCode_MouseMMB)) {
+					if (ATUIIsMouseCaptured())
 						ATUIReleaseMouse();
 					break;
 				}
 
-				// Auto-capture: on left click, capture the mouse if auto-capture
-				// is enabled and mouse is mapped.  The click is consumed (not
-				// forwarded to input manager) — matches Windows behavior.
-				// When the mouse is NOT mapped as an Atari input, fall through
-				// so the click reaches the text-selection handler in the UI
-				// render path.
-				{
-					ATInputManager *imCap = g_sim.GetInputManager();
-					if (ev.button.button == SDL_BUTTON_LEFT &&
-						ATUIGetMouseAutoCapture() &&
-						!ATUIIsMouseCaptured() &&
-						imCap && imCap->IsMouseMapped()) {
+				if (!g_sim.IsRunning())
+					break;
+				if (!ATUIIsMouseCaptured() && ATUIGetMouseAutoCapture()) {
+					if (ev.button.button == SDL_BUTTON_LEFT)
 						ATUICaptureMouse();
-						break;
-					}
+					break;
 				}
 
-				// Forward button to input manager when captured or absolute mode
-				ATInputManager *im = g_sim.GetInputManager();
-				if (im && (ATUIIsMouseCaptured() || im->IsMouseAbsoluteMode())) {
-					// In absolute mode, update position before the button press
-					// (matches Windows OnMouseDown which calls UpdateMousePosition)
+				if (ATUIIsMouseCaptured() || im->IsMouseAbsoluteMode()) {
 					if (im->IsMouseAbsoluteMode())
 						UpdateMousePosition(im, ev.button.x, ev.button.y);
-
-					uint32 code = 0;
-					switch (ev.button.button) {
-						case SDL_BUTTON_LEFT:   code = kATInputCode_MouseLMB; break;
-						case SDL_BUTTON_MIDDLE: code = kATInputCode_MouseMMB; break;
-						case SDL_BUTTON_RIGHT:  code = kATInputCode_MouseRMB; break;
-						case SDL_BUTTON_X1:     code = kATInputCode_MouseX1B; break;
-						case SDL_BUTTON_X2:     code = kATInputCode_MouseX2B; break;
-					}
-					if (code)
+					if (const uint32 code = ATInputSDL3_MouseButtonCode(ev.button.button))
 						im->OnButtonDown(0, code);
 				}
 			}
@@ -1012,20 +991,11 @@ static void HandleEvents() {
 				g_panZoomZooming = false;
 				break;
 			}
-			if (ATInputSDL3_CanRouteMouseToDisplay()) {
-				ATInputManager *im = g_sim.GetInputManager();
-				if (im && (ATUIIsMouseCaptured() || im->IsMouseAbsoluteMode())) {
-					uint32 code = 0;
-					switch (ev.button.button) {
-						case SDL_BUTTON_LEFT:   code = kATInputCode_MouseLMB; break;
-						case SDL_BUTTON_MIDDLE: code = kATInputCode_MouseMMB; break;
-						case SDL_BUTTON_RIGHT:  code = kATInputCode_MouseRMB; break;
-						case SDL_BUTTON_X1:     code = kATInputCode_MouseX1B; break;
-						case SDL_BUTTON_X2:     code = kATInputCode_MouseX2B; break;
-					}
-					if (code)
-						im->OnButtonUp(0, code);
-				}
+			// A menu or another pane can take ownership between down and
+			// up, even within a single SDL event batch.
+			if (auto *im = g_sim.GetInputManager()) {
+				if (const uint32 code = ATInputSDL3_MouseButtonCode(ev.button.button))
+					im->OnButtonUp(0, code);
 			}
 			break;
 
@@ -1349,13 +1319,11 @@ static void HandleEvents() {
 		case SDL_EVENT_WINDOW_FOCUS_LOST:
 			ATSDLAccessibilityFocusLost();
 			g_winActive = false;
-			// Match Windows uivideodisplaywindow.cpp:1699 (OnKillFocus) —
-			// restrict input mapping BEFORE releasing keys, so that any
-			// release-time bookkeeping sees the same restricted state
-			// the Windows path uses.
+			// Absolute neutral events (virtual stick and touch axes) must
+			// reach the controller before restricted mode filters them.
+			ReleaseEmulatorInputsForUI();
 			if (ATInputManager *im = g_sim.GetInputManager())
 				im->SetRestrictedMode(true);
-			ReleaseEmulatorInputsForUI();
 			break;
 
 		default:

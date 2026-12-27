@@ -40,6 +40,7 @@
 
 #if !defined(ALTIRRA_LIBRETRO) && !defined(ALTIRRA_BRIDGE_HEADLESS)
 #include "input_selection.h"
+#include "input_pointer_sdl3.h"
 #endif
 
 extern ATSimulator g_sim;
@@ -466,19 +467,21 @@ void ATUICaptureMouse() {
 	if (!im || !im->IsMouseMapped() || !g_sim.IsRunning())
 		return;
 
-	s_mouseCaptured = true;
-
 	if (im->IsMouseAbsoluteMode()) {
 		// Absolute mode (light pen): confine cursor to window
-		SDL_SetWindowMouseGrab(s_pMouseCaptureWindow, true);
+		s_mouseCaptured = SDL_SetWindowMouseGrab(s_pMouseCaptureWindow, true);
 	} else {
 		// Relative mode (paddle/mouse): hide cursor and use relative motion
-		SDL_SetWindowRelativeMouseMode(s_pMouseCaptureWindow, true);
+		s_mouseCaptured = SDL_SetWindowRelativeMouseMode(s_pMouseCaptureWindow, true);
 	}
 }
 
 void ATUIReleaseMouse() {
 	s_mouseCaptured = false;
+#if !defined(ALTIRRA_LIBRETRO) && !defined(ALTIRRA_BRIDGE_HEADLESS)
+	// Includes manual releases via F12, right Alt and the middle button.
+	ATInputSDL3_ReleaseMouseInputs();
+#endif
 	if (!s_pMouseCaptureWindow)
 		return;
 

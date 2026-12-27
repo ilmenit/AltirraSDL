@@ -2487,11 +2487,27 @@ static std::string DispatchCommand(std::string cmd, ATSimulator &sim, ATUIState 
 				vdrefptr<ATInputMap> map;
 				if (im->GetInputMapByIndex(i, ~map)) im->ActivateInputMap(map, false);
 			}
-			vdrefptr<ATInputMap> map(new ATInputMap);
-			map->SetName(L"Pointer overlay regression tablet");
-			const uint32 controller = map->AddController(kATInputControllerType_PowerPad, 0);
-			map->AddMapping(kATInputCode_MousePadX, controller, kATInputTrigger_Axis0);
-			map->AddMapping(kATInputCode_MousePadY, controller, kATInputTrigger_Axis0 + 1);
+			const auto preset = RestOfLine(cmd);
+			vdrefptr<ATInputMap> map;
+			if (preset.empty()) {
+				map = new ATInputMap;
+				map->SetName(L"Pointer overlay regression tablet");
+				const uint32 controller = map->AddController(kATInputControllerType_PowerPad, 0);
+				map->AddMapping(kATInputCode_MousePadX, controller, kATInputTrigger_Axis0);
+				map->AddMapping(kATInputCode_MousePadY, controller, kATInputTrigger_Axis0 + 1);
+				map->AddMapping(kATInputCode_MouseLMB, controller, kATInputTrigger_Button0);
+				map->AddMapping(kATInputCode_MouseMMB, controller, kATInputTrigger_Button0);
+			} else {
+				for (uint32 i = 0; i < im->GetPresetInputMapCount(); ++i) {
+					vdrefptr<ATInputMap> candidate;
+					if (im->GetPresetInputMapByIndex(i, ~candidate)
+						&& preset == VDTextWToU8(candidate->GetName(), -1).c_str()) {
+						map = candidate;
+						break;
+					}
+				}
+				if (!map) return JsonError("unknown pointer preset");
+			}
 			im->AddInputMap(map);
 			im->ActivateInputMap(map, true);
 			im->SetMousePadPos(0, 0);
@@ -2508,7 +2524,15 @@ static std::string DispatchCommand(std::string cmd, ATSimulator &sim, ATUIState 
 		im->GetPointers(pointers);
 		float x = 0, y = 0, w = 0, h = 0;
 		ATInputSDL3_GetDisplayRect(x, y, w, h);
+		const vdrect32 scan = sim.GetGTIA().GetFrameScanArea();
 		return "{\"ok\":true,\"pointers\":" + std::to_string(pointers.size())
+			+ ",\"captured\":" + (ATUIIsMouseCaptured() ? "true" : "false")
+			+ ",\"autoCapture\":" + (ATUIGetMouseAutoCapture() ? "true" : "false")
+			+ ",\"pressed\":" + (!pointers.empty() && pointers[0].mbPressed ? "true" : "false")
+			+ ",\"position\":[" + std::to_string(pointers.empty() ? 0 : pointers[0].mPos.x)
+			+ "," + std::to_string(pointers.empty() ? 0 : pointers[0].mPos.y) + "]"
+			+ ",\"scan\":[" + std::to_string(scan.left) + "," + std::to_string(scan.top)
+			+ "," + std::to_string(scan.width()) + "," + std::to_string(scan.height()) + "]"
 			+ ",\"nonBeam\":" + (im->HasNonBeamPointer() ? "true" : "false")
 			+ ",\"cursorVisible\":" + (SDL_CursorVisible() ? "true" : "false")
 			+ ",\"mouseGrab\":" + ((g_pWindow && SDL_GetWindowMouseGrab(g_pWindow)) ? "true" : "false")
@@ -2635,6 +2659,29 @@ static std::string DispatchCommand(std::string cmd, ATSimulator &sim, ATUIState 
 		event.key.key = SDL_GetKeyFromScancode(sc, g_physicalTestMods, false);
 		event.key.mod = g_physicalTestMods;
 		event.key.down = down;
+		return SDL_PushEvent(&event) ? JsonOk() : JsonError(SDL_GetError());
+	}
+	if (verb == "physical_mouse") {
+		const auto action = NextToken(cmd);
+		const auto x = NextToken(cmd), y = NextToken(cmd);
+		if (x.empty() || y.empty() || !g_pWindow)
+			return JsonError("usage: physical_mouse <move|down|up> <x> <y> [button|dx dy]");
+		SDL_Event event {};
+		if (action == "move") {
+			event.type = SDL_EVENT_MOUSE_MOTION;
+			event.motion.windowID = SDL_GetWindowID(g_pWindow);
+			event.motion.x = std::strtof(x.c_str(), nullptr);
+			event.motion.y = std::strtof(y.c_str(), nullptr);
+			event.motion.xrel = std::strtof(NextToken(cmd).c_str(), nullptr);
+			event.motion.yrel = std::strtof(NextToken(cmd).c_str(), nullptr);
+		} else if (action == "down" || action == "up") {
+			event.type = action == "down" ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+			event.button.windowID = SDL_GetWindowID(g_pWindow);
+			event.button.x = std::strtof(x.c_str(), nullptr);
+			event.button.y = std::strtof(y.c_str(), nullptr);
+			event.button.button = (Uint8)atoi(NextToken(cmd).c_str());
+			event.button.down = action == "down";
+		} else return JsonError("invalid physical_mouse action");
 		return SDL_PushEvent(&event) ? JsonOk() : JsonError(SDL_GetError());
 	}
 	if (verb == "physical_touch") {
@@ -3812,6 +3859,7 @@ static std::string DispatchCommand(std::string cmd, ATSimulator &sim, ATUIState 
 			"\"input_maps\","
 			"\"input_map_add_binding <map index> <controller index> <source code> <target code>\","
 			"\"physical_key <down|up> <SDL scancode name>\","
+			"\"physical_mouse <move|down|up> <x> <y> [button|dx dy]\","
 			"\"physical_touch <down|move|up|cancel> <finger> <x> <y> [ui]\","
 			"\"app_lifecycle <background|foreground>\","
 			"\"suspend_state <save|restore|clear|path>\","
