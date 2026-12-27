@@ -53,6 +53,8 @@ constexpr int kKeypadInputBase = 0x3000;
 constexpr uint32_t kFirstKeypadTrigger = kATInputTrigger_5200_0;
 constexpr uint32_t kKeypadKeyCount =
 	kATInputTrigger_5200_Reset - kFirstKeypadTrigger + 1;
+constexpr int kStickX = kKeypadInputBase + 2 * kKeypadKeyCount;
+constexpr int kStickY = kStickX + 1;
 std::array<unsigned, kKeypadKeyCount> s_keypadHolds {};
 bool s_keyboard5200 = false;
 
@@ -66,7 +68,14 @@ void ATUIVirtualKeyboard_Init5200(ATInputManager& input) {
 		keypad->AddMapping(kKeypadInputBase + key, port, trigger);
 		keypad->AddMapping(kKeypadInputBase + kKeypadKeyCount + key, port, trigger);
 	}
+	keypad->AddMapping(kStickX, port, kATInputTrigger_Axis0);
+	keypad->AddMapping(kStickY, port, kATInputTrigger_Axis0 + 1);
 	input.SetVirtualInputMap(keypad);
+}
+
+void ATUISet5200Stick(ATInputManager& input, int x, int y) {
+	input.OnAxisInput(0, kStickX, x, x);
+	input.OnAxisInput(0, kStickY, y, y);
 }
 
 void ATUISet5200Key(ATSimulator& sim, uint32_t trigger, bool down,

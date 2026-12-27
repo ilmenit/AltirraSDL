@@ -62,6 +62,8 @@ static bool s_joyActive = false;
 static float s_joyBaseX = 0, s_joyBaseY = 0;  // Touch-down position (pixels)
 static float s_joyCurX = 0, s_joyCurY = 0;    // Current position (pixels)
 static uint8 s_joyDirMask = 0;                // Active directions (bit 0=L,1=R,2=U,3=D)
+static int s_touchX = 0, s_touchY = 0;
+static bool s_touch5200Active = false;
 static uint8 s_effectiveJoyDirMask = 0;
 static bool s_effectiveJoyUses5200Codes = false;
 
@@ -201,9 +203,44 @@ static void ApplyDirectionMask(uint8 newMask, uint8 oldMask, bool is5200) {
 	}
 }
 
-static void UpdateEffectiveJoystick() {
-	const uint8 newMask = (s_joyDirMask | s_extJoyDirMask) & 0x0F;
+// Scale the travel outside the radial dead zone to Altirra's ±1.0
+// fixed-point axis range. D-pad wedges snap each axis to full travel.
+static void SetTouchAxes(float dx, float dy, const ATTouchLayout& layout,
+	bool isDPad)
+{
+	constexpr int full = 65536;
+	if (isDPad) {
+		s_touchX = (s_joyDirMask & 1) ? -full : (s_joyDirMask & 2) ? full : 0;
+		s_touchY = (s_joyDirMask & 4) ? -full : (s_joyDirMask & 8) ? full : 0;
+		return;
+	}
+
+	const float length = sqrtf(dx * dx + dy * dy);
+	const float range = layout.joyMaxRadius - layout.joyDeadZone;
+	if (length <= layout.joyDeadZone || range <= 0) {
+		s_touchX = s_touchY = 0;
+		return;
+	}
+
+	const float scale = full * std::min(1.0f,
+		(length - layout.joyDeadZone) / range) / length;
+	s_touchX = (int)lroundf(dx * scale);
+	s_touchY = (int)lroundf(dy * scale);
+}
+
+static void UpdateEffectiveJoystick(bool touchMoved = false) {
 	const bool is5200 = Is5200();
+	// The stock 5200 POV bindings are relative. Keep them for embedders,
+	// but give the touchscreen its own absolute axes. Send neutral once
+	// on release so idle overlay ticks never overwrite physical input.
+	const uint8 newMask = (is5200 ? 0 : s_joyDirMask) | s_extJoyDirMask;
+	const bool touch5200 = is5200 && s_joyActive;
+	if (s_pInputManager && (touch5200 != s_touch5200Active
+		|| (touch5200 && touchMoved))) {
+		ATUISet5200Stick(*s_pInputManager, touch5200 ? s_touchX : 0,
+			touch5200 ? s_touchY : 0);
+	}
+	s_touch5200Active = touch5200;
 	const bool hardwareChanged = is5200 != s_effectiveJoyUses5200Codes;
 	// A secondary contact must never cross between a POT line and
 	// the 5200 trigger when changing machines.
@@ -621,7 +658,8 @@ bool ATTouchControls_HandleEvent(const SDL_Event &ev, const ATTouchLayout &layou
 			else if (style == ATTouchJoystickStyle::DPad8)
 				newMask = ComputeDirectionMask(dx, dy, layout.joyDeadZone);
 			s_joyDirMask = newMask;
-			UpdateEffectiveJoystick();
+			SetTouchAxes(dx, dy, layout, isDPad);
+			UpdateEffectiveJoystick(true);
 			HapticPulse(5);
 			return true;
 		}
@@ -669,11 +707,13 @@ bool ATTouchControls_HandleEvent(const SDL_Event &ev, const ATTouchLayout &layou
 			else
 				newMask = ComputeDirectionMask(dx, dy, layout.joyDeadZone);
 
-			if (newMask != s_joyDirMask) {
-				s_joyDirMask = newMask;
-				UpdateEffectiveJoystick();
+			const bool changed = newMask != s_joyDirMask;
+			s_joyDirMask = newMask;
+			SetTouchAxes(dx, dy, layout, isDPad);
+			if (changed || Is5200())
+				UpdateEffectiveJoystick(true);
+			if (changed)
 				HapticPulse(3);
-			}
 			return true;
 		}
 

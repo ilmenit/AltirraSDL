@@ -35,9 +35,11 @@ def emu(request, monkeypatch, tmp_path):
     }))
     idle_pref = ('"AutoHideTouchOverlay" = 0\n'
                  if getattr(request, "param", None) is False else "")
+    style = {"dpad8": 1, "dpad4": 2}.get(getattr(request, "param", None), 0)
     (profile / "settings.ini").write_text(
         '[User\\AltirraSDL]\n"ShownSetupWizard" = 1\n'
         '[User\\AltirraSDL\\Mobile]\n"FirstRunComplete" = 1\n'
+        f'"JoystickStyle" = {style}\n'
         f'"ShowTouchControls" = 1\n{idle_pref}'
         f'"FileBrowserDir" = "{games.as_posix()}"\n'
         '"AutoRestoreOnStart" = 1\n'
@@ -278,6 +280,7 @@ def test_library_cache_loads_tagged_filename(request, monkeypatch, tmp_path, cac
     profile.mkdir()
     game = tmp_path / "Tagged Game (PAL, v2).xex"
     game.write_bytes(b"\xff\xff\x00\x20\x02\x20\x4c\x00\x20")
+    style = {"dpad8": 1, "dpad4": 2}.get(getattr(request, "param", None), 0)
     (profile / "settings.ini").write_text(
         '[User\\AltirraSDL]\n"ShownSetupWizard" = 1\n'
         '[User\\AltirraSDL\\Mobile]\n"FirstRunComplete" = 1\n'
@@ -663,6 +666,83 @@ def test_keyboard_menu_parks_keyboard_through_settings(emu, use_controller):
     # Explicit Close still dismisses the keyboard.
     click(window, "CLOSE")
     wait_for(emu, lambda: not pane(emu, window))
+
+
+@pytest.mark.parametrize("emu", ["analog", "dpad8", "dpad4"], indirect=True)
+def test_5200_touch_axes(emu, request):
+    style = request.node.callspec.params["emu"]
+    emu.send("run_command System.HardwareMode5200")
+    emu.send("mobile_hamburger")
+    emu.send("mobile_screen none")
+    emu.wait_frames(6)
+    # Redirect port 1 to the capture proxy to read actual controller output
+    # without a cartridge, BIOS or a running POKEY scan.
+    emu.send("netplay_input begin")
+
+    def axes():
+        state = emu.send("netplay_input poll")
+        return tuple(state[f"capturedPot{i}"] >> 16 for i in range(2))
+
+    def touch(action, x, y):
+        emu.send(f"physical_touch {action} 1 {x/1280} {y/720}")
+        emu.wait_frames(6)
+        return axes()
+
+    # The 5200 controller intentionally jitters large steps by one count.
+    center = pytest.approx((114, 114), abs=1)
+    try:
+        if style == "analog":
+            assert touch("down", 150, 500) == center
+            assert touch("move", 155, 500) == center
+            near, y = touch("move", 180, 500)
+            far, _ = touch("move", 205, 500)
+            assert 114 < near < far < 227 and y == 114
+            assert touch("move", 300, 500) == pytest.approx((227, 114), abs=1)
+            x, y = touch("move", 50, 400)
+            assert 30 < x < 40 and 30 < y < 40
+            assert touch("move", 150, 500) == center
+            touch("move", 150, 600)
+            assert touch("up", 150, 600) == center
+        else:
+            # At 1x scale the fixed pad is centered on (80, 640).
+            expected = (227, 1 if style == "dpad8" else 114)
+            assert touch("down", 140, 595) == pytest.approx(expected, abs=1)
+            assert touch("up", 140, 595) == center
+        touch("down", 240, 640)
+        assert touch("move", 340, 640)[0] >= 226
+        assert touch("cancel", 340, 640) == center
+        touch("down", 120, 640)
+        touch("move", 240, 640)
+        emu.send("physical_focus lost")
+        emu.wait_frames(6)
+        assert axes() == center
+    finally:
+        emu.send("netplay_input end")
+
+
+def test_5200_gamepad_retains_relative_mapping_after_touch(emu):
+    pad = emu.send("virtual_controller attach gamepad")["index"]
+    emu.send("run_command System.HardwareMode5200")
+    emu.send("mobile_hamburger")
+    emu.send("mobile_screen none")
+    emu.resume()
+    emu.wait_frames(6)
+    emu.send("netplay_input begin")
+    try:
+        for action, x in (("down", .15), ("move", .04), ("up", .04)):
+            emu.send(f"physical_touch {action} 1 {x} .8")
+            emu.wait_frames(3)
+        # SDL gamepad D-pad right uses the stock relative 5200 mapping.
+        emu.send(f"virtual_controller button {pad} 14 1")
+        emu.wait_frames(18)
+        emu.send(f"virtual_controller button {pad} 14 0")
+        emu.wait_frames(10)
+        state = emu.send("netplay_input poll")
+        assert state["capturedPot0"] >> 16 > 115
+        assert state["capturedPot1"] >> 16 == 114
+    finally:
+        emu.send("netplay_input end")
+        emu.send(f"virtual_controller detach {pad}")
 
 
 def test_touch_overlay_reveals_by_zone_and_ignores_hidden_buttons(emu):

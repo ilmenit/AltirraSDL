@@ -25,6 +25,8 @@ enum ATOSKPlacement {
 };
 
 void ATUIVirtualKeyboard_Init5200(ATInputManager& input);
+// Absolute touch axes share the virtual keypad’s port 1 controller.
+void ATUISet5200Stick(ATInputManager& input, int x, int y);
 void ATUIVirtualKeyboard_UpdateHardwareMode(ATSimulator& sim);
 void ATUIVirtualKeyboard_Shutdown();
 

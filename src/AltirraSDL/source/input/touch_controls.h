@@ -59,13 +59,10 @@ void ATTouchControls_SetHapticEnabled(bool enabled);
 // bypassing the on-screen touch stick.
 //   dirMask: bit0 = left, bit1 = right, bit2 = up, bit3 = down
 //   trigger: fire A held
-// State persists until the next call; pass (0, false) to centre the
-// stick and release fire.  Only edges are forwarded to ATInputManager,
-// using the same unit-0 game-controller codes as the touch stick and
-// physical gamepads (stick directions in computer mode, POV directions
-// in 5200 mode, and JoyButton0), so the default input map routes it with
-// no extra binding. Independent of the touch-stick state;
-// ATTouchControls_ReleaseAll() clears it too.
+// Pass (0, false) to release directions and fire. These use the unit-0
+// gamepad bindings (stick directions on computers, POV on the 5200,
+// JoyButton0 for fire). The 5200 touchscreen uses separate absolute axes.
+// ATTouchControls_ReleaseAll() clears both sources.
 void ATTouchControls_SetExternalJoystick(uint8 dirMask, bool trigger);
 
 // Show/hide the console or 5200 keypad keys and fast-forward independently

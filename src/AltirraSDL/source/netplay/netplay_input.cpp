@@ -431,6 +431,12 @@ void ReleaseLocalInputs() {
 	g_keyboard.Reset();
 	g_localConsoleMask = 0;
 	g_capturePort.Reset();
+	// AT5200ControllerController::SetPot only publishes changed axes.
+	// An already centered axis must stay neutral across focus loss.
+	if (g_sim.GetHardwareMode() == kATHardwareMode_5200) {
+		g_capturePort.SetPotPosition(false, 114);
+		g_capturePort.SetPotPosition(true, 114);
+	}
 }
 
 void OnLocalShiftCtrlState(bool shift, bool ctrl) {
