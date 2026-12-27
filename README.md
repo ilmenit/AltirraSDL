@@ -76,6 +76,24 @@ depends on the platform and build options.
   defaults to on. Disable it for IDE launches to close immediately;
   unsaved changes are discarded without asking.
 
+### Hardware and disk support
+
+- **File → Attach Disk → Swap Disks** exchanges the images in drives 1
+  and 2, including from the native macOS menu bar.
+- **PokeyMax** provides mono, stereo or quad POKEY, PSG, SID, a
+  Covox-compatible DAC and sample DMA. Audio monitors can display
+  each POKEY separately.
+- **Antonia 2 MULDIV block** adds hardware multiply and divide registers
+  to a 65C816 configuration. Only the arithmetic block is emulated.
+- **Memory and video expansions** include RAM-Cart, SiDiCar, Mosaic 64K
+  Select and the Austin Franklin AF80 display board. Configure System →
+  Memory also lets you control the BASIC/Self Test latch during banking.
+  MaxFlash8 switches banks on writes so that RapidusOS and SpartaDOS X
+  can probe cartridge registers without changing the active bank.
+- **Peripheral support** includes the Custom Device VM, CS8900A Ethernet
+  and MidiMate MIDI output on Linux, macOS and Windows. Custom devices
+  can also open network connections on Windows, including to FujiNet-PC.
+
 ### Nightly updates
 
 AltirraSDL checks GitHub Nightly at startup. Choose **Ask always** (the
@@ -102,6 +120,8 @@ reloading. Builds managed by another installer can open the
 - **OpenGL 3.3 fallback** retains the complete built-in effects pipeline
   when SDL_GPU initialization or shader support is unavailable. A basic
   `SDL_Renderer` backend remains the final compatibility fallback.
+- **HDR output** is available with SDL_GPU on supported systems. Emulation
+  speed is adjustable from 1% to 800%.
 - **GPU-side screen effects** — scanlines, bloom, distortion, dot mask,
   and bicubic filtering run through native SDL_GPU shaders or the OpenGL
   fallback rather than CPU post-processing.
@@ -147,6 +167,10 @@ toggled on desktop.
   with three size presets, three stick styles (analog / 8-way / 4-way
   d-pad), haptic feedback on Android, and layouts that respect
   status-bar / nav-bar / notch safe-area insets.
+- **5200 touch controls** use proportional movement in Analog mode.
+  Drag farther to push the stick farther. Lifting your thumb centers
+  both axes in all three styles. Physical controllers keep their configured
+  mappings, and XL/XE joysticks remain digital.
 - In **Settings → Controls**, turn on **Keep Joystick with Keyboard** to
   steer and fire while pressing Atari keys. In portrait, the keyboard sits
   above the game and the joystick stays below. In landscape, the keyboard
@@ -197,6 +221,13 @@ toggled on desktop.
   no equivalent browser — it relies on the OS file manager. Games can
   also be assigned reusable launch profiles, including shared profiles
   for multiple titles; temporary game sessions protect saved settings.
+- **URL imports** download individual games and ZIP/ZIP64 collections
+  in the background. The library indexes games inside archives without
+  unpacking the collection.
+- **Continue or Start fresh** when launching a game, or choose **Ask**
+  as the default. Gaming Mode shows checkpoint previews, save times and
+  total play time. On Android you can pin a home-screen shortcut for
+  either launch action.
 
 ### FujiNet: internet software, network games and BBS
 
@@ -290,6 +321,13 @@ emulator without going through the UI. This is a fork-only feature.
   keyboard), boot / load commands, screenshot capture, and frame
   synchronisation, symbol loading, disassembly, breakpoints,
   watchpoints, profiling, save states, and execution history.
+- **65C816 debugging** includes banked memory access, native registers,
+  execution history and program banks in profiler output. Use `KEYRAW`
+  for Atari key codes and `VBXE_READ` / `VBXE_WRITE` for VBXE memory.
+- **Audio tools** can inspect the second stereo chip with `POKEY 2`,
+  trace register writes within a frame with `POKEY_TRACE`, and step by
+  cycle or scanline. The full SDL application also supports recording
+  mixed audio to WAV with `AUDIO_RECORD`.
 - **Three first-party client SDKs** ship alongside: Python
   (stdlib-only), C (libc + Winsock on Windows),
   and Free Pascal. See the SDK documentation for each client’s API.
@@ -298,10 +336,11 @@ emulator without going through the UI. This is a fork-only feature.
   disassembly, variable cross-referencing, PC sampling, DLI chain
   tracking, memory diffing, and a MADS-source exporter that can
   round-trip a running XEX back to reassemblable 6502 source.
-- **Standalone `AltirraBridgeServer`** target provides the same protocol
-  without the ImGui frontend. It uses private, deterministic settings
-  by default; `--settings=user` reads a private copy of the user’s
-  settings without writing them back. Build it with
+- **Standalone `AltirraBridgeServer`** target runs the protocol
+  without the ImGui frontend or audio writer. It uses private,
+  deterministic settings by default. With `--settings=user` it reads
+  a private copy of the user’s settings without writing them back.
+  Build it with
   `-DALTIRRA_BRIDGE_SERVER=ON`; the GUI bridge is enabled by default
   and activated with `--bridge`.
 
@@ -316,7 +355,8 @@ and [command reference](src/AltirraSDL/AltirraBridge/docs/COMMANDS.md).
   platforms, or a named pipe at `\\.\pipe\altirra-test-<pid>` on Windows.
   A small text protocol (`ping`,
   `click <window> <label>`, `boot_image`, `wait_frames`,
-  `screenshot`, `query_state`, etc.) plus automatic widget
+  `screenshot`, `query_state`, `mem_read`, `input joy`, `input console`,
+  `set_speed`, `get_speed`, `quit`) plus automatic widget
   enumeration makes the UI scriptable for CI and agent-driven QA.
 - **`--headless`** runs the full emulator without opening a window,
   intended for containerised / server-side automation paired with
@@ -324,6 +364,13 @@ and [command reference](src/AltirraSDL/AltirraBridge/docs/COMMANDS.md).
   at host CPU speed while preserving internal PAL/NTSC timing. Add
   `--pacing=realtime` to keep PAL/NTSC wall-clock speed in headless
   automation.
+- **Command-line hardware selection** includes `--cpu`, `--highbanks`,
+  `--axlonmemsize`, `--ultimate1mb` and `--u1mbrom` for scripted runs.
+- **65C816 conformance tests** are opt-in. Build with
+  `-DALTIRRA_CPU_TESTS=ON` and run `AltirraSDL --cpu-test <path>` against
+  SingleStepTests 65816 JSON files. Add `--cpu-test-cycles` for bus checks.
+  The CPU fixes include direct-page addressing and stack behavior covered
+  by Acid800.
 - **MCP server** for AI clients (Model Context Protocol, Streamable
   HTTP on `http://127.0.0.1:7750/mcp`): enable it under Configure
   System > Emulator > MCP Server, or run the headless
@@ -331,6 +378,9 @@ and [command reference](src/AltirraSDL/AltirraBridge/docs/COMMANDS.md).
 
 ### Desktop search, fonts, and Explorer tools
 
+- **Hardware defaults** can be changed in **System → Profiles → Edit
+  Profiles**. Right-click a profile and choose **Set Default** to assign
+  it to a machine type or clear an existing assignment.
 - **Search actions and settings** with **Ctrl+K** (default shortcut),
   including device names and descriptions. Results execute registered
   commands or open and highlight existing configuration controls.
@@ -357,7 +407,12 @@ See [desktop search and profiles](docs/desktop-search-profiles.md) and
   It uses SDL_Renderer/WebGL2 and supports netplay through the lobby’s
   WebSocket bridge. Native screen effects and AltirraBridge are
   unavailable in this target. For embedded games, add `escmenu=0` to the
-  launch URL to send Escape to the Atari during play. See
+  launch URL to send Escape to the Atari during play. Set
+  `joystick=analog`, `joystick=dpad8` or `joystick=dpad4` to choose the
+  touch layout, `consolekeys=0` to hide the console row and `autofire=1`
+  for automatic fire. JavaScript hosts can drive the stick and trigger
+  with `ATWasmSetJoystick` and change these options at runtime with
+  `ATWasmSetJoystickStyle`, `ATWasmSetConsoleKeys` and `ATWasmSetAutoFire`. See
   [BUILD.md](BUILD.md#webassembly-build-experimental-browser-target)
   and the [embedding kit](src/AltirraSDL/cmake/embed_kit/README.md).
 - **RetroArch/libretro core** builds independently of the SDL frontend
@@ -371,6 +426,10 @@ See [desktop search and profiles](docs/desktop-search-profiles.md) and
 
 ### Small quality-of-life differences
 
+- **Adjust Colors** keeps **Reset to Defaults** visible while scrolling.
+  On macOS you can copy screenshots directly to the clipboard.
+- Desktop users can pause emulation while menus are open and use
+  `--singleinstance` to open files in an existing instance.
 - The palette solver (Color Image Reference equivalent) is also
   reachable over the Bridge via `PALETTE_LOAD_ACT`, so external
   tooling — for example palette-matching pipelines that feed
@@ -484,3 +543,9 @@ Altirra is licensed under the **GNU General Public License v2 or later (GPLv2+)*
 ## Acknowledgments
 
 All credit for the emulation engine, hardware research, reimplemented firmware, debugger, and everything that makes Altirra extraordinary goes to **Avery Lee (phaeron)**.
+
+Thanks to the [AltirraSDL contributors](https://github.com/ilmenit/AltirraSDL/graphs/contributors)
+for the ports, hardware support, tools, documentation and fixes. The
+[merged pull requests](https://github.com/ilmenit/AltirraSDL/pulls?q=is%3Apr+is%3Amerged)
+include implementation details and test results, including
+[Swap Disks, PokeyMax and 65C816 compatibility work by @peterkaczorowski](https://github.com/ilmenit/AltirraSDL/pull/68).

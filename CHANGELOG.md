@@ -1,5 +1,20 @@
 # AltirraSDL changes
 
+## Nightly — 2026-12-27
+
+- In 5200 games, the touchscreen stick now follows the distance and
+  direction of your drag. Lift your thumb to center it. Both touch D-pads
+  also center on release. XL/XE and physical controller mappings are unchanged.
+- Fixed desktop mouse capture and release, mapped middle-button input,
+  fine paddle movement and light pen and light gun targeting.
+- Debugger menus now follow the same execution rules as keyboard commands.
+  Source breakpoints can be set before symbols are loaded.
+- Corrected BASIC line reporting, interrupt contexts, counter labels and
+  percentage sorting in the profiler, and CPU timing in Performance Analyzer.
+- Right-click a profile under **System → Profiles → Edit Profiles** to set
+  or clear a hardware default. Game Library sessions keep temporary settings
+  protected when using the Profiles menu.
+
 ## Nightly — 2026-12-25
 
 - Choose Standard, Responsive or Efficient timing in first-time setup,
