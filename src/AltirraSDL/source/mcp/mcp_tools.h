@@ -31,6 +31,7 @@ struct ToolOutcome {
 	// With pending: true waits for a CYCLES/SCANLINES step or BOOT_BARE
 	// (ATBridge::PollAsync) instead of the frame gate.
 	bool async = false;
+	bool summary = false;
 	uint32_t pendingFrames = 0;
 	uint32_t timeoutMs = 0;
 
@@ -54,10 +55,10 @@ bool IsWriteCall(const std::string& name, const VDJSONValueRef& args);
 ToolOutcome CallTool(const std::string& name, const VDJSONValueRef& args, ToolEnv& env);
 
 // CallToolResult for a completed frame-gated call.
-std::string BuildFramesCompletedResult(ToolEnv& env, uint32_t frames);
+std::string BuildFramesCompletedResult(ToolEnv& env);
 
 // CallToolResult for a completed step / bare boot (reply from PollAsync).
-std::string BuildAsyncCompletedResult(ToolEnv& env, const std::string& reply);
+std::string BuildAsyncCompletedResult(ToolEnv& env, const std::string& reply, bool summary);
 
 // Resources: JSON arrays for resources/list and resources/templates/list,
 // and a reader that fills `contents` with one ResourceContents object.

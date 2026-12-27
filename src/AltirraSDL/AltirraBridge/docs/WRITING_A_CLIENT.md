@@ -27,6 +27,21 @@ library of its language, and fits on a single screen. (The approach
 ports straight to Zig, Nim, Lua, Ruby, Crystal, D, Swift, Kotlin,
 C#, Java, and every other language with sockets and a JSON parser.)
 
+## Deadlines and recovery
+
+The SDKs default to 30 seconds. Set Python `timeout=90` on
+`from_token_file`, C `atb_set_timeout_ms(c, 90000)` or Pascal
+`Bridge.TimeoutMs := 90000` before long runs. Python `None` and C/Pascal
+zero disable the deadline. A timeout raises `BridgeTimeoutError`,
+returns `ATB_ERR_TIMEOUT` or raises `EBridgeTimeout`, respectively.
+
+Close the stream on a timeout or partial reply. Reconnect using the
+current token file and inspect the paused state, memory or profiler
+status. A command may already have taken effect. Never automatically
+replay an input, memory write or profiler start. Older servers support
+the legacy `FRAME` followed by `PING` barrier but cannot confirm the
+completed count. Use matching server and SDK versions for the new verbs.
+
 ## The protocol in ten bullets
 
 1. Transport is **TCP loopback**, always `127.0.0.1`. (POSIX Unix

@@ -18,6 +18,9 @@
 #include "simulator.h"
 #include "profiler.h"
 #include "ui_dbg_profile_table.h"
+#ifdef ALTIRRA_BRIDGE_ENABLED
+#include "../../bridge/bridge_commands_debug2.h"
+#endif
 
 extern ATSimulator g_sim;
 
@@ -608,6 +611,9 @@ void ATImGuiProfileViewPane::StopProfiler() {
 		dbg->Break();
 
 	profiler->End();
+#ifdef ALTIRRA_BRIDGE_ENABLED
+	ATBridge::BridgeProfileTakenByUI();
+#endif
 	LoadProfile();
 	g_sim.SetProfilingEnabled(false);
 }

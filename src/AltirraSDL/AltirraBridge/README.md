@@ -187,6 +187,27 @@ Optional install so `altirra_bridge` is importable from anywhere:
 pip install ./sdk/python
 ```
 
+## Run to a game update and inspect changes
+
+With a game loaded, replace the example addresses with the update routine
+and player variables from its symbol map.
+
+```python
+stop = a.run_until(120, pc=0x207a, memory=[(0x80, 2)], history=8)
+print(stop["reason"], stop["frames_run"], stop["pc"])
+if stop["reason"] == "pc":
+    print(stop["memory"], stop["history"]["rows"])
+else:
+    print("Target not reached", stop.get("breakpoint_id"))
+```
+
+The snapshot includes registers by default. Use `cpu=False` to omit them.
+Set `changed_only=False` to inspect unchanged bytes too. The history
+belongs to this run and recording is restored automatically. For a
+frame-only run use `a.run_frames_and_wait(60)`. Plain `a.frame(60)`
+acknowledges the request immediately. Follow it with `a.frame_status()`
+to detect an early stop.
+
 ## Writing your own client — C
 
 Two files to drop into your project: `sdk/c/altirra_bridge.h` and
@@ -407,6 +428,22 @@ states, screenshots, debugger, profiler). Connect, for example, with
 `claude mcp add --transport http altirra http://127.0.0.1:7750/mcp`.
 The GUI build offers the same server under Configure System > Emulator >
 MCP Server. See `docs/GETTING_STARTED.md` for details.
+
+### Compact MCP workflows
+
+Call `run_until` with arguments such as
+`{"frames":120,"pc":8314,"memory":[{"address":128,"length":2}],"history":8,"summary":true}`.
+Set `timeout_seconds` to change the 30-second budget (1 to 600).
+`advance_frames` also reports a reason and the actual frame count.
+
+On `run_until`, `history`, `search_memory` and `profiler`, `summary: true`
+keeps full data in `structuredContent` and sends a short text summary.
+Leave it off for clients that only read text. For history, request
+`{"count":16,"compact":true,"fields":"pc,op,ea","pc_start":8192,"pc_end":12288}`
+after enabling history and running the program. For memory searches use
+`limit` and pass `next_start` back as `start` while `has_more` is true.
+Profiler calls accept `session_id` to guard an existing capture. Restarting
+a live Bridge capture requires `restart: true`.
 
 ## Running it with a GUI window (optional)
 

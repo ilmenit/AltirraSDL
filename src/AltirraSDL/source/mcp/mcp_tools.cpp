@@ -89,7 +89,26 @@ std::string ResultWith(const std::string& text, const std::string& structured) {
 
 // Structured result whose text mirrors the JSON (recommended by the
 // spec for clients that ignore structuredContent).
-std::string StructuredResult(const std::string& structured) {
+std::string StructuredResult(const std::string& structured, bool summary = false) {
+	if (summary) {
+		// Avoid echoing the full table into the text channel for clients
+		// that consume structuredContent. Keep a useful text fallback.
+		VDJSONDocument doc;
+		VDJSONReader reader;
+		std::string text;
+		if (reader.Parse(structured.data(), structured.size(), doc)) {
+			for (const char *key : { "reason", "frames_run", "pc", "count",
+				"next_start", "session_id", "total_cycles" }) {
+				const auto v = Member(doc.Root(), key);
+				if (!v.IsNull()) {
+					if (!text.empty())
+						text += ", ";
+					text += std::string(key) + "=" + SerializeValue(v);
+				}
+			}
+		}
+		return ResultWith(text.empty() ? "See structuredContent." : text, structured);
+	}
 	return ResultWith(structured, structured);
 }
 
@@ -103,10 +122,10 @@ ToolOutcome Fail(const std::string& message) {
 	return Done(ToolErrorResult(message));
 }
 
-ToolOutcome FromReply(const BridgeReply& r) {
+ToolOutcome FromReply(const BridgeReply& r, bool summary = false) {
 	if (!r.ok)
 		return Fail(r.error);
-	return Done(StructuredResult(r.payload));
+	return Done(StructuredResult(r.payload, summary));
 }
 
 // ---------------------------------------------------------------------------
@@ -335,6 +354,55 @@ ToolOutcome ToolAdvanceFrames(const VDJSONValueRef& args, ToolEnv& env) {
 	ToolOutcome o;
 	o.pending = true;
 	o.pendingFrames = count;
+	o.timeoutMs = timeout * 1000;
+	return o;
+}
+
+ToolOutcome ToolRunUntil(const VDJSONValueRef& args, ToolEnv& env) {
+	std::string err;
+	uint32_t frames, pc, history, timeout;
+	bool changed, cpu, summary;
+	if (!ArgUint(args, "frames", true, 0, 1, 1000000, frames, err)
+		|| !ArgUint(args, "pc", false, 0, 0, 65535, pc, err)
+		|| !ArgUint(args, "history", false, 0, 0, 4096, history, err)
+		|| !ArgUint(args, "timeout_seconds", false, 30, 1, 600, timeout, err)
+		|| !ArgBool(args, "changed_only", true, changed, err)
+		|| !ArgBool(args, "cpu", true, cpu, err)
+		|| !ArgBool(args, "summary", false, summary, err))
+		return Fail(err);
+
+	std::vector<std::string> tokens { "RUN_UNTIL", "frames=" + std::to_string(frames),
+		"history=" + std::to_string(history), changed ? "changed_only=1" : "changed_only=0",
+		cpu ? "cpu=1" : "cpu=0" };
+	if (!Member(args, "pc").IsNull())
+		tokens.push_back("pc=" + std::to_string(pc));
+	const auto memory = Member(args, "memory");
+	if (!memory.IsNull()) {
+		if (!memory.IsArray())
+			return Fail("'memory' must be an array of address/length objects");
+		std::string ranges;
+		uint32_t total = 0;
+		for (const VDJSONValueRef& item : memory.AsArray()) {
+			uint32_t addr, len;
+			if (!ArgUint(item, "address", true, 0, 0, 65535, addr, err)
+				|| !ArgUint(item, "length", true, 0, 1, 4096, len, err))
+				return Fail(err);
+			if (addr + len > 65536 || (total += len) > 4096)
+				return Fail("invalid memory range or more than 4096 bytes");
+			if (!ranges.empty())
+				ranges += ',';
+			ranges += std::to_string(addr) + ":" + std::to_string(len);
+		}
+		if (!ranges.empty())
+			tokens.push_back("memory=" + ranges);
+	}
+
+	const BridgeReply r = RunBridge(env, tokens);
+	if (!ATBridge::IsAsyncOwnedBy(env.ctx) || (!r.ok && !r.raw.empty()))
+		return FromReply(r, summary);
+	ToolOutcome o;
+	o.pending = o.async = true;
+	o.summary = summary;
 	o.timeoutMs = timeout * 1000;
 	return o;
 }
@@ -629,7 +697,7 @@ ToolOutcome ToolBridgeCommand(const VDJSONValueRef& args, ToolEnv& env) {
 	if (verb == "QUIT" || verb == "HELLO")
 		return Fail(verb + " is not available through MCP");
 
-	const bool async = verb == "CYCLES" || verb == "SCANLINES" || verb == "BOOT_BARE";
+	const bool async = verb == "CYCLES" || verb == "SCANLINES" || verb == "BOOT_BARE" || verb == "RUN_UNTIL";
 	if (async && ATBridge::IsAsyncBusy() && !ATBridge::IsAsyncOwnedBy(env.ctx))
 		return Fail("another client's step or bare boot is in progress");
 
@@ -799,14 +867,32 @@ ToolOutcome ToolHistory(const VDJSONValueRef& args, ToolEnv& env) {
 	if (!ArgUint(args, "count", false, 64, 1, 4096, count, err))
 		return Fail(err);
 
-	const BridgeReply r = RunBridge(env, { "HISTORY", std::to_string(count) });
+	uint32_t first, end;
+	bool compact, summary;
+	std::string fields;
+	if (!ArgBool(args, "compact", false, compact, err)
+		|| !ArgBool(args, "summary", false, summary, err)
+		|| !ArgString(args, "fields", false, fields, err)
+		|| !ArgUint(args, "pc_start", false, 0, 0, 65535, first, err)
+		|| !ArgUint(args, "pc_end", false, 65536, 1, 65536, end, err))
+		return Fail(err);
+	std::vector<std::string> tokens { "HISTORY", std::to_string(count) };
+	if (compact)
+		tokens.push_back("format=compact");
+	if (!fields.empty())
+		tokens.push_back("fields=" + fields);
+	if (first || end != 65536) {
+		tokens.push_back("pc_start=" + std::to_string(first));
+		tokens.push_back("pc_end=" + std::to_string(end));
+	}
+	const BridgeReply r = RunBridge(env, tokens);
 	if (!r.ok) {
 		if (r.error.find("no instructions recorded") != std::string::npos)
 			return Fail(r.error + ". CPU history recording may be off: enable it with "
 				"bridge_command \"CONFIG history true\", run some frames, then call history again.");
 		return Fail(r.error);
 	}
-	return Done(StructuredResult(r.payload));
+	return Done(StructuredResult(r.payload, summary));
 }
 
 ToolOutcome ToolCallStack(const VDJSONValueRef& args, ToolEnv& env) {
@@ -841,7 +927,13 @@ ToolOutcome ToolSearchMemory(const VDJSONValueRef& args, ToolEnv& env) {
 	char range[2][16];
 	std::snprintf(range[0], sizeof range[0], "start=$%x", (unsigned)start);
 	std::snprintf(range[1], sizeof range[1], "end=$%x", (unsigned)end);
-	return FromReply(RunBridge(env, { "MEMSEARCH", hex, range[0], range[1] }));
+	uint32_t limit;
+	bool summary;
+	if (!ArgUint(args, "limit", false, 1024, 1, 1024, limit, err)
+		|| !ArgBool(args, "summary", false, summary, err))
+		return Fail(err);
+	return FromReply(RunBridge(env, { "MEMSEARCH", hex, range[0], range[1],
+		"limit=" + std::to_string(limit) }), summary);
 }
 
 ToolOutcome ToolSymbols(const VDJSONValueRef& args, ToolEnv& env) {
@@ -899,21 +991,30 @@ ToolOutcome ToolProfiler(const VDJSONValueRef& args, ToolEnv& env) {
 		|| !ArgUint(args, "top", false, 32, 1, 4096, top, err))
 		return Fail(err);
 
+	bool restart, summary;
+	uint32_t id;
+	if (!ArgBool(args, "restart", false, restart, err)
+		|| !ArgBool(args, "summary", false, summary, err)
+		|| !ArgUint(args, "session_id", false, 0, 0, 0xffffffffu, id, err))
+		return Fail(err);
+	std::vector<std::string> tokens;
 	if (action == "start") {
-		if (mode.empty())
-			mode = "insns";
-		return FromReply(RunBridge(env, { "PROFILE_START", "mode=" + mode }));
-	}
-	if (action == "stop")
-		return FromReply(RunBridge(env, { "PROFILE_STOP" }));
-	if (action == "status")
-		return FromReply(RunBridge(env, { "PROFILE_STATUS" }));
-	if (action == "dump")
-		return FromReply(RunBridge(env, { "PROFILE_DUMP", "top=" + std::to_string(top) }));
-	if (action == "dump_tree")
-		return FromReply(RunBridge(env, { "PROFILE_DUMP_TREE" }));
-
-	return Fail("'action' must be one of start, stop, status, dump, dump_tree");
+		tokens = { "PROFILE_START", "mode=" + (mode.empty() ? "insns" : mode) };
+		if (restart)
+			tokens.push_back("restart=true");
+	} else if (action == "stop")
+		tokens = { "PROFILE_STOP" };
+	else if (action == "status")
+		tokens = { "PROFILE_STATUS" };
+	else if (action == "dump")
+		tokens = { "PROFILE_DUMP", "top=" + std::to_string(top) };
+	else if (action == "dump_tree")
+		tokens = { "PROFILE_DUMP_TREE" };
+	else
+		return Fail("'action' must be one of start, stop, status, dump, dump_tree");
+	if (action != "status" && !Member(args, "session_id").IsNull())
+		tokens.push_back("session_id=" + std::to_string(id));
+	return FromReply(RunBridge(env, tokens), summary);
 }
 
 // ---------------------------------------------------------------------------
@@ -1293,6 +1394,26 @@ const ToolDef kTools[] = {
 		"},\"additionalProperties\":false}",
 		false, false, false, ToolAdvanceFrames },
 
+	{ "run_until", "Run and inspect",
+		"Stop at a PC, breakpoint, pause or frame limit. Return the stop reason, "
+		"CPU, changed memory and optional recent history in one call. "
+		"Use summary for structured clients.",
+		R"({"type":"object","properties":{
+			"frames":{"type":"integer","minimum":1,"maximum":1000000},
+			"pc":{"type":"integer","minimum":0,"maximum":65535},
+			"memory":{"type":"array","description":"Up to 4096 bytes total.","items":{
+				"type":"object","properties":{
+					"address":{"type":"integer","minimum":0,"maximum":65535},
+					"length":{"type":"integer","minimum":1,"maximum":4096}},
+				"required":["address","length"],"additionalProperties":false}},
+			"changed_only":{"type":"boolean","default":true},
+			"cpu":{"type":"boolean","default":true},
+			"history":{"type":"integer","minimum":0,"maximum":4096},
+			"summary":{"type":"boolean","default":false},
+			"timeout_seconds":{"type":"integer","minimum":1,"maximum":600,"default":30}
+		},"required":["frames"],"additionalProperties":false})",
+		false, false, false, ToolRunUntil },
+
 	{ "cold_reset", "Cold reset",
 		"Power-cycle the emulated machine (cold start). The paused/running "
 		"state is kept.",
@@ -1487,6 +1608,11 @@ const ToolDef kTools[] = {
 		"registers and cycle counts. Requires CPU history recording "
 		"(bridge_command \"CONFIG history true\") while the code runs.",
 		"{\"type\":\"object\",\"properties\":{"
+			R"("compact":{"type":"boolean"},)"
+			R"("fields":{"type":"string","description":"Comma-separated, e.g. pc,op,ea"},)"
+			R"("pc_start":{"type":"integer","minimum":0,"maximum":65535},)"
+			R"("pc_end":{"type":"integer","minimum":1,"maximum":65536},)"
+			R"("summary":{"type":"boolean","description":"Short text plus full structuredContent."},)"
 			"\"count\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":4096,\"default\":64}"
 		"},\"additionalProperties\":false}",
 		true, false, true, ToolHistory },
@@ -1501,8 +1627,10 @@ const ToolDef kTools[] = {
 
 	{ "search_memory", "Search memory",
 		"Find every occurrence of a byte pattern in the CPU address space "
-		"(as currently banked). Returns up to 1024 hit addresses.",
+		"(as currently banked). Pass next_start as start while has_more is true.",
 		"{\"type\":\"object\",\"properties\":{"
+			R"("limit":{"type":"integer","minimum":1,"maximum":1024},)"
+			R"("summary":{"type":"boolean","description":"Short text plus full structuredContent."},)"
 			"\"pattern\":{\"type\":\"string\",\"description\":\"Hex bytes, e.g. \\\"20 59 E4\\\" (JSR $E459).\"},"
 			"\"start\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":65535,\"default\":0},"
 			"\"end\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":65536,\"default\":65536,\"description\":\"Exclusive end address.\"}"
@@ -1532,6 +1660,9 @@ const ToolDef kTools[] = {
 		"and 'dump' the top hot spots (or 'dump_tree' for a callgraph "
 		"session). 'status' reports whether it is running.",
 		"{\"type\":\"object\",\"properties\":{"
+			R"("restart":{"type":"boolean"},)"
+			R"("session_id":{"type":"integer","minimum":0},)"
+			R"("summary":{"type":"boolean","description":"Short text plus full structuredContent."},)"
 			"\"action\":{\"type\":\"string\",\"enum\":[\"start\",\"stop\",\"status\",\"dump\",\"dump_tree\"]},"
 			"\"mode\":{\"type\":\"string\",\"enum\":[\"insns\",\"functions\",\"callgraph\",\"basicblock\"],\"default\":\"insns\","
 				"\"description\":\"For start.\"},"
@@ -1802,25 +1933,19 @@ ToolOutcome CallTool(const std::string& name, const VDJSONValueRef& args, ToolEn
 	return t->fn(args, env);
 }
 
-std::string BuildFramesCompletedResult(ToolEnv& env, uint32_t frames) {
+std::string BuildFramesCompletedResult(ToolEnv& env) {
+	BridgeReply status = RunBridge(env, { "FRAME_STATUS" });
+	if (!status.ok)
+		return ToolErrorResult(status.error);
 	const BridgeReply regs = RunBridge(env, { "REGS" });
-
-	// A breakpoint (or the user pausing) stops the run early; report how
-	// far it got so the caller knows the CPU is at the stop point.
-	const uint32_t interrupted = env.ctx.framesInterrupted < frames ? env.ctx.framesInterrupted : frames;
-
-	JsonObject o;
-	o.Int("frames", frames);
-	o.Int("frames_run", frames - interrupted);
-	o.Bool("stopped_early", interrupted != 0);
-	o.Bool("paused", env.sim.IsPaused());
-	if (regs.ok)
-		o.Raw("cpu", regs.payload);
-
-	return StructuredResult(o.Build());
+	if (regs.ok) {
+		status.payload.pop_back();
+		status.payload += ",\"cpu\":" + regs.payload + "}";
+	}
+	return StructuredResult(status.payload);
 }
 
-std::string BuildAsyncCompletedResult(ToolEnv& env, const std::string& reply) {
+std::string BuildAsyncCompletedResult(ToolEnv& env, const std::string& reply, bool summary) {
 	// BOOT_BARE delivers its own reply; a step reports through CLOCK.
 	if (!reply.empty()) {
 		BridgeReply r;
@@ -1832,7 +1957,7 @@ std::string BuildAsyncCompletedResult(ToolEnv& env, const std::string& reply) {
 		if (r.raw.compare(0, okLen, kOkPrefix) == 0) {
 			const std::string payload = r.raw.size() > okLen && r.raw[okLen] == ','
 				? "{" + r.raw.substr(okLen + 1) : std::string("{}");
-			return StructuredResult(payload);
+			return StructuredResult(payload, summary);
 		}
 		VDJSONDocument doc;
 		VDJSONReader reader;
@@ -2165,7 +2290,8 @@ const char *GetServerInstructions() {
 		"Emulated time only passes while running: after boot_media, key "
 		"presses or joystick changes, call advance_frames (60 frames is about "
 		"one second on NTSC) so the program can react, then take a screenshot "
-		"or read memory. "
+		"or read memory. Use run_until to combine execution, memory deltas "
+		"and history. Set summary=true if consuming structuredContent. "
 		"Addresses are integers (convert $D40B to 54283). "
 		"Injected joystick and console-switch input is held until changed and "
 		"is released when the MCP server stops. "

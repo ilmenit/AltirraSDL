@@ -6,7 +6,7 @@ examples. For full request/response schemas and field semantics see
 
 | Group        | Commands |
 |--------------|----------|
-| [Lifecycle](#lifecycle)               | `HELLO`, `PING`, `PAUSE`, `RESUME`, `FRAME`, `CYCLES`, `SCANLINES`, `CLOCK`, `WARP`, `POKEY_TRACE`, `QUIT` |
+| [Lifecycle](#lifecycle)               | `HELLO`, `PING`, `PAUSE`, `RESUME`, `FRAME`, `FRAME_STATUS`, `RUN_UNTIL`, `CYCLES`, `SCANLINES`, `CLOCK`, `WARP`, `POKEY_TRACE`, `QUIT` |
 | [State read](#state-read)             | `REGS`, `PEEK`, `PEEK16`, `ANTIC`, `GTIA`, `POKEY`, `PIA`, `DLIST`, `HWSTATE`, `PALETTE`, `PALETTE_LOAD_ACT`, `PALETTE_RESET`, `SCREEN_TEXT` |
 | [State write & input](#state-write--input) | `POKE`, `POKE16`, `HWPOKE`, `MEMDUMP`, `MEMLOAD`, `JOY`, `KEY`, `KEYRAW`, `TYPE`, `CONSOL`, `BOOT`, `BOOT_BARE`, `MOUNT`, `COLD_RESET`, `WARM_RESET`, `CONFIG`, `DEVICE_LIST`, `DEVICE_GET`, `DEVICE_SET`, `DEVICE_REMOVE`, `DEVICE_CLEAR` |
 | [Save states](#save-states)           | `STATE_SAVE`, `STATE_LOAD`, `STATE_LIST`, `STATE_DROP` |
@@ -43,6 +43,38 @@ atb_warp(c, 1);        /* warp on; 0 = off, -1 = read */
 atb_quit(c);
 atb_close(c);
 ```
+
+## Run to a game update and inspect changes
+
+With a game loaded, replace the example addresses with the update routine
+and player variables from its symbol map.
+
+```python
+stop = a.run_until(120, pc=0x207a, memory=[(0x80, 2)], history=8)
+print(stop["reason"], stop["frames_run"], stop["pc"])
+if stop["reason"] == "pc":
+    print(stop["memory"], stop["history"]["rows"])
+else:
+    print("Target not reached", stop.get("breakpoint_id"))
+```
+
+The snapshot includes registers by default. Use `cpu=False` to omit them.
+Set `changed_only=False` to inspect unchanged bytes too. The history
+belongs to this run and recording is restored automatically. For a
+frame-only run use `a.run_frames_and_wait(60)`. Plain `a.frame(60)`
+acknowledges the request immediately. Follow it with `a.frame_status()`
+to detect an early stop.
+
+```c
+/* Results are JSON in atb_last_response(c) on ATB_OK. */
+atb_run_until(c, 120, 0x207a, "$80:2", 1, 8, 1);
+atb_run_frames_and_wait(c, 60);
+atb_history_ex(c, 16, 1, "pc,op", 0x2000, 0x3000);
+```
+
+Enable continuous history first for standalone queries. For example,
+use `a.config("history","true")`, run the program, then request
+`a.history_compact(16, fields="pc,op", pc_start=0x2000, pc_end=0x3000)`.
 
 ## Sub-frame music validation
 
@@ -362,8 +394,9 @@ mod_id = a.sym_load("/path/to/game.lab")
 addr   = a.sym_resolve("SIOV")              # → $e459
 sym    = a.sym_lookup(0xe459)               # {'name':'SIOV','base':'$e459','offset':0}
 
-# Find every JSR to $e459 (4c d8 ee for JMP, 20 d8 ee for JSR)
-hits   = a.memsearch(b"\x20\x59\xe4", start=0xa000, end=0xc000)
+# Pause to keep the memory view stable across pages.
+a.pause()
+hits = list(a.iter_memsearch("2059e4", start=0xa000, end=0xc000, limit=64))
 ```
 
 ```c
@@ -376,13 +409,22 @@ unsigned char pat[] = { 0x20, 0x59, 0xe4 };
 atb_memsearch(c, pat, sizeof pat, 0xa000, 0xc000);
 ```
 
+For one page use `a.memsearch_page("2059e4", limit=64)`. Check `has_more`
+and resume at `next_start`. In C use `atb_memsearch_page` with an unsigned
+cursor output. Zero indicates the final page. Legacy `memsearch` returns
+at most 1024 matches.
+
 ## Profiler
 
 ```python
-a.profile_start(mode="insns")
-a.frame(300)                                # collect data
-a.profile_stop()
-report = a.profile_dump(top=20)
+# Keep the ID to detect a stale connection or replacement recording.
+
+sid = a.profile_start(mode="insns")["session_id"]
+try:
+    result = a.run_frames_and_wait(300)
+finally:
+    a.profile_stop(session_id=sid)
+report = a.profile_dump(top=20, session_id=sid)
 for h in report['hot']:
     print(f"{h['addr']}  cycles={h['cycles']:>8}  calls={h['calls']}")
 

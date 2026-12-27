@@ -8,8 +8,7 @@ capture, reverse engineering of Atari binaries, and anything else
 where you'd want to script an emulator from Pascal.
 
 **Stdlib only** — no Lazarus, no Indy, no Synapse. The unit
-depends exclusively on FPC's `Sockets`, `SysUtils`, and `Classes`
-units, which ship with every Free Pascal install (the `Sockets`
+uses FPC’s `Sockets`, `SysUtils`, `Classes` and platform RTL socket units, which ship with every Free Pascal install (the `Sockets`
 unit lives in `rtl-extra`, included in the standard distribution).
 Cross-platform: works on Linux, macOS, Windows, FreeBSD, and
 Android (FPC's `Sockets` unit wraps Winsock automatically on
@@ -29,14 +28,32 @@ examples/
                                 via ANTIC mode D + a custom display
                                 list, with a live rawscreen preview
                                 rendered through SDL3
+  05_inspect.pas                bounded execution, memory delta and profiling
   fetch-sdl3-for-pascal.sh      one-shot git clone of the SDL3-for-Pascal
                                 binding used by 04_paint.pas
 README.md                       this file
 ```
 
-Each example is a 1:1 port of the matching `sdk/c/examples/0N_*.c`
+Each of the first four examples is a port of the matching `sdk/c/examples/0N_*.c`
 source and produces the same output when run against the same
 bridge server.
+
+## Bounded execution
+
+See [05_inspect.pas](examples/05_inspect.pas) for a working sequence.
+`RunFramesAndWait(N)` waits for completion. `FrameStatus` retrieves the
+last result. `RunUntil(120, $207A, '$80:2', True, 8)` runs to an instruction
+or a stop within 120 frames and returns JSON with registers, changed
+bytes and at most eight history rows. A PC of -1 omits the target.
+
+`HistoryEx(16, True, 'pc,op', $2000, $3000)` selects compact history from
+the half-open PC range. For `MemSearchPage('2059e4', 0, 65536, 32)` follow
+`next_start` while `has_more` is true. Keep the ID from `ProfileStart` for
+`ProfileStop`, `ProfileDump` and `ProfileDumpTree`. ID zero omits the guard.
+
+`TimeoutMs` defaults to 30000 per connect or RPC. Zero disables it.
+`EBridgeTimeout` closes the stream. Reconnect and verify the current
+state before repeating an operation.
 
 ## API surface
 

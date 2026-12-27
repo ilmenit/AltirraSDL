@@ -48,11 +48,9 @@ namespace ATBridge {
 // BridgeSymClearAllInternal().
 //
 // The profiler-session cache fixes the long-standing "PROFILE_DUMP is
-// one-shot" gotcha. `ATCPUProfiler::GetSession` moves its internal
-// session out, so a naïve second call returns empty data. We cache
-// the moved session into g_profileSessionCache the first time DUMP is
-// called after STOP, and reuse it for every subsequent DUMP /
-// DUMP_TREE until the next PROFILE_START (which Reset()s the cache).
+// one-shot" gotcha. GetSession moves its internal session out, so
+// cache it on STOP. This also lets a later UI recording use the same
+// profiler without destroying the Bridge snapshot.
 //
 // All of this is process-singleton state — there is one bridge, one
 // simulator, one profiler. No locking needed; commands serialise on
@@ -83,11 +81,14 @@ uint32_t SymClearAllTracked() {
 
 // Cached profile session — see comment above.
 ATProfileSession g_profileSessionCache;
-bool             g_profileSessionCached = false;
+uint32_t g_profileSerial = 0;
+uint32_t g_profileSessionId = 0;
+bool g_profileRecording = false;
 
 void ProfileResetCache() {
 	g_profileSessionCache = ATProfileSession{};
-	g_profileSessionCached = false;
+	g_profileRecording = false;
+	g_profileSessionId = 0;
 }
 
 // Re-implement of the helpers from the original namespace below;
@@ -588,7 +589,7 @@ std::string CmdSymLookup(ATSimulator& sim, const std::vector<std::string>& token
 }
 
 // ===========================================================================
-// MEMSEARCH pattern [start=$XXXX] [end=$XXXX]
+// MEMSEARCH pattern [start=$XXXX] [end=$XXXX] [limit=1024]
 //
 // Linear scan over the CPU-view address space (banking-aware via
 // sim.DebugReadByte). Pattern is hex bytes with no separators
@@ -601,7 +602,7 @@ std::string CmdSymLookup(ATSimulator& sim, const std::vector<std::string>& token
 
 std::string CmdMemSearch(ATSimulator& sim, const std::vector<std::string>& tokens) {
 	if (tokens.size() < 2)
-		return JsonError("MEMSEARCH: usage: MEMSEARCH hexpattern [start=$XXXX] [end=$XXXX]");
+		return JsonError("MEMSEARCH: usage: MEMSEARCH hexpattern [start=$XXXX] [end=$XXXX] [limit=1024]");
 
 	const std::string& patStr = tokens[1];
 	if (patStr.empty() || (patStr.size() & 1))
@@ -623,10 +624,16 @@ std::string CmdMemSearch(ATSimulator& sim, const std::vector<std::string>& token
 
 	uint32_t start = 0x0000;
 	uint32_t end   = 0x10000;
+	uint32_t limit = 1024;
 	for (size_t i = 2; i < tokens.size(); ++i) {
 		std::string v;
 		if (MatchKey(tokens[i], "start", v)) { if (!ParseUint(v, start)) return JsonError("MEMSEARCH: bad start"); continue; }
 		if (MatchKey(tokens[i], "end",   v)) { if (!ParseUint(v, end))   return JsonError("MEMSEARCH: bad end");   continue; }
+		if (MatchKey(tokens[i], "limit", v)) {
+			if (!ParseUint(v, limit) || !limit || limit > 1024)
+				return JsonError("MEMSEARCH: expected limit=1..1024");
+			continue;
+		}
 		return JsonError("MEMSEARCH: unknown option: " + tokens[i]);
 	}
 	if (start >= 0x10000 || end > 0x10000 || start >= end)
@@ -640,13 +647,18 @@ std::string CmdMemSearch(ATSimulator& sim, const std::vector<std::string>& token
 	for (uint32_t i = 0; i < len; ++i)
 		buf[i] = sim.DebugReadByte((uint16_t)(start + i));
 
+	bool more = false;
 	std::vector<uint16_t> hits;
 	if (pattern.size() <= len) {
 		const uint32_t last = len - (uint32_t)pattern.size();
 		for (uint32_t i = 0; i <= last; ++i) {
 			if (std::memcmp(buf.data() + i, pattern.data(), pattern.size()) == 0) {
+				// Look ahead one hit. Exactly limit hits is a complete page.
+				if (hits.size() == limit) {
+					more = true;
+					break;
+				}
 				hits.push_back((uint16_t)(start + i));
-				if (hits.size() >= 1024) break;  // cap
 			}
 		}
 	}
@@ -661,20 +673,44 @@ std::string CmdMemSearch(ATSimulator& sim, const std::vector<std::string>& token
 
 	std::string payload;
 	AddU32(payload, "count", (uint32_t)hits.size());
+	AddBool(payload, "has_more", more);
+	// Advance by one byte so overlapping patterns remain discoverable.
+	AddField(payload, "next_start", more ? Hex16(hits.back() + 1) : "null");
 	payload += "\"hits\":";
 	payload += arr;
 	return JsonOk(payload);
 }
 
 // ===========================================================================
-// PROFILE_START [mode=insns|functions|callgraph|basicblock]
+// PROFILE_START [mode=...] [restart=true|false] [session_id=N]
 // ===========================================================================
+
+namespace {
+// An omitted id preserves the original unguarded command. When supplied,
+// match it before modifying the profiler, including on an explicit restart.
+bool MatchesProfileId(const std::string& value) {
+	uint32_t id;
+	return ParseUint(value, id) && id && id == g_profileSessionId;
+}
+}  // namespace
 
 std::string CmdProfileStart(ATSimulator& sim, const std::vector<std::string>& tokens) {
 	std::string modeStr = "insns";
+	bool restart = false;
 	for (size_t i = 1; i < tokens.size(); ++i) {
 		std::string v;
 		if (MatchKey(tokens[i], "mode", v)) { modeStr = v; continue; }
+		if (MatchKey(tokens[i], "restart", v)) {
+			if (v == "true" || v == "1") restart = true;
+			else if (v == "false" || v == "0") restart = false;
+			else return JsonError("PROFILE_START: expected restart=true or false");
+			continue;
+		}
+		if (MatchKey(tokens[i], "session_id", v)) {
+			if (!MatchesProfileId(v))
+				return JsonError("PROFILE_START: session_id mismatch");
+			continue;
+		}
 		return JsonError("PROFILE_START: unknown option: " + tokens[i]);
 	}
 
@@ -689,8 +725,13 @@ std::string CmdProfileStart(ATSimulator& sim, const std::vector<std::string>& to
 	ATCPUProfiler* prof = sim.GetProfiler();
 	if (!prof) return JsonError("PROFILE_START: profiler init failed");
 
-	if (prof->IsRunning())
+	if (prof->IsRunning()) {
+		if (!g_profileRecording)
+			return JsonError("PROFILE_START: UI profiler already running");
+		if (!restart)
+			return JsonError("PROFILE_START: already running, use restart=true to discard capture");
 		prof->End();
+	}
 
 	// PROFILE_START always invalidates the cached DUMP result: the
 	// new run will own its own session.
@@ -704,7 +745,12 @@ std::string CmdProfileStart(ATSimulator& sim, const std::vector<std::string>& to
 	// Start() initializes the builder and clears its global-address flag.
 	prof->SetGlobalAddressesEnabled(true);
 
+	if (!++g_profileSerial)
+		++g_profileSerial;
+	g_profileSessionId = g_profileSerial;
+	g_profileRecording = true;
 	std::string payload;
+	AddU32(payload, "session_id", g_profileSessionId);
 	AddStr(payload, "mode", modeStr);
 	StripTrailingComma(payload);
 	return JsonOk(payload);
@@ -715,15 +761,28 @@ std::string CmdProfileStart(ATSimulator& sim, const std::vector<std::string>& to
 // ===========================================================================
 
 std::string CmdProfileStop(ATSimulator& sim, const std::vector<std::string>& tokens) {
-	(void)tokens;
+	for (size_t i = 1; i < tokens.size(); ++i) {
+		std::string v;
+		if (!MatchKey(tokens[i], "session_id", v))
+			return JsonError("PROFILE_STOP: unknown option: " + tokens[i]);
+		if (!MatchesProfileId(v))
+			return JsonError("PROFILE_STOP: session_id mismatch");
+	}
 	ATCPUProfiler* prof = sim.GetProfiler();
 	if (!prof || !prof->IsRunning())
 		return JsonError("PROFILE_STOP: profiler not running");
+	if (!g_profileRecording)
+		return JsonError("PROFILE_STOP: UI profiler running");
 
 	// End() already calls CloseFrame() + Finalize() — do NOT call
 	// EndFrame() first (it would insert an empty trailing frame).
 	prof->End();
-	return JsonOk();
+	prof->GetSession(g_profileSessionCache);
+	g_profileRecording = false;
+	std::string payload;
+	AddU32(payload, "session_id", g_profileSessionId);
+	StripTrailingComma(payload);
+	return JsonOk(payload);
 }
 
 // ===========================================================================
@@ -735,7 +794,11 @@ std::string CmdProfileStatus(ATSimulator& sim, const std::vector<std::string>& t
 	ATCPUProfiler* prof = sim.GetProfiler();
 	std::string payload;
 	AddBool(payload, "enabled", prof != nullptr);
-	AddBool(payload, "running", prof && prof->IsRunning());
+	const bool running = prof && prof->IsRunning();
+	const bool ui = running && !g_profileRecording;
+	AddBool(payload, "running", running);
+	AddU32(payload, "session_id", ui ? 0 : g_profileSessionId);
+	AddStr(payload, "owner", ui ? "ui" : g_profileSessionId ? "bridge" : "none");
 	StripTrailingComma(payload);
 	return JsonOk(payload);
 }
@@ -753,29 +816,21 @@ std::string CmdProfileDump(ATSimulator& sim, const std::vector<std::string>& tok
 	for (size_t i = 1; i < tokens.size(); ++i) {
 		std::string v;
 		if (MatchKey(tokens[i], "top", v)) { if (!ParseUint(v, top)) return JsonError("PROFILE_DUMP: bad top"); continue; }
+		if (MatchKey(tokens[i], "session_id", v)) {
+			if (!MatchesProfileId(v))
+				return JsonError("PROFILE_DUMP: session_id mismatch");
+			continue;
+		}
 		return JsonError("PROFILE_DUMP: unknown option: " + tokens[i]);
 	}
 	if (top == 0) top = 1;
 	if (top > 4096) top = 4096;
 
-	ATCPUProfiler* prof = sim.GetProfiler();
-	if (!prof) return JsonError("PROFILE_DUMP: profiler not enabled");
-	// GetSession() is destructive: the builder's TakeSession does
-	// std::move(mSession), leaving the profiler's internal state
-	// empty. Refuse to dump while the collector is still running,
-	// otherwise subsequent profiling samples would feed into a
-	// moved-from session and produce garbage.
-	if (prof->IsRunning())
+	(void)sim;
+	if (g_profileRecording)
 		return JsonError("PROFILE_DUMP: call PROFILE_STOP first");
-
-	// First DUMP after STOP moves the session out of the profiler
-	// into our cache; subsequent DUMP/DUMP_TREE calls read the
-	// cache and return the same data instead of an empty session.
-	// PROFILE_START resets the cache.
-	if (!g_profileSessionCached) {
-		prof->GetSession(g_profileSessionCache);
-		g_profileSessionCached = true;
-	}
+	if (!g_profileSessionId)
+		return JsonError("PROFILE_DUMP: no Bridge profile available");
 	ATProfileSession& session = g_profileSessionCache;
 
 	// Merge all frames' records into a single map keyed by address.
@@ -829,6 +884,7 @@ std::string CmdProfileDump(ATSimulator& sim, const std::vector<std::string>& tok
 	arr += ']';
 
 	std::string payload;
+	AddU32(payload, "session_id", g_profileSessionId);
 	AddU32(payload, "total_cycles", (uint32_t)totalCycles);
 	AddU32(payload, "total_insns",  (uint32_t)totalInsns);
 	AddU32(payload, "count",        (uint32_t)rows.size());
@@ -848,16 +904,18 @@ std::string CmdProfileDump(ATSimulator& sim, const std::vector<std::string>& tok
 // ===========================================================================
 
 std::string CmdProfileDumpTree(ATSimulator& sim, const std::vector<std::string>& tokens) {
-	(void)tokens;
-	ATCPUProfiler* prof = sim.GetProfiler();
-	if (!prof) return JsonError("PROFILE_DUMP_TREE: profiler not enabled");
-	if (prof->IsRunning())
-		return JsonError("PROFILE_DUMP_TREE: call PROFILE_STOP first");
-
-	if (!g_profileSessionCached) {
-		prof->GetSession(g_profileSessionCache);
-		g_profileSessionCached = true;
+	for (size_t i = 1; i < tokens.size(); ++i) {
+		std::string v;
+		if (!MatchKey(tokens[i], "session_id", v))
+			return JsonError("PROFILE_DUMP_TREE: unknown option: " + tokens[i]);
+		if (!MatchesProfileId(v))
+			return JsonError("PROFILE_DUMP_TREE: session_id mismatch");
 	}
+	(void)sim;
+	if (g_profileRecording)
+		return JsonError("PROFILE_DUMP_TREE: call PROFILE_STOP first");
+	if (!g_profileSessionId)
+		return JsonError("PROFILE_DUMP_TREE: no Bridge profile available");
 	ATProfileSession& session = g_profileSessionCache;
 
 	if (session.mProfileMode != kATProfileMode_CallGraph)
@@ -907,6 +965,7 @@ std::string CmdProfileDumpTree(ATSimulator& sim, const std::vector<std::string>&
 	arr += ']';
 
 	std::string payload;
+	AddU32(payload, "session_id", g_profileSessionId);
 	AddU32(payload, "count", (uint32_t)nContexts);
 	payload += "\"nodes\":";
 	payload += arr;
@@ -990,12 +1049,23 @@ void BridgeSymClearAllInternal() {
 	(void)SymClearAllTracked();
 }
 
+void BridgeProfileTakenByUI() {
+	// The user may stop a Bridge recording from the Profile View, which
+	// transfers the live session into that pane. Preserve an older Bridge
+	// snapshot if the UI stopped its own, unrelated recording instead.
+	if (g_profileRecording)
+		ProfileResetCache();
+}
+
 void BridgeProfileResetInternal(ATSimulator& sim) {
 	ATCPUProfiler* prof = sim.GetProfiler();
+	const bool bridgeRecording = g_profileRecording;
+	ProfileResetCache();
 	if (prof && prof->IsRunning()) {
+		if (!bridgeRecording)
+			return;
 		prof->End();
 	}
-	ProfileResetCache();
 	// Disable the profiler entirely so the next PROFILE_START starts
 	// clean — SetProfilingEnabled(false) releases the singleton.
 	sim.SetProfilingEnabled(false);

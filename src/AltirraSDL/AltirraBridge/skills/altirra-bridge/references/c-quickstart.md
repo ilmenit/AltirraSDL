@@ -13,6 +13,22 @@ raw response line via `atb_last_response()` for the rest.
 
 Link with `ws2_32` on Windows; nothing extra on POSIX.
 
+## Bounded runs and small replies
+
+```c
+atb_set_timeout_ms(c, 30000);
+if (atb_run_until(c, 120, 0x207a, "$80:2", 1, 8, 1) == ATB_OK)
+    puts(atb_last_response(c));
+```
+
+Check `reason` and `frames_run` in the response. For frame-only stepping
+use `atb_run_frames_and_wait(c, 60)` or follow legacy `atb_frame` with
+`atb_frame_status(c)`. After `ATB_ERR_TIMEOUT` reconnect and verify
+state before issuing any new writes. With history recording enabled,
+`atb_history_ex(c, 16, 1, "pc,op", 0x2000, 0x3000)` returns compact rows.
+Use the continuation output from `atb_memsearch_page` as the next start
+address until it is zero.
+
 ## Error model
 
 Every function returns an `int`. `ATB_OK` (0) on success, a
@@ -26,6 +42,7 @@ negative `ATB_ERR_*` code on failure:
 #define ATB_ERR_AUTH      -4   // HELLO rejected
 #define ATB_ERR_REMOTE    -5   // server returned ok=false
 #define ATB_ERR_TOKEN_FILE -6
+#define ATB_ERR_TIMEOUT    -7   // disconnected after deadline
 ```
 
 After any failure, `atb_last_error(c)` returns a human-readable
@@ -214,9 +231,11 @@ atb_profile_stop(c);
 atb_profile_dump_tree(c);
 ```
 
-`PROFILE_DUMP*` is one-shot per session — calling it twice returns
-empty data. The bridge rejects DUMPs while the profiler is still
-running; always STOP first.
+Stop before dumping. Read the cached session as often as needed. For
+guarded calls use `atb_profile_start_ex(c, "insns", 0, -1)`, save the
+returned JSON session ID, then call `atb_profile_stop_ex(c, id)` and
+`atb_profile_dump_ex(c, 20, id)`. A restart flag of 1 discards the
+active Bridge recording. Check its ID first.
 
 ## Verifier
 

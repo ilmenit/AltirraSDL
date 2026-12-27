@@ -31,9 +31,11 @@ Run:
     2. altirra-macro /tmp/altirra-bridge-12345.token my-macro.json
 """
 
+import argparse
 import base64
 from dataclasses import asdict, is_dataclass
 import json
+import math
 import sys
 
 from altirra_bridge import AltirraBridge, BridgeError
@@ -71,32 +73,35 @@ def load_macro(path):
 
 
 def main() -> int:
-    if len(sys.argv) != 3:
-        print(f"usage: {sys.argv[0]} <token-file> <macro-file>", file=sys.stderr)
-        print(
-            "  The token file path is logged on stderr by AltirraSDL/\n"
-            "  AltirraBridgeServer on startup, e.g.\n"
-            "  /tmp/altirra-bridge-<pid>.token",
-            file=sys.stderr,
-        )
-        return 2
-
-    token_file, macro_file = sys.argv[1], sys.argv[2]
+    parser = argparse.ArgumentParser(description="Run a JSON macro against AltirraBridge.")
+    parser.add_argument("--timeout", type=float, default=30.0,
+                        help="seconds per request (default 30, 0 disables)")
+    parser.add_argument("--compact", action="store_true",
+                        help="emit minified JSON on one line")
+    parser.add_argument("token_file", help="token file logged by the Bridge server")
+    parser.add_argument("macro_file", help="JSON file of macro steps")
+    try:
+        args = parser.parse_args()
+        if not math.isfinite(args.timeout) or args.timeout < 0:
+            parser.error("--timeout must be finite and non-negative")
+    except SystemExit as error:
+        return int(error.code)
 
     try:
-        steps, stop_on_error = load_macro(macro_file)
+        steps, stop_on_error = load_macro(args.macro_file)
     except (OSError, json.JSONDecodeError, BridgeError) as e:
         print(f"altirra-macro: {e}", file=sys.stderr)
         return 2
 
     try:
-        with AltirraBridge.from_token_file(token_file) as bridge:
+        with AltirraBridge.from_token_file(args.token_file, timeout=args.timeout or None) as bridge:
             result = bridge.macro(steps, stop_on_error=stop_on_error)
     except BridgeError as e:
         print(f"altirra-macro: {e}", file=sys.stderr)
         return 1
 
-    print(json.dumps(result, indent=2, default=json_result))
+    formatting = {"separators": (",", ":")} if args.compact else {"indent": 2}
+    print(json.dumps(result, default=json_result, **formatting))
     return 0 if result.get("ok") else 1
 
 

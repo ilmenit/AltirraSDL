@@ -794,6 +794,16 @@ protected:
 ATDebugger g_debugger;
 
 IATDebugger *ATGetDebugger() { return &g_debugger; }
+
+#ifdef ALTIRRA_BRIDGE_ENABLED
+// A private run-to-PC trap must not allocate a numbered user breakpoint.
+// Report actual stopping IDs after condition evaluation, before one-shot
+// removal, so concurrent breakpoints at the same PC remain distinguishable.
+ATBreakpointManager *ATGetBridgeBreakpointManager() {
+	return g_debugger.GetBreakpointManager();
+}
+namespace ATBridge { void RecordDebuggerBreakpoint(uint32 useridx); }
+#endif
 IATDebuggerSymbolLookup *ATGetDebuggerSymbolLookup() { return &g_debugger; }
 
 void ATInitDebugger() {
@@ -5315,6 +5325,9 @@ void ATDebugger::OnBreakpointHit(ATBreakpointManager *sender, ATBreakpointEvent 
 	}
 
 	if (!bp.mbContinueExecution || interrupt) {
+#ifdef ALTIRRA_BRIDGE_ENABLED
+		ATBridge::RecordDebuggerBreakpoint(useridx);
+#endif
 		event->mbBreak = true;
 		mbClientUpdatePending = true;
 		SetTarget(bp.mTargetIndex);

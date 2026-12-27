@@ -10,11 +10,13 @@ from __future__ import annotations
 import base64
 import contextlib
 import json
+import math
 import os
 import secrets
 import socket
+import time
 from dataclasses import dataclass
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple, Union
 
 
 @dataclass
@@ -92,6 +94,10 @@ class BridgeError(Exception):
     """Base exception for all AltirraBridge client errors."""
 
 
+class BridgeTimeoutError(BridgeError, TimeoutError):
+    """Deadline expired. The connection is closed, no command was replayed."""
+
+
 class AuthError(BridgeError):
     """The HELLO handshake was rejected (bad or missing token)."""
 
@@ -141,13 +147,64 @@ class AltirraBridge:
     # Construction
     # ------------------------------------------------------------------
 
-    def __init__(self) -> None:
+    def __init__(self, timeout: Optional[float] = 30.0) -> None:
+        """Set a wall-clock budget in seconds per request, or None to disable.
+
+        Use a longer timeout for prolonged emulation runs. A timeout does
+        not imply the server cancelled the request. Reconnect and verify
+        state before issuing further commands.
+        """
+        self.timeout = timeout
+        self._deadline: Optional[float] = None
         self._sock: Optional[socket.socket] = None
-        self._recv_buf = b""
+        self._recv_buf = bytearray()
         self._authenticated = False
 
+    @property
+    def timeout(self) -> Optional[float]:
+        return self._timeout
+
+    @timeout.setter
+    def timeout(self, seconds: Optional[float]) -> None:
+        if seconds is not None and (not math.isfinite(seconds) or seconds <= 0):
+            raise ValueError("timeout must be positive and finite or None")
+        self._timeout = seconds
+
+    @contextlib.contextmanager
+    def _budget(self) -> Iterator[None]:
+        # A combined operation (connect + HELLO, FRAME + FRAME_STATUS)
+        # shares one absolute deadline across all of its transport calls.
+        prev = self._deadline
+        if prev is None and self.timeout is not None:
+            self._deadline = time.monotonic() + self.timeout
+        try:
+            yield
+        except (RemoteError, BridgeTimeoutError):
+            raise
+        except socket.timeout as e:
+            self.close()
+            raise BridgeTimeoutError(
+                "Bridge timed out and disconnected. Check state before retrying."
+            ) from e
+        except OSError as e:
+            self.close()
+            raise BridgeError(f"Bridge transport failed: {e}") from e
+        except BaseException:
+            self.close()
+            raise
+        finally:
+            self._deadline = prev
+
+    def _remaining(self) -> Optional[float]:
+        if self._deadline is None:
+            return None
+        left = self._deadline - time.monotonic()
+        if left <= 0:
+            raise socket.timeout()
+        return left
+
     @classmethod
-    def from_token_file(cls, path: str) -> "AltirraBridge":
+    def from_token_file(cls, path: str, timeout: Optional[float] = 30.0) -> "AltirraBridge":
         """Read a token file written by AltirraSDL on startup, connect
         to the address it names, perform the HELLO handshake, and
         return a ready-to-use bridge instance.
@@ -168,9 +225,10 @@ class AltirraBridge:
         if len(lines) < 2:
             raise BridgeError(f"token file is malformed: {path}")
         addr, token = lines[0], lines[1]
-        b = cls()
-        b.connect(addr)
-        b.hello(token)
+        b = cls(timeout=timeout)
+        with b._budget():
+            b.connect(addr)
+            b.hello(token)
         return b
 
     # ------------------------------------------------------------------
@@ -187,14 +245,17 @@ class AltirraBridge:
         * ``tcp:127.0.0.1:54321`` — loopback TCP (all platforms)
         * ``unix:/path/to/sock`` — POSIX filesystem UDS (POSIX only)
         """
+        self.close()
         if addr_spec.startswith("tcp:"):
             rest = addr_spec[4:]
             host, _, port_str = rest.rpartition(":")
             if not host or not port_str:
                 raise BridgeError(f"bad tcp spec: {addr_spec}")
             port = int(port_str)
-            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            s.connect((host, port))
+            with self._budget():
+                self._sock = s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                s.settimeout(self._remaining())
+                s.connect((host, port))
             # Disable Nagle on the client side. The server already
             # sets TCP_NODELAY on accept, but the option is
             # per-direction — without this, small client writes get
@@ -207,13 +268,12 @@ class AltirraBridge:
                 pass  # non-fatal; connection still works, just slower
         elif addr_spec.startswith("unix:"):
             path = addr_spec[5:]
-            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            s.connect(path)
+            with self._budget():
+                self._sock = s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                s.settimeout(self._remaining())
+                s.connect(path)
         else:
             raise BridgeError(f"unsupported addr spec: {addr_spec}")
-        self._sock = s
-        self._recv_buf = b""
-        self._authenticated = False
 
     def hello(self, token: str) -> dict:
         """Authenticate. Returns the server's HELLO response payload
@@ -235,6 +295,7 @@ class AltirraBridge:
             except OSError:
                 pass
             self._sock = None
+        self._recv_buf.clear()
         self._authenticated = False
 
     def __enter__(self) -> "AltirraBridge":
@@ -252,7 +313,7 @@ class AltirraBridge:
         return self._cmd_ok("PING")
 
     def pause(self) -> dict:
-        """Pause the simulator. Cancels any active FRAME gate."""
+        """Pause the simulator after any active gate releases."""
         return self._cmd_ok("PAUSE")
 
     def resume(self) -> dict:
@@ -266,9 +327,42 @@ class AltirraBridge:
         ``n`` must be ``>= 1`` and reasonable (the server caps it at
         one million to catch obvious bugs).
         """
+        return self._cmd_ok(self._frame_command(n))
+
+    @staticmethod
+    def _frame_command(n: int) -> str:
         if not isinstance(n, int) or n < 1:
             raise BridgeError("frame count must be an integer >= 1")
-        return self._cmd_ok(f"FRAME {n}")
+        return f"FRAME {n}"
+
+    def frame_status(self) -> dict:
+        """Wait for the last FRAME or RUN_UNTIL and report its stop reason."""
+        return self._cmd_ok("FRAME_STATUS")
+
+    def run_frames_and_wait(self, n: int = 1) -> dict:
+        """Run up to n frames. Inspect frames_run, stopped_early and reason."""
+        command = self._frame_command(n)
+        with self._budget():
+            self._cmd_ok(command)
+            return self.frame_status()
+
+    def run_until(self, frames: int, *, pc: Optional[int] = None,
+                  memory: Optional[Sequence[Tuple[int, int]]] = None,
+                  changed_only: bool = True, history: int = 0,
+                  cpu: bool = True) -> dict:
+        """Run until PC, breakpoint, pause or frame limit and sample state.
+
+        Pass memory as (address, byte_count) pairs, up to 4096 bytes total.
+        The returned reason distinguishes the target PC from the frame limit.
+        """
+        cmd = f"RUN_UNTIL frames={frames:d}"
+        if pc is not None:
+            cmd += f" pc=${pc:x}"
+        if memory:
+            cmd += " memory=" + ",".join(
+                f"${addr:x}:{length:d}" for addr, length in memory)
+        cmd += f" changed_only={int(changed_only)} history={history:d} cpu={int(cpu)}"
+        return self._cmd_ok(cmd)
 
     def cycles(self, n: int = 1) -> dict:
         """Run n emulated machine cycles and pause. The next command is
@@ -1139,7 +1233,36 @@ class AltirraBridge:
         resp = self._cmd_ok(f"DISASM ${addr:x} {count}")
         return resp.get("insns", [])
 
-    def history(self, count: int = 64) -> list:
+    def _history(self, count: int, compact: bool,
+                 fields: Optional[Union[str, Sequence[str]]],
+                 pc_start: Optional[int], pc_end: Optional[int]) -> dict:
+        cmd = f"HISTORY {count:d}"
+        if compact:
+            cmd += " format=compact"
+        if fields is not None:
+            names = fields if isinstance(fields, str) else ",".join(fields)
+            cmd += " " + _quote_token("fields=" + names)
+        if pc_start is not None:
+            cmd += f" pc_start=${pc_start:x}"
+        if pc_end is not None:
+            cmd += f" pc_end=${pc_end:x}"
+        return self._cmd_ok(cmd)
+
+    def history_compact(self, count: int = 64, *,
+                        fields: Optional[Union[str, Sequence[str]]] = None,
+                        pc_start: Optional[int] = None,
+                        pc_end: Optional[int] = None) -> dict:
+        """Return columns and rows for the newest matching instructions.
+
+        fields is a list of names or a comma-separated string. PC bounds
+        select the half-open interval [pc_start, pc_end).
+        """
+        return self._history(count, True, fields, pc_start, pc_end)
+
+    def history(self, count: int = 64, *,
+                fields: Optional[Union[str, Sequence[str]]] = None,
+                pc_start: Optional[int] = None,
+                pc_end: Optional[int] = None) -> list:
         """Return the last ``count`` CPU history entries, oldest
         first. Each entry has ``cycle``, ``pc``, ``op``,
         ``a``/``x``/``y``/``s``/``p``, ``ea``, ``irq``, ``nmi``; on a
@@ -1153,7 +1276,7 @@ class AltirraBridge:
         4096. This is the single biggest RE primitive AltirraBridge
         exposes over the pyA8 reference.
         """
-        resp = self._cmd_ok(f"HISTORY {count}")
+        resp = self._history(count, False, fields, pc_start, pc_end)
         return resp.get("entries", [])
 
     def eval_expr(self, expr: str) -> int:
@@ -1309,37 +1432,80 @@ class AltirraBridge:
         """Linear scan ``[start, end)`` for byte pattern ``pattern``.
         Returns a list of hit addresses (hex strings).
 
-        The server caps the hit count at 1024. Works over the CPU
-        view (banking-aware).
+        The server caps the hit count at 1024. Use iter_memsearch()
+        for a full search. Works over the CPU view (banking-aware).
         """
         hex_pat = pattern.hex()
         resp = self._cmd_ok(
             f"MEMSEARCH {hex_pat} start=${start:x} end=${end:x}")
         return list(resp.get("hits", []))
 
+    def memsearch_page(self, pattern: Union[bytes, str], start: int = 0,
+                       end: int = 0x10000, limit: int = 1024) -> dict:
+        """Search for bytes or a hex string and include continuation metadata."""
+        if isinstance(pattern, str):
+            try:
+                pattern = bytes.fromhex(pattern)
+            except ValueError as e:
+                raise BridgeError("expected a hexadecimal byte pattern") from e
+        if not pattern or not 1 <= limit <= 1024:
+            raise BridgeError("expected a nonempty pattern and limit 1..1024")
+        resp = self._cmd_ok(
+            f"MEMSEARCH {pattern.hex()} start=${start:x} end=${end:x} limit={limit:d}")
+        if "has_more" not in resp or "next_start" not in resp:
+            raise BridgeError("server does not support paginated MEMSEARCH")
+        return resp
+
+    def iter_memsearch(self, pattern: Union[bytes, str], start: int = 0,
+                       end: int = 0x10000, limit: int = 1024) -> Iterator[str]:
+        """Yield every matching hex address. Pause first for a stable view."""
+        while True:
+            page = self.memsearch_page(pattern, start, end, limit)
+            yield from page["hits"]
+            if not page["has_more"]:
+                return
+            cursor = page["next_start"]
+            if not isinstance(cursor, str) or not cursor.startswith("$"):
+                raise BridgeError("invalid MEMSEARCH continuation")
+            try:
+                next_start = int(cursor[1:], 16)
+            except ValueError as e:
+                raise BridgeError("invalid MEMSEARCH continuation") from e
+            if not start < next_start < end:
+                raise BridgeError("MEMSEARCH continuation outside remaining range")
+            start = next_start
+
     # --- Profiler ---
 
-    def profile_start(self, mode: str = "insns") -> dict:
+    @staticmethod
+    def _session_arg(session_id: Optional[int]) -> str:
+        return "" if session_id is None else f" session_id={session_id:d}"
+
+    def profile_start(self, mode: str = "insns", *, restart: bool = False,
+                      session_id: Optional[int] = None) -> dict:
         """Start the CPU profiler.
 
         ``mode`` is ``"insns"`` (default, flat per-address hot list),
         ``"functions"``, ``"callgraph"`` (enables
         :meth:`profile_dump_tree`), or ``"basicblock"``.
         """
-        return self._cmd_ok(f"PROFILE_START mode={mode}")
+        cmd = "PROFILE_START " + _quote_token("mode=" + mode)
+        if restart:
+            cmd += " restart=true"
+        return self._cmd_ok(cmd + self._session_arg(session_id))
 
-    def profile_stop(self) -> dict:
+    def profile_stop(self, *, session_id: Optional[int] = None) -> dict:
         """Stop the profiler. Must be called before ``profile_dump*``
-        because the underlying session-take is destructive and would
-        corrupt the running builder.
+        to read the completed recording. Set session_id to guard against
+        stopping a different capture.
         """
-        return self._cmd_ok("PROFILE_STOP")
+        return self._cmd_ok("PROFILE_STOP" + self._session_arg(session_id))
 
     def profile_status(self) -> dict:
-        """Return ``{"enabled": bool, "running": bool}``."""
+        """Return profiler enabled/running flags, owner and session_id."""
         return self._cmd_ok("PROFILE_STATUS")
 
-    def profile_dump(self, top: int = 32) -> dict:
+    def profile_dump(self, top: int = 32, *, session_id: Optional[int] = None) -> dict:
         """Dump the top ``top`` hot addresses. Returns a dict with
         ``total_cycles``, ``total_insns``, ``count``, and ``hot``
         (list of ``{addr, addr24, gaddr, cycles, insns, calls}``).
@@ -1349,16 +1515,16 @@ class AltirraBridge:
         is the low 24 bits of ``gaddr``; mapped-memory records may encode
         a cartridge or PORTB bank rather than the CPU program bank.
         """
-        return self._cmd_ok(f"PROFILE_DUMP top={top}")
+        return self._cmd_ok(f"PROFILE_DUMP top={top}" + self._session_arg(session_id))
 
-    def profile_dump_tree(self) -> list:
+    def profile_dump_tree(self, *, session_id: Optional[int] = None) -> list:
         """Dump the hierarchical call tree. Only valid in ``callgraph``
         mode. Returns a list of nodes with ``ctx``, ``parent``,
         ``addr``, ``addr24``, ``gaddr``, ``calls``, ``excl_cycles``, ``excl_insns``,
         ``incl_cycles``, ``incl_insns``. Walk the parent chain to
         render the tree.
         """
-        resp = self._cmd_ok("PROFILE_DUMP_TREE")
+        resp = self._cmd_ok("PROFILE_DUMP_TREE" + self._session_arg(session_id))
         return resp.get("nodes", [])
 
     # --- Verifier ---
@@ -1397,29 +1563,33 @@ class AltirraBridge:
     def _send_command(self, command: str) -> dict:
         if self._sock is None:
             raise BridgeError("not connected")
-        if not command.endswith("\n"):
-            command += "\n"
-        try:
-            self._sock.sendall(command.encode("utf-8"))
-        except OSError as e:
-            raise BridgeError(f"send failed: {e}") from e
-
-        line = self._recv_line()
-        try:
-            return json.loads(line)
-        except json.JSONDecodeError as e:
-            raise BridgeError(f"bad JSON from server: {line!r}") from e
-
-    def _recv_line(self) -> str:
-        assert self._sock is not None
-        while b"\n" not in self._recv_buf:
+        if "\n" in command or "\r" in command:
+            raise BridgeError("expected a single Bridge command")
+        with self._budget():
+            data = (command + "\n").encode("utf-8")
+            self._sock.settimeout(self._remaining())
+            self._sock.sendall(data)
+            line = self._recv_line()
             try:
-                chunk = self._sock.recv(65536)
-            except OSError as e:
-                raise BridgeError(f"recv failed: {e}") from e
+                reply = json.loads(line.decode("utf-8"))
+            except (ValueError, RecursionError) as e:
+                raise BridgeError(f"invalid Bridge JSON ({len(line)} bytes)") from e
+            if not isinstance(reply, dict) or type(reply.get("ok")) is not bool:
+                raise BridgeError("malformed Bridge reply")
+            return reply
+
+    def _recv_line(self) -> bytearray:
+        assert self._sock is not None
+        offset = 0
+        while True:
+            end = self._recv_buf.find(b"\n", offset)
+            if end >= 0:
+                line = self._recv_buf[:end]
+                del self._recv_buf[:end + 1]
+                return line
+            offset = len(self._recv_buf)
+            self._sock.settimeout(self._remaining())
+            chunk = self._sock.recv(65536)
             if not chunk:
-                raise BridgeError("peer closed connection")
-            self._recv_buf += chunk
-        line, _, rest = self._recv_buf.partition(b"\n")
-        self._recv_buf = rest
-        return line.decode("utf-8", errors="replace").rstrip("\r")
+                raise BridgeError("peer closed connection before a complete reply")
+            self._recv_buf.extend(chunk)

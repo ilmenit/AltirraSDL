@@ -159,6 +159,9 @@ jobs:
           ls -lh build/bridge-c-examples-linux/01_ping build/bridge-c-examples-linux/02_peek_regs \
                  build/bridge-c-examples-linux/03_input build/bridge-c-examples-linux/04_paint
 
+      - name: Test bounded execution and reconnect
+        run: python3 src/AltirraSDL/source/bridge/tests/bridge_run_test.py build/bridge-package-linux/src/AltirraBridgeServer/AltirraBridgeServer src/AltirraSDL/AltirraBridge/sdk/python
+
       - name: Test VBXE state, RAM and FX 1.27 blitter
         run: python3 src/AltirraSDL/source/bridge/tests/bridge_vbxe_test.py build/bridge-package-linux/src/AltirraBridgeServer/AltirraBridgeServer src/AltirraSDL/AltirraBridge/sdk/python
 

@@ -14,8 +14,7 @@
   state-read verbs (PIA, GTIA, ANTIC, POKEY) whose responses the
   caller parses via the LastResponse property.
 
-  Higher-level phases (rendering, debugger, profiler) are not
-  wrapped — use the `Rpc` method to send any verb and inspect
+  For commands without a convenience wrapper, use the `Rpc` method to send any verb and inspect
   `LastResponse`; the protocol is text-based and stable.
 
   See docs/PROTOCOL.md for the full wire contract, and
@@ -40,6 +39,7 @@ uses
 
 type
   EBridgeError = class(Exception);
+  EBridgeTimeout = class(EBridgeError);
 
   { CPU register snapshot returned by TAltirraBridge.Regs. Mirrors
     the C SDK's atb_cpu_state_t: 16-bit PC (or 24-bit on 65C816),
@@ -87,6 +87,8 @@ type
     FSocket:       TSocket;
     FConnected:    Boolean;
     FLastResponse: String;
+    FTimeoutMs: LongWord;
+    FDeadline: QWord;
 
     // Line-oriented receive buffer. Responses can be large
     // (MEMDUMP of 64 KB is ~85 KB of base64), so a naive
@@ -96,6 +98,8 @@ type
     FRecvPos:      Integer;
     FRecvLen:      Integer;
 
+    procedure WaitReady(Writing: Boolean);
+    function CheckedRpc(const Cmd: String): String;
     procedure RawSend(const Data; Len: Integer);
     function  RecvByte(out B: Byte): Boolean;
     function  RecvLine: String;
@@ -138,6 +142,8 @@ type
       called by Destroy. }
     procedure Close;
 
+    { One deadline per connect or RPC. Zero disables it. }
+    property TimeoutMs: LongWord read FTimeoutMs write FTimeoutMs;
     property LastResponse: String read FLastResponse;
     property Connected:    Boolean read FConnected;
 
@@ -147,6 +153,21 @@ type
     procedure Pause;
     procedure ResumeEmu;   // 'Resume' is reserved by the TThread API
     procedure Frame(N: LongWord);
+    function FrameStatus: String;
+    function RunFramesAndWait(N: LongWord = 1): String;
+    function RunUntil(Frames: LongWord; PC: Integer = -1;
+      const Memory: String = ''; ChangedOnly: Boolean = True;
+      History: LongWord = 0; CPU: Boolean = True): String;
+    function HistoryEx(Count: LongWord = 64; Compact: Boolean = True;
+      const Fields: String = ''; PCStart: Integer = -1; PCEnd: Integer = -1): String;
+    function MemSearchPage(const Pattern: String; First: LongWord = 0;
+      LimitExclusive: LongWord = 65536; PageSize: LongWord = 1024): String;
+    function ProfileStart(const Mode: String = 'insns'; Restart: Boolean = False;
+      SessionId: LongWord = 0): String;
+    function ProfileStatus: String;
+    function ProfileStop(SessionId: LongWord = 0): String;
+    function ProfileDump(Top: LongWord = 32; SessionId: LongWord = 0): String;
+    function ProfileDumpTree(SessionId: LongWord = 0): String;
     procedure Cycles(N: LongWord);
     procedure Scanlines(N: LongWord);
     function Clock: String;
@@ -332,6 +353,9 @@ type
 
 implementation
 
+uses
+  {$IFDEF WINDOWS}WinSock2{$ELSE}BaseUnix{$ENDIF};
+
 const
   BASE64_CHARS: String[64] =
     'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
@@ -428,6 +452,7 @@ end;
 constructor TAltirraBridge.Create;
 begin
   inherited Create;
+  FTimeoutMs := 30000;
   FSocket := -1;
   FConnected := False;
   FRecvPos := 0;
@@ -450,6 +475,50 @@ begin
   FConnected := False;
 end;
 
+procedure TAltirraBridge.WaitReady(Writing: Boolean);
+var
+  Ready: TFDSet;
+  {$IFDEF WINDOWS}Failed: TFDSet;{$ENDIF}
+  Tv: TTimeVal;
+  Timeout: ^TTimeVal;
+  Ms, NowMs: QWord;
+  Status: Integer;
+begin
+  Timeout := nil;
+  if FTimeoutMs <> 0 then
+  begin
+    NowMs := GetTickCount64;
+    if NowMs >= FDeadline then
+      raise EBridgeTimeout.Create('bridge deadline expired');
+    Ms := FDeadline - NowMs;
+    Tv.tv_sec := Ms div 1000;
+    Tv.tv_usec := (Ms mod 1000) * 1000;
+    Timeout := @Tv;
+  end;
+  {$IFDEF WINDOWS}
+  FD_ZERO(Ready);
+  FD_SET(FSocket, Ready);
+  Failed := Ready;
+  if Writing then
+    Status := WinSock2.Select(0, nil, @Ready, @Failed, Timeout)
+  else
+    Status := WinSock2.Select(0, @Ready, nil, nil, Timeout);
+  {$ELSE}
+  if FSocket >= SizeOf(Ready) * 8 then
+    raise EBridgeError.Create('socket exceeds select descriptor limit');
+  fpFD_ZERO(Ready);
+  fpFD_SET(FSocket, Ready);
+  if Writing then
+    Status := fpSelect(FSocket + 1, nil, @Ready, nil, @Tv)
+  else
+    Status := fpSelect(FSocket + 1, @Ready, nil, nil, Timeout);
+  {$ENDIF}
+  if Status = 0 then
+    raise EBridgeTimeout.Create('bridge deadline expired');
+  if Status < 0 then
+    raise EBridgeError.CreateFmt('select failed (errno=%d)', [SocketError]);
+end;
+
 procedure TAltirraBridge.RawSend(const Data; Len: Integer);
 var
   P: PByte;
@@ -462,7 +531,12 @@ begin
   Rem := Len;
   while Rem > 0 do
   begin
-    Sent := fpSend(FSocket, P, Rem, 0);
+    WaitReady(True);
+    if Rem > 16384 then Sent := 16384 else Sent := Rem;
+    Sent := fpSend(FSocket, P, Sent, {$IFDEF LINUX}MSG_NOSIGNAL{$ELSE}0{$ENDIF});
+    if (Sent < 0) and
+       (SocketError = {$IFDEF WINDOWS}WSAEWOULDBLOCK{$ELSE}ESysEAGAIN{$ENDIF}) then
+      Continue;
     if Sent <= 0 then
       raise EBridgeError.CreateFmt(
         'send failed (errno=%d)', [SocketError]);
@@ -477,7 +551,11 @@ var
 begin
   if FRecvPos >= FRecvLen then
   begin
-    N := fpRecv(FSocket, @FRecvBuf[0], SizeOf(FRecvBuf), 0);
+    repeat
+      WaitReady(False);
+      N := fpRecv(FSocket, @FRecvBuf[0], SizeOf(FRecvBuf), 0);
+    until (N >= 0) or
+      (SocketError <> {$IFDEF WINDOWS}WSAEWOULDBLOCK{$ELSE}ESysEAGAIN{$ENDIF});
     if N <= 0 then
     begin
       Result := False;
@@ -526,9 +604,19 @@ end;
 
 function TAltirraBridge.Rpc(const Cmd: String): String;
 begin
-  SendLine(Cmd);
-  Result := RecvLine;
-  FLastResponse := Result;
+  if (Pos(#10, Cmd) <> 0) or (Pos(#13, Cmd) <> 0) then
+    raise EBridgeError.Create('expected a single command');
+  FDeadline := GetTickCount64 + FTimeoutMs;
+  FLastResponse := '';
+  try
+    SendLine(Cmd);
+    Result := RecvLine;
+    FLastResponse := Result;
+  except
+    // A delayed response must never satisfy the next request.
+    Close;
+    raise;
+  end;
 end;
 
 procedure TAltirraBridge.CheckOk(const Resp, Context: String);
@@ -581,6 +669,9 @@ procedure TAltirraBridge.Connect(const AddrSpec: String);
 var
   Addr: TBridgeAddress;
   SockAddr: TInetSockAddr;
+  Err: LongInt;
+  Len: TSockLen;
+  {$IFDEF WINDOWS}NonBlocking: LongWord;{$ELSE}Flags: LongInt;{$ENDIF}
 begin
   Close;
   Addr := ParseAddress(AddrSpec);
@@ -590,13 +681,33 @@ begin
   SockAddr.sin_family := AF_INET;
   SockAddr.sin_port   := htons(Addr.Port);
   SockAddr.sin_addr   := StrToNetAddr(Addr.Host);
-  if fpConnect(FSocket, @SockAddr, SizeOf(SockAddr)) <> 0 then
-  begin
-    CloseSocket(FSocket);
-    FSocket := -1;
-    raise EBridgeError.CreateFmt(
-      'connect %s:%d failed (errno=%d)',
-      [Addr.Host, Addr.Port, SocketError]);
+  try
+    FDeadline := GetTickCount64 + FTimeoutMs;
+    {$IFDEF WINDOWS}
+    NonBlocking := 1;
+    if ioctlsocket(FSocket, FIONBIO, NonBlocking) <> 0 then
+    {$ELSE}
+    Flags := fpFcntl(FSocket, F_GETFL);
+    if (Flags < 0) or (fpFcntl(FSocket, F_SETFL, Flags or O_NONBLOCK) < 0) then
+    {$ENDIF}
+      raise EBridgeError.Create('cannot configure nonblocking socket');
+    if fpConnect(FSocket, @SockAddr, SizeOf(SockAddr)) <> 0 then
+    begin
+      Err := SocketError;
+      if (Err = {$IFDEF WINDOWS}WSAEWOULDBLOCK{$ELSE}ESysEINPROGRESS{$ENDIF}) then
+      begin
+        WaitReady(True);
+        Len := SizeOf(Err);
+        if fpGetSockOpt(FSocket, SOL_SOCKET, SO_ERROR, @Err, @Len) <> 0 then
+          Err := SocketError;
+      end;
+      if Err <> 0 then
+        raise EBridgeError.CreateFmt('connect %s:%d failed (errno=%d)',
+          [Addr.Host, Addr.Port, Err]);
+    end;
+  except
+    Close;
+    raise;
   end;
   FConnected := True;
   FRecvPos := 0;
@@ -793,6 +904,87 @@ end;
 // ---------------------------------------------------------------------
 //  Phase 2 — state read
 // ---------------------------------------------------------------------
+
+function TAltirraBridge.CheckedRpc(const Cmd: String): String;
+begin
+  Result := Rpc(Cmd);
+  CheckOk(Result, Cmd);
+end;
+
+function TAltirraBridge.FrameStatus: String;
+begin
+  Result := CheckedRpc('FRAME_STATUS');
+end;
+
+function TAltirraBridge.RunFramesAndWait(N: LongWord): String;
+begin
+  Frame(N);
+  Result := FrameStatus;
+end;
+
+function TAltirraBridge.RunUntil(Frames: LongWord; PC: Integer;
+  const Memory: String; ChangedOnly: Boolean; History: LongWord; CPU: Boolean): String;
+var
+  Cmd: String;
+begin
+  Cmd := Format('RUN_UNTIL frames=%d changed_only=%d history=%d cpu=%d',
+    [Frames, Ord(ChangedOnly), History, Ord(CPU)]);
+  if PC <> -1 then Cmd := Cmd + ' pc=' + IntToStr(PC);
+  if Memory <> '' then Cmd := Cmd + ' memory=' + Memory;
+  Result := CheckedRpc(Cmd);
+end;
+
+function TAltirraBridge.HistoryEx(Count: LongWord; Compact: Boolean;
+  const Fields: String; PCStart: Integer; PCEnd: Integer): String;
+var
+  Cmd: String;
+begin
+  Cmd := 'HISTORY ' + IntToStr(Count);
+  if Compact then Cmd := Cmd + ' format=compact';
+  if Fields <> '' then Cmd := Cmd + ' fields=' + Fields;
+  if PCStart <> -1 then Cmd := Cmd + ' pc_start=' + IntToStr(PCStart);
+  if PCEnd <> -1 then Cmd := Cmd + ' pc_end=' + IntToStr(PCEnd);
+  Result := CheckedRpc(Cmd);
+end;
+
+function TAltirraBridge.MemSearchPage(const Pattern: String; First: LongWord;
+  LimitExclusive: LongWord; PageSize: LongWord): String;
+begin
+  Result := CheckedRpc(Format('MEMSEARCH %s start=%d end=%d limit=%d',
+    [Pattern, First, LimitExclusive, PageSize]));
+end;
+
+function SessionArg(Id: LongWord): String;
+begin
+  if Id = 0 then Result := '' else Result := ' session_id=' + IntToStr(Id);
+end;
+
+function TAltirraBridge.ProfileStart(const Mode: String; Restart: Boolean;
+  SessionId: LongWord): String;
+begin
+  Result := CheckedRpc('PROFILE_START mode=' + Mode + ' restart=' +
+    IntToStr(Ord(Restart)) + SessionArg(SessionId));
+end;
+
+function TAltirraBridge.ProfileStatus: String;
+begin
+  Result := CheckedRpc('PROFILE_STATUS');
+end;
+
+function TAltirraBridge.ProfileStop(SessionId: LongWord): String;
+begin
+  Result := CheckedRpc('PROFILE_STOP' + SessionArg(SessionId));
+end;
+
+function TAltirraBridge.ProfileDump(Top: LongWord; SessionId: LongWord): String;
+begin
+  Result := CheckedRpc('PROFILE_DUMP top=' + IntToStr(Top) + SessionArg(SessionId));
+end;
+
+function TAltirraBridge.ProfileDumpTree(SessionId: LongWord): String;
+begin
+  Result := CheckedRpc('PROFILE_DUMP_TREE' + SessionArg(SessionId));
+end;
 
 procedure TAltirraBridge.Cycles(N: LongWord);
 begin

@@ -110,6 +110,7 @@ struct PendingCall {
 	std::string toolName;
 	std::string argsJson;       // re-parsed when a Deferred call runs
 	uint32_t frames = 0;
+	bool summary = false;
 	uint64_t deadlineMs = 0;
 
 	// Progress reporting: requested by a params._meta.progressToken on a
@@ -355,8 +356,8 @@ bool IsGateBusy() {
 }
 
 void CancelFrameGate(ATSimulator& sim) {
-	if (g_mcp.ctx.framesRemaining > 0) {
-		g_mcp.ctx.framesRemaining = 0;
+	if (g_mcp.ctx.framesRemaining) {
+		ATBridge::CancelFrameRun(g_mcp.ctx, sim);
 		sim.Pause();
 	}
 }
@@ -407,6 +408,7 @@ bool ExecuteToolCall(const CallInfo& info, const std::string& name,
 	call.sessionId = info.sessionId;
 	call.toolName = name;
 	call.frames = outcome.pendingFrames;
+	call.summary = outcome.summary;
 	call.deadlineMs = NowMs() + outcome.timeoutMs;
 	call.progressTokenJson = info.progressTokenJson;
 	call.acceptsEventStream = info.acceptsEventStream;
@@ -527,7 +529,7 @@ void ServicePending(uint64_t now) {
 				ToolEnv env { sim, g_mcp.ctx };
 				const PendingCall call = front;
 				g_mcp.pending.pop_front();
-				CompleteCall(call, BuildAsyncCompletedResult(env, reply));
+				CompleteCall(call, BuildAsyncCompletedResult(env, reply, call.summary));
 				continue;
 			}
 
@@ -536,7 +538,7 @@ void ServicePending(uint64_t now) {
 				sim.Pause();
 				const PendingCall call = front;
 				g_mcp.pending.pop_front();
-				CompleteCall(call, ToolErrorResult("Timed out; the step or bare boot was cancelled "
+				CompleteCall(call, ToolErrorResult("Timed out; the operation was cancelled "
 					"and the emulator has been paused."));
 				continue;
 			}
@@ -549,7 +551,7 @@ void ServicePending(uint64_t now) {
 				ToolEnv env { sim, g_mcp.ctx };
 				const PendingCall call = front;
 				g_mcp.pending.pop_front();
-				CompleteCall(call, BuildFramesCompletedResult(env, call.frames));
+				CompleteCall(call, BuildFramesCompletedResult(env));
 				continue;
 			}
 

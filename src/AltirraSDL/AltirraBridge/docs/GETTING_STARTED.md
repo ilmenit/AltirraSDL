@@ -43,12 +43,27 @@ from altirra_bridge import AltirraBridge
 
 with AltirraBridge.from_token_file("/tmp/altirra-bridge-12345.token") as a:
     a.ping()
-    a.frame(60)        # advance 60 frames then re-pause
-    print(a.ping())    # round-trip after frame stepping
+    result = a.run_frames_and_wait(60)
+    print(result["reason"], result["frames_run"])
 ```
 
 The Python package is in `sdk/python/`. Install with
 `pip install ./sdk/python/`.
+
+## Deadlines and recovery
+
+The SDKs default to 30 seconds. Set Python `timeout=90` on
+`from_token_file`, C `atb_set_timeout_ms(c, 90000)` or Pascal
+`Bridge.TimeoutMs := 90000` before long runs. Python `None` and C/Pascal
+zero disable the deadline. A timeout raises `BridgeTimeoutError`,
+returns `ATB_ERR_TIMEOUT` or raises `EBridgeTimeout`, respectively.
+
+Close the stream on a timeout or partial reply. Reconnect using the
+current token file and inspect the paused state, memory or profiler
+status. A command may already have taken effect. Never automatically
+replay an input, memory write or profiler start. Older servers support
+the legacy `FRAME` followed by `PING` barrier but cannot confirm the
+completed count. Use matching server and SDK versions for the new verbs.
 
 ## 3. Connect from C
 
@@ -63,8 +78,8 @@ int main(int argc, char** argv) {
         return 1;
     }
     atb_ping(c);
-    atb_frame(c, 60);
-    atb_ping(c);
+    if (atb_run_frames_and_wait(c, 60) == ATB_OK)
+        puts(atb_last_response(c));
     atb_close(c);
     return 0;
 }

@@ -43,13 +43,25 @@ a.hello("9ec0...e4")
 a.ping()                          # round-trip liveness check
 a.pause()                         # halt the simulator
 a.resume()                        # resume free-running
-a.frame(60)                       # run exactly 60 frames then re-pause
+a.frame(60)                       # request up to 60 frames
 a.quit()                          # ask the server to exit
 ```
 
-The frame gate is the main timing primitive. After `a.frame(60)`
-the simulator runs 60 frames; the next command blocks server-side
-until the gate releases. Use it for deterministic test sequencing.
+Use `a.run_frames_and_wait(60)` to check actual progress, or call
+`a.frame_status()` after `a.frame(60)`. For one bounded snapshot use
+`a.run_until(120, pc=0x207a, memory=[(0x80, 2)], history=8)`. Check
+`reason` before assuming the target was reached. The command collects
+its own history even if continuous recording is off.
+
+For longer traces enable `a.config("history","true")` before running,
+then select `a.history_compact(16, fields="pc,op,ea", pc_start=0x2000,
+pc_end=0x3000)`. Use `a.iter_memsearch("2059e4", limit=32)` while paused
+to process all matches locally. `a.memsearch_page` returns one page.
+
+Set `timeout=60` on `from_token_file` for long runs. The default is 30
+seconds. After `BridgeTimeoutError`, reconnect and inspect the machine
+before deciding how to continue. `altirra-macro --compact --timeout 60`
+minifies the JSON result for CLI clients.
 
 ## Reading state
 
@@ -259,8 +271,10 @@ for node in a.profile_dump_tree():
           f"addr={node['addr']}  incl={node['incl_cycles']}")
 ```
 
-**`profile_dump*` is destructive**: the second call returns empty
-data. Restart the profiler to collect a fresh session.
+A stopped session stays readable until cleared or replaced. Use
+`sid = a.profile_start()["session_id"]`, then `a.profile_stop(session_id=sid)`
+and `a.profile_dump(session_id=sid)`. A second start while recording is
+rejected. Inspect `a.profile_status()` after reconnecting.
 
 ## Verifier
 

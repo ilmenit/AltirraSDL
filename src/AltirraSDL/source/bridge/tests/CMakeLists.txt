@@ -39,6 +39,14 @@ if(TARGET AltirraBridgeServer)
 	set_tests_properties(bridge-timing PROPERTIES
 		TIMEOUT 60
 		ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")
+	add_test(NAME bridge-run
+		COMMAND ${Python3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/bridge_run_test.py
+			$<TARGET_FILE:AltirraBridgeServer>
+			${CMAKE_SOURCE_DIR}/src/AltirraSDL/AltirraBridge/sdk/python)
+	set_tests_properties(bridge-run PROPERTIES
+		TIMEOUT 60
+		ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")
 	add_test(NAME bridge-defaults
 		COMMAND ${Python3_EXECUTABLE}
 			${CMAKE_CURRENT_SOURCE_DIR}/bridge_defaults_test.py
@@ -91,6 +99,11 @@ if(TARGET AltirraSDL AND ALTIRRA_BRIDGE)
 endif()
 
 if(TARGET AltirraBridgeServer AND ALTIRRA_MCP)
+    add_test(NAME bridge-sdk
+        COMMAND ${Python3_EXECUTABLE} -m unittest discover
+            -s ${CMAKE_SOURCE_DIR}/tests -p test_bridge_sdk.py)
+    set_tests_properties(bridge-sdk PROPERTIES
+        TIMEOUT 60 ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")
     add_test(NAME bridge-macro
         COMMAND ${Python3_EXECUTABLE} -m unittest discover
             -s ${CMAKE_SOURCE_DIR}/tests -p test_bridge_macro.py)

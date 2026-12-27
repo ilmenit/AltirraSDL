@@ -8,6 +8,7 @@
 
 #include "bridge_server.h"
 #include "bridge_context.h"
+#include "bridge_run.h"
 #include "bridge_commands_state.h"
 #include "bridge_commands_timing.h"
 #include "bridge_commands_write.h"
@@ -108,6 +109,8 @@ std::vector<ClientContext *> g_contexts;
 // Context that started the in-flight CYCLES/SCANLINES step or BOOT_BARE
 // (the timing and bare-boot modules hold a single global gate each).
 ClientContext *g_asyncOwner = nullptr;
+// A compound run keeps the timeline until its snapshot is delivered.
+ClientContext *g_runOwner = nullptr;
 
 // ---------------------------------------------------------------------------
 // Token generation and token file
@@ -205,9 +208,9 @@ void OnClientDisconnected(ATSimulator& sim) {
 	// console switches, and its held raw keys. Without the gate reset
 	// a client that crashes mid-FRAME-loop would leave the next client
 	// connecting to a sim that's still counting down through queued
-	// frames. We do NOT call sim.Pause() here — leave the sim in
-	// whatever running state it currently has so the new client sees
-	// consistent state. The context owns its own PIA input slot, so
+	// frames. A cancelled RUN_UNTIL pauses for recovery. Legacy FRAME
+	// leaves the simulator running as before.
+	// The context owns its own PIA input slot, so
 	// this never stomps on real-gamepad, real-keyboard or MCP input.
 	ReleaseContext(g_state.ctx, sim);
 }
@@ -217,7 +220,7 @@ void OnClientDisconnected(ATSimulator& sim) {
 // ---------------------------------------------------------------------------
 
 bool ShouldLogCommand(const std::string& verb) {
-	return verb == "PAUSE" || verb == "RESUME" || verb == "FRAME"
+	return verb == "PAUSE" || verb == "RESUME" || verb == "FRAME" || verb == "RUN_UNTIL"
 		|| verb == "CYCLES" || verb == "SCANLINES" || verb == "POKEY_TRACE"
 		|| verb == "WARP"
 		|| verb == "QUIT" || verb == "POKE" || verb == "POKE16"
@@ -317,7 +320,9 @@ void AttachContext(ClientContext& ctx, ATSimulator& sim) {
 
 void ReleaseContext(ClientContext& ctx, ATSimulator& sim) {
 	ctx.completionPending = false;
-	ctx.framesRemaining = 0;
+	CancelAsync(ctx, sim);
+	CancelFrameRun(ctx, sim);
+	ctx.frameStatus.clear();
 	if (!ctx.attached)
 		return;
 	SelectInputState(&ctx.input);
@@ -326,7 +331,9 @@ void ReleaseContext(ClientContext& ctx, ATSimulator& sim) {
 
 void DetachContext(ClientContext& ctx, ATSimulator& sim) {
 	ctx.completionPending = false;
-	ctx.framesRemaining = 0;
+	CancelAsync(ctx, sim);
+	CancelFrameRun(ctx, sim);
+	ctx.frameStatus.clear();
 	if (!ctx.attached)
 		return;
 	SelectInputState(&ctx.input);
@@ -342,15 +349,23 @@ void DetachContext(ClientContext& ctx, ATSimulator& sim) {
 }
 
 bool IsAsyncBusy() {
-	return IsTimingGateActive() || IsBareBootGateActive();
+	return g_runOwner || IsTimingGateActive() || IsBareBootGateActive();
 }
 
 bool IsAsyncOwnedBy(const ClientContext& ctx) {
-	return g_asyncOwner == &ctx && (IsTimingGateActive() || IsBareBootGateActive());
+	return g_runOwner == &ctx
+		|| (g_asyncOwner == &ctx && (IsTimingGateActive() || IsBareBootGateActive()));
 }
 
 bool PollAsync(ClientContext& ctx, ATSimulator& sim, std::string& reply) {
 	reply.clear();
+	if (g_runOwner == &ctx) {
+		if (ctx.runReply.empty())
+			return false;
+		reply.swap(ctx.runReply);
+		g_runOwner = nullptr;
+		return true;
+	}
 	if (g_asyncOwner != &ctx)
 		return true;
 
@@ -373,6 +388,10 @@ bool PollAsync(ClientContext& ctx, ATSimulator& sim, std::string& reply) {
 }
 
 void CancelAsync(ClientContext& ctx, ATSimulator& sim) {
+	if (g_runOwner == &ctx) {
+		CancelFrameRun(ctx, sim);
+		g_runOwner = nullptr;
+	}
 	if (g_asyncOwner != &ctx)
 		return;
 	CancelTimingStep(sim);
@@ -396,13 +415,10 @@ std::string Execute(const std::vector<std::string>& tokens, ATSimulator& sim,
 
 	// Direct callers must not overlap independent runs on the shared
 	// simulator timeline. Socket and MCP dispatch normally queue these.
-	if (verb == "FRAME" || verb == "CYCLES" || verb == "SCANLINES" || verb == "BOOT_BARE") {
-		for (const ClientContext *other : g_contexts) {
-			if (other != &ctx && (other->framesRemaining || other->completionPending))
-				return JsonError("another client is advancing the simulator");
-		}
-		if (IsAsyncBusy() && g_asyncOwner != &ctx)
-			return JsonError("another client is advancing the simulator");
+	if (verb == "FRAME" || verb == "RUN_UNTIL" || verb == "CYCLES"
+		|| verb == "SCANLINES" || verb == "BOOT_BARE") {
+		if (IsAutomationGateActive())
+			return JsonError("a client is already advancing the simulator");
 	}
 
 	// Input commands act on this context's InputState.
@@ -414,15 +430,25 @@ std::string Execute(const std::vector<std::string>& tokens, ATSimulator& sim,
 		return JsonOk();
 	}
 
+	if (verb == "FRAME_STATUS")
+		return FrameStatus(ctx, sim);
+
+	if (verb == "RUN_UNTIL") {
+		std::string reply = StartRunUntil(ctx, sim, tokens);
+		if (reply.empty())
+			g_runOwner = &ctx;
+		return reply;
+	}
+
 	if (verb == "PAUSE") {
 		sim.Pause();
-		ctx.framesRemaining = 0;
+		CancelFrameRun(ctx, sim);
 		return JsonOk();
 	}
 
 	if (verb == "RESUME") {
 		sim.Resume();
-		ctx.framesRemaining = 0;
+		CancelFrameRun(ctx, sim);
 		return JsonOk();
 	}
 
@@ -443,9 +469,7 @@ std::string Execute(const std::vector<std::string>& tokens, ATSimulator& sim,
 		// client's NEXT command will sit in the recv buffer
 		// (un-dispatched) until the gate releases — see the gate
 		// check at the top of TryDispatchOneLine().
-		ctx.framesRemaining = n;
-		ctx.framesInterrupted = 0;
-		sim.Resume();
+		StartFrameRun(ctx, sim, n);
 		std::string payload = "\"frames\":" + std::to_string(n);
 		return JsonOk(payload);
 	}
@@ -628,8 +652,8 @@ bool TryDispatchOneLine(ATSimulator& sim) {
 	}
 
 	std::string response = DispatchCommand(line, sim);
-	if (response.empty() && IsBareBootGateActive())
-		return true; // BOOT_BARE replies later from the normal main loop.
+	if (response.empty() && IsAsyncOwnedBy(g_state.ctx))
+		return true; // BOOT_BARE and RUN_UNTIL reply from the main loop.
 	if (response.rfind("{\"ok\":false", 0) == 0) {
 		std::string logLine = line;
 		if (logLine.size() > 256) {
@@ -697,6 +721,8 @@ void Shutdown(ATSimulator& sim) {
 	CleanupTimingCommands(sim);
 	CancelBareBoot();
 	g_asyncOwner = nullptr;
+	if (g_runOwner)
+		CancelAsync(*g_runOwner, sim);
 	if (!g_state.enabled && !g_state.transport.IsListening() && !g_state.ctx.attached)
 		return;
 	DetachContext(g_state.ctx, sim);
@@ -715,10 +741,8 @@ void Poll(ATSimulator& sim, ATUIState& /*ui*/) {
 	// covers every attached context (bridge socket and MCP server).
 	if (!sim.IsRunning()) {
 		for (ClientContext *ctx : g_contexts) {
-			if (ctx->framesRemaining) {
-				ctx->framesInterrupted = ctx->framesRemaining;
-				ctx->framesRemaining = 0;
-			}
+			if (ctx->framesRemaining)
+				FinishFrameRun(*ctx, sim);
 		}
 	}
 
@@ -734,16 +758,11 @@ void Poll(ATSimulator& sim, ATUIState& /*ui*/) {
 	// Same rule for CYCLES/SCANLINES steps.
 	UpdateTimingCommands(sim);
 
-	// The socket client's BOOT_BARE reply (another front end polls its
-	// own through PollAsync()).
-	std::string bootResponse;
-	if (g_asyncOwner == &g_state.ctx) {
-		bootResponse = PollBareBoot(sim);
-		if (!bootResponse.empty())
-			g_asyncOwner = nullptr;
-	}
-	if (!bootResponse.empty()
-		&& g_state.transport.SendAll(bootResponse.data(), bootResponse.size())
+	// Only the owning frontend may collect a deferred reply.
+	std::string response;
+	PollAsync(g_state.ctx, sim, response);
+	if (!response.empty()
+		&& g_state.transport.SendAll(response.data(), response.size())
 			== IoResult::Error) {
 		g_state.transport.DropClient();
 		OnClientDisconnected(sim);
@@ -757,6 +776,7 @@ void Poll(ATSimulator& sim, ATUIState& /*ui*/) {
 	// single-client slot is free for the new connection. Without this
 	// the second client races into TryAccept() and gets rejected by
 	// the "we already have a client" branch.
+	bool receivedData = false;
 	if (g_state.transport.HasClient()) {
 		// A reply that did not fit the kernel buffer goes out first:
 		// the client is waiting for the rest of it, not typing.
@@ -771,6 +791,7 @@ void Poll(ATSimulator& sim, ATUIState& /*ui*/) {
 		size_t got = 0;
 		IoResult rr = g_state.transport.Recv(buf, sizeof buf, &got);
 		if (rr == IoResult::Ok && got > 0) {
+			receivedData = true;
 			if (!AppendRecvBytes(sim, buf, got))
 				return;  // dropped on cap exceeded
 		} else if (rr == IoResult::PeerClosed || rr == IoResult::Error) {
@@ -780,8 +801,11 @@ void Poll(ATSimulator& sim, ATUIState& /*ui*/) {
 		// WouldBlock = client still alive, just nothing to read.
 	}
 
-	// Step 2. Accept a new client if the slot is free.
-	g_state.transport.TryAccept();
+	// Step 2. The last command and FIN may arrive together. A successful
+	// read only returns the command, so let step 3 consume the pending
+	// EOF before accepting (or rejecting) a reconnect on the next poll.
+	if (!receivedData)
+		g_state.transport.TryAccept();
 
 	if (!g_state.transport.HasClient())
 		return;
@@ -818,21 +842,14 @@ void Poll(ATSimulator& sim, ATUIState& /*ui*/) {
 }
 
 void OnFrameCompleted(ATSimulator& sim) {
-	// Each context counts down its own gate. The simulator re-pauses
-	// once the last active gate releases, so one client's FRAME run is
-	// never cut short by another's.
-	bool released = false;
-	bool stillRunning = false;
+	// A single owner advances the shared timeline. Freeze its result
+	// immediately, before any other frontend can change the simulator.
 	for (ClientContext *ctx : g_contexts) {
-		if (ctx->framesRemaining == 0)
-			continue;
-		if (--ctx->framesRemaining == 0)
-			released = true;
-		else
-			stillRunning = true;
+		if (ctx->framesRemaining && --ctx->framesRemaining == 0) {
+			sim.Pause();
+			FinishFrameRun(*ctx, sim);
+		}
 	}
-	if (released && !stillRunning)
-		sim.Pause();
 }
 
 bool IsFrameGateActive() {
@@ -848,7 +865,7 @@ bool IsAutomationGateActive() {
 		if (ctx->completionPending)
 			return true;
 	}
-	return IsFrameGateActive() || IsTimingGateActive() || IsBareBootGateActive();
+	return IsFrameGateActive() || IsAsyncBusy();
 }
 
 bool IsEnabled() {

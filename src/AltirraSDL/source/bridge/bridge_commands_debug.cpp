@@ -27,6 +27,7 @@
 #include <vd2/system/error.h>
 #include <vd2/system/VDString.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -202,78 +203,150 @@ std::string CmdDisasm(ATSimulator& sim, const std::vector<std::string>& tokens) 
 }
 
 // ===========================================================================
-// HISTORY [count]
+// HISTORY [count] [format=objects|compact] [fields=pc,op,...]
+//                 [pc_start=$xxxx] [pc_end=$xxxx]
 // ===========================================================================
 
-std::string CmdHistory(ATSimulator& sim, const std::vector<std::string>& tokens) {
-	uint32_t count = 64;
-	if (tokens.size() >= 2) {
-		if (!ParseUint(tokens[1], count))
-			return JsonError("HISTORY: bad count");
-	}
-	if (count == 0) count = 1;
-	if (count > 4096) count = 4096;
+namespace {
+struct HistoryColumn {
+	const char *name;
+	std::string (*value)(const ATCPUHistoryEntry&);
+};
 
+using H = ATCPUHistoryEntry;
+const HistoryColumn kHistoryColumns[] = {
+	{"cycle",  [](const H& h) { return std::to_string(h.mCycle); }},
+	{"ucycle", [](const H& h) { return std::to_string(h.mUnhaltedCycle); }},
+	{"pc",     [](const H& h) { return Hex16(h.mPC); }},
+	{"op",     [](const H& h) { return Hex8(h.mOpcode[0]); }},
+	{"a",      [](const H& h) { return Hex8(h.mA); }},
+	{"x",      [](const H& h) { return Hex8(h.mX); }},
+	{"y",      [](const H& h) { return Hex8(h.mY); }},
+	{"s",      [](const H& h) { return Hex8(h.mS); }},
+	{"p",      [](const H& h) { return Hex8(h.mP); }},
+	{"ea",     [](const H& h) { return Hex16(h.mEA); }},
+	{"irq",    [](const H& h) { return std::string(h.mbIRQ ? "true" : "false"); }},
+	{"nmi",    [](const H& h) { return std::string(h.mbNMI ? "true" : "false"); }},
+};
+
+const HistoryColumn kHistory816Columns[] = {
+	{"k",  [](const H& h) { return Hex8(h.mK); }},
+	{"b",  [](const H& h) { return Hex8(h.mB); }},
+	{"sh", [](const H& h) { return Hex8(h.mExt.mSH); }},
+	{"e",  [](const H& h) { return std::to_string(h.mbEmulation ? 1 : 0); }},
+	{"bytes", [](const H& h) {
+		char bytes[16];
+		std::snprintf(bytes, sizeof bytes, "\"%02x%02x%02x%02x\"",
+			h.mOpcode[0], h.mOpcode[1], h.mOpcode[2], h.mOpcode[3]);
+		return std::string(bytes);
+	}},
+};
+}  // namespace
+
+std::string CmdHistory(ATSimulator& sim, const std::vector<std::string>& tokens) {
 	ATCPUEmulator& cpu = sim.GetCPU();
-	// GetHistoryLength() is the ring-buffer CAPACITY (compile-time
-	// constant, 131072). GetHistoryCounter() is the total number of
-	// instructions ever recorded — the only reliable measure of how
-	// many entries are valid. On a freshly booted sim the first few
-	// dozen entries are real; everything beyond the counter is stale
-	// ring-buffer fill.
-	const uint32_t capacity = (uint32_t)cpu.GetHistoryLength();
-	const uint32_t recorded = cpu.GetHistoryCounter();
-	uint32_t valid = recorded < capacity ? recorded : capacity;
+	std::vector<HistoryColumn> columns;
+	for (const auto& col : kHistoryColumns)
+		columns.push_back(col);
+	if (cpu.GetCPUMode() == kATCPUMode_65C816) {
+		for (const auto& col : kHistory816Columns)
+			columns.push_back(col);
+	}
+
+	uint32_t count = 64;
+	uint32_t start = 0, end = 0x10000;
+	bool compact = false;
+	bool projected = false;
+	for (size_t i = 1; i < tokens.size(); ++i) {
+		const auto& tok = tokens[i];
+		const size_t eq = tok.find('=');
+		if (i == 1 && eq == std::string::npos) {
+			if (!ParseUint(tok, count))
+				return JsonError("HISTORY: bad count");
+			continue;
+		}
+		if (eq == std::string::npos)
+			return JsonError("HISTORY: expected key=value");
+		const std::string key = tok.substr(0, eq);
+		const std::string value = tok.substr(eq + 1);
+		if (key == "format") {
+			if (value != "compact" && value != "objects")
+				return JsonError("HISTORY: expected format=objects or format=compact");
+			compact = value == "compact";
+		} else if (key == "pc_start" || key == "pc_end") {
+			if (!ParseUint(value, key == "pc_start" ? start : end))
+				return JsonError("HISTORY: bad PC range");
+		} else if (key == "fields" && !projected) {
+			projected = true;
+			std::vector<HistoryColumn> selected;
+			size_t pos = 0;
+			for (;;) {
+				const size_t comma = value.find(',', pos);
+				const std::string name = value.substr(pos, comma - pos);
+				auto it = std::find_if(columns.begin(), columns.end(),
+					[&](const HistoryColumn& col) { return name == col.name; });
+				if (it == columns.end())
+					return JsonError("HISTORY: unknown or repeated field: " + name);
+				selected.push_back(*it);
+				columns.erase(it);
+				if (comma == std::string::npos)
+					break;
+				pos = comma + 1;
+			}
+			columns.swap(selected);
+		} else {
+			return JsonError("HISTORY: unknown or repeated option: " + key);
+		}
+	}
+	if (start >= end || end > 0x10000)
+		return JsonError("HISTORY: range out of bounds");
+	count = std::clamp<uint32_t>(count, 1, 4096);
+
+	// Ring capacity can exceed the number of instructions recorded so far.
+	const uint32_t valid = std::min<uint32_t>(cpu.GetHistoryLength(),
+		cpu.GetHistoryCounter());
 	if (valid == 0)
 		return JsonError("HISTORY: no instructions recorded yet");
 
-	uint32_t n = count;
-	if (n > valid) n = valid;
-
-	// Entries are ordered most-recent-first at index 0. We emit
-	// chronological (oldest → newest) so clients can read like a log.
-	std::string entries;
-	entries += '[';
-	for (uint32_t i = 0; i < n; ++i) {
-		const ATCPUHistoryEntry& h = cpu.GetHistory(n - 1 - i);
-		if (i) entries += ',';
-		entries += '{';
-		std::string e;
-		AddU32  (e, "cycle",    h.mCycle);
-		AddU32  (e, "ucycle",   h.mUnhaltedCycle);
-		AddField(e, "pc",       Hex16(h.mPC));
-		AddField(e, "op",       Hex8 (h.mOpcode[0]));
-		AddField(e, "a",        Hex8 (h.mA));
-		AddField(e, "x",        Hex8 (h.mX));
-		AddField(e, "y",        Hex8 (h.mY));
-		AddField(e, "s",        Hex8 (h.mS));
-		AddField(e, "p",        Hex8 (h.mP));
-		AddField(e, "ea",       Hex16(h.mEA & 0xffff));
-		AddBool (e, "irq",      h.mbIRQ);
-		AddBool (e, "nmi",      h.mbNMI);
-		if (cpu.GetCPUMode() == kATCPUMode_65C816) {
-			// The 65C816's side of an entry: the program bank the PC is
-			// in, the data bank, the high byte of S, the emulation flag
-			// and the instruction's bytes, so a client can disassemble.
-			AddField(e, "k",    Hex8(h.mK));
-			AddField(e, "b",    Hex8(h.mB));
-			AddField(e, "sh",   Hex8(h.mExt.mSH));
-			AddU32  (e, "e",    h.mbEmulation ? 1 : 0);
-			char bytes[16];
-			std::snprintf(bytes, sizeof bytes, "\"%02x%02x%02x%02x\"",
-			              h.mOpcode[0], h.mOpcode[1], h.mOpcode[2], h.mOpcode[3]);
-			AddField(e, "bytes", bytes);
-		}
-		StripTrailingComma(e);
-		entries += e;
-		entries += '}';
+	// Find the newest matching instructions, then emit them in time order.
+	std::vector<uint32_t> indices;
+	indices.reserve(count);
+	for (uint32_t i = 0; i < valid && indices.size() < count; ++i) {
+		const uint32_t pc = cpu.GetHistory(i).mPC;
+		if (pc >= start && pc < end)
+			indices.push_back(i);
 	}
-	entries += ']';
 
 	std::string payload;
-	AddU32(payload, "count", n);
-	payload += "\"entries\":";
-	payload += entries;
+	AddU32(payload, "count", (uint32_t)indices.size());
+	if (compact) {
+		payload += "\"columns\":[";
+		for (const auto& col : columns) {
+			payload += '"';
+			payload += col.name;
+			payload += "\",";
+		}
+		StripTrailingComma(payload);
+		payload += "],\"rows\":[";
+	} else {
+		payload += "\"entries\":[";
+	}
+	for (auto it = indices.rbegin(); it != indices.rend(); ++it) {
+		const auto& h = cpu.GetHistory(*it);
+		payload += compact ? '[' : '{';
+		for (const auto& col : columns) {
+			if (compact) {
+				payload += col.value(h);
+				payload += ',';
+			} else {
+				AddField(payload, col.name, col.value(h));
+			}
+		}
+		StripTrailingComma(payload);
+		payload += compact ? "]," : "},";
+	}
+	StripTrailingComma(payload);
+	payload += ']';
 	return JsonOk(payload);
 }
 

@@ -74,7 +74,8 @@ _ALLOWED_PASSTHROUGH_STEPS = frozenset({
     "cart_info", "pmg", "audio_state",
     "bp_set", "bp_clear", "bp_clear_all", "bp_list", "watch_set",
     "sym_load", "sym_unload", "sym_clear_all", "sym_resolve", "sym_lookup",
-    "memsearch",
+    "memsearch", "memsearch_page", "history_compact",
+    "frame_status", "run_frames_and_wait", "run_until",
     "profile_start", "profile_stop", "profile_status", "profile_dump",
     "profile_dump_tree",
     "verifier_status", "verifier_set",
@@ -175,7 +176,7 @@ def run_macro(bridge: "AltirraBridge", steps: List[Dict[str, Any]],
     for step in steps:
         try:
             result = _run_step(bridge, step)
-        except (BridgeError, TypeError) as e:
+        except (BridgeError, TypeError, ValueError) as e:
             result = {"ok": False, "error": str(e)}
         kind = next(iter(step), "?") if isinstance(step, dict) else "?"
         results.append({"step": kind, **result})

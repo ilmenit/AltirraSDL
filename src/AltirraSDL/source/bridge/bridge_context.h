@@ -56,8 +56,15 @@ struct ClientContext {
 	// Frames of the last FRAME run that never ran because the emulator
 	// stopped first (breakpoint, user pause). Reset by the next FRAME.
 	uint32_t    framesInterrupted = 0;
+	// Retain the completed run summary across unrelated commands and
+	// clients. A compound run also queues one snapshot for its owner.
+	std::string frameStatus;
+	std::string runReply;
 	InputState  input;
 };
+
+// Cancel either kind of frame run, removing any temporary probes.
+void CancelFrameRun(ClientContext& ctx, ATSimulator& sim);
 
 // Register the context with the bridge core and allocate its PIA input
 // slot. Idempotent. Execute() attaches lazily, so front ends only need
@@ -65,7 +72,7 @@ struct ClientContext {
 void AttachContext(ClientContext& ctx, ATSimulator& sim);
 
 // Release every input this context has injected and cancel its frame
-// gate. The simulator's running state is left untouched. The context
+// gate. RUN_UNTIL pauses when cancelled. The context
 // stays attached (its PIA slot is kept for reuse).
 void ReleaseContext(ClientContext& ctx, ATSimulator& sim);
 
@@ -76,26 +83,26 @@ void DetachContext(ClientContext& ctx, ATSimulator& sim);
 // Run one already-tokenised bridge command on behalf of ctx and return
 // the single-line JSON response (newline-terminated). HELLO and
 // authentication are the caller's concern: Execute() never checks
-// ctx.authenticated. BOOT_BARE may return an empty string when its reply
-// is deferred (socket front end only).
+// ctx.authenticated. BOOT_BARE and RUN_UNTIL may defer their replies
+// through PollAsync().
 std::string Execute(const std::vector<std::string>& tokens, ATSimulator& sim,
 	ClientContext& ctx);
 
 // True if any asynchronous gate that blocks further commands is armed:
-// any context's frame gate, a CYCLES/SCANLINES step, or a BOOT_BARE.
+// any frame gate, CYCLES/SCANLINES step, BOOT_BARE or RUN_UNTIL.
 bool IsContextGated(const ClientContext& ctx);
 
-// CYCLES / SCANLINES steps and BOOT_BARE complete asynchronously and are
+// CYCLES / SCANLINES steps, BOOT_BARE and RUN_UNTIL are asynchronous,
 // owned by the context that started them (only one can be in flight).
 // Front ends other than the bridge socket call PollAsync() each frame:
-// it returns true once ctx's step or bare boot has finished, with the
-// command's final JSON reply in `reply` (a BOOT_BARE result, or "" for a
+// it returns true once ctx's operation has finished, with the
+// command's final JSON reply in `reply` (or "" for a
 // step -- issue CLOCK for its outcome).
 bool IsAsyncOwnedBy(const ClientContext& ctx);
-bool IsAsyncBusy();      // a step or bare boot is in flight (any owner)
+bool IsAsyncBusy();      // an asynchronous operation is pending
 bool PollAsync(ClientContext& ctx, ATSimulator& sim, std::string& reply);
 
-// Abandon ctx's in-flight step or bare boot (client went away).
+// Abandon ctx's in-flight asynchronous operation (client went away).
 void CancelAsync(ClientContext& ctx, ATSimulator& sim);
 
 }  // namespace ATBridge

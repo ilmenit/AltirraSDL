@@ -47,7 +47,10 @@ std::string CmdSymClearAll  (ATSimulator& sim, const std::vector<std::string>& t
 // safe when no symbols are loaded.
 void BridgeSymClearAllInternal();
 
-// Cross-module hook for FRESH — stop the profiler if running and drop
+// The Profile View has taken the live recording and will disable the profiler.
+void BridgeProfileTakenByUI();
+
+// Cross-module hook for FRESH — stop a live Bridge recording and drop
 // any cached session. Idempotent.
 void BridgeProfileResetInternal(ATSimulator& sim);
 

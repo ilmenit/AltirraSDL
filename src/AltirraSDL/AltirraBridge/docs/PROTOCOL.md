@@ -156,7 +156,7 @@ frame/cycle gates. Returns `{"ok":true}`. Idempotent.
 
 #### `FRAME [n]`
 
-Run `n` frames then re-pause. `n` defaults to `1`; must be in
+Run up to `n` frames then re-pause. A debugger stop can end the run early. `n` defaults to `1`; must be in
 `[1, 1000000]`.
 
 ```
@@ -178,6 +178,8 @@ next command, send a `PING` (or any read command) — its response
 will not be sent until the gate has released and the simulator is
 paused again.
 
+Use `FRAME_STATUS` as the barrier when the actual number of frames matters.
+
 In GUI mode, the normal frame pacer controls wall-clock speed, so
 gated frames complete at the selected PAL/NTSC rate. In headless or
 offscreen mode, and in `AltirraBridgeServer`, the default is
@@ -197,6 +199,60 @@ If the simulator was paused before `FRAME`, it is `Resume()`d
 implicitly, run for `n` frames, then `Pause()`d again. If it was
 already running, the gate just sets a "pause after `n` more frames"
 deadline.
+
+#### `FRAME_STATUS`
+
+Wait behind the current gate and return the most recent `FRAME` or
+`RUN_UNTIL` result for this connection. Before the first run the reason is
+`idle`. Reading the result again does not advance the simulator. The status
+is a snapshot at the stop, so later edits to registers do not change it.
+
+```json
+{"ok":true,"frames":60,"frames_run":2,"stopped_early":true,
+ "reason":"breakpoint","breakpoint_id":3,"pc":"$207a",
+ "cycles_run":66412,"paused":true}
+```
+
+`frames` is the requested budget. `frames_run` counts completed video
+frames. A stop within the first frame can have positive elapsed machine
+cycles and zero completed frames. Reasons include `completed` (ordinary
+FRAME), `frame_limit` (RUN_UNTIL budget exhausted), `pc`, `breakpoint`,
+`paused`, `illegal_instruction`, `verifier` and `new_path`. A numbered
+breakpoint or watchpoint also reports its ID when available. A frame
+boundary can fall partway through an instruction. Choose PC targets
+from disassembly, symbols or instruction history.
+
+#### `RUN_UNTIL frames=N [pc=$XXXX] [memory=addr:len,...] [changed_only=1] [history=N] [cpu=1]`
+
+Send one command and wait for one response. The emulator captures the
+initial bytes, runs to the first stop, pauses and collects all requested
+results before dispatching another automation command. The response
+contains the status fields above and the selected observations.
+
+```text
+RUN_UNTIL frames=120 pc=$207a memory=$80:2,$4000:16 history=8
+```
+
+- `frames` is required (1 to 1,000,000). The optional PC is a 16-bit
+  instruction address in bank zero. A match at the current instruction
+  boundary returns immediately. The temporary trap leaves user breakpoints
+  intact. Check `reason` before assuming the target was reached.
+- `cpu=1` includes the register object under `cpu`. Use `cpu=0` to omit it.
+- `memory` accepts comma-separated, non-wrapping address and length pairs
+  in CPU space, up to 4096 bytes total. Reads use the debugger view.
+  The default returns contiguous changed spans, for example
+  `[{"addr":"$0081","before":"0a","after":"0b"}]`. Unchanged memory
+  produces an empty array. Set `changed_only=0` for full before/after
+  pairs. This compares endpoints and cannot detect a write later undone.
+- `history` requests 0 to 4096 recent instructions from this run only,
+  in compact HISTORY format. Zero omits it. The command temporarily
+  enables recording if necessary and restores the previous setting.
+- A disconnect cancels an outstanding compound run and removes its trap.
+  Execution already performed is retained. The next connection has its
+  own status. Use a wall-clock deadline as well as a frame limit.
+
+`FRAME_STATUS` omits the optional CPU, memory and history payloads.
+Legacy `FRAME` keeps its immediate acknowledgement.
 
 #### `CYCLES [n]`, `SCANLINES [n]`, `CLOCK`
 
@@ -1259,7 +1315,19 @@ disassembler.
 ]}
 ```
 
-#### `HISTORY [count]`
+#### `HISTORY [count] [format=objects|compact] [fields=list] [pc_start=N] [pc_end=N]`
+
+The default object format and field set are unchanged. Supply a comma-separated
+list of distinct field names in the desired order. The optional PC bounds
+are inclusive at the start and exclusive at the end (default 0 to 65536).
+The server scans backward for the newest matching instructions, then returns
+them in execution order. On 65C816 the filter compares the 16-bit PC. Include
+`k` to distinguish banks. An empty match returns zero rows.
+
+```text
+> HISTORY 2 format=compact fields=pc,op,ea pc_start=$2000 pc_end=$3000
+< {"ok":true,"count":2,"columns":["pc","op","ea"],"rows":[["$2000","$a5","$0080"],["$2002","$85","$0081"]]}
+```
 
 Return the last `count` CPU history entries (default 64, cap 4096),
 oldest first. Backed by Altirra's 131072-entry circular history
@@ -1494,50 +1562,58 @@ matches any.
 {"ok":true,"addr":"$e477","name":"COLDSV","base":"$e477","offset":0}
 ```
 
-#### `MEMSEARCH hexpattern [start=$XXXX] [end=$XXXX]`
+#### `MEMSEARCH hexpattern [start=$XXXX] [end=$XXXX] [limit=N]`
 
-Linear scan over the CPU view of memory for a byte pattern.
-`hexpattern` is an even-length string of hex digits with no
-separators. `start` defaults to `$0000`, `end` to `$10000`. Hit
-count is capped at 1024.
+Search the CPU view for contiguous hex bytes in `[start,end)` (default
+`$0000` to `$10000`). Each page returns up to `limit` hits (1 to 1024,
+default 1024). While `has_more` is true use `next_start` as the next
+`start`, keeping the pattern and end unchanged. The cursor advances one
+byte beyond the last hit to retain overlaps. The final cursor is null.
+Pause while paging for a stable view. Each page makes a new read.
 
 ```json
-{"ok":true,"count":1,"hits":["$e477"]}
+{"ok":true,"count":2,"hits":["$2000","$2001"],"has_more":true,"next_start":"$2002"}
 ```
 
-#### `PROFILE_START [mode=insns|functions|callgraph|basicblock]`
+#### `PROFILE_START [mode=insns|functions|callgraph|basicblock] [restart=true] [session_id=N]`
 
 Start the CPU profiler. The default mode is `insns` (per-address
 hot list). `callgraph` mode is required for `PROFILE_DUMP_TREE`.
 
 ```json
-{"ok":true,"mode":"insns"}
+{"ok":true,"mode":"insns","session_id":7}
 ```
 
-The profiler is allocated lazily by `ATSimulator::SetProfilingEnabled`;
-the bridge calls it for you.
+Save the nonzero ID. START, STOP and both dumps accept an optional
+`session_id=N` and reject stale IDs before changing or reading a capture.
+A duplicate start fails while profiling. To deliberately discard an active
+Bridge capture, send `PROFILE_START restart=true session_id=7`. The new
+capture receives a new ID. Bridge cannot replace or stop a running UI
+capture. If the user stops a Bridge recording in Profile View, the UI
+takes the results.
 
-#### `PROFILE_STOP`
+#### `PROFILE_STOP [session_id=N]`
 
-Stop the profiler. `PROFILE_DUMP*` is **only valid after this** —
-calling it on a running profiler is rejected because the underlying
-session-take is destructive and would corrupt the in-progress
-collector state.
+Stop and cache the Bridge session. Dumps require a stopped capture.
 
 #### `PROFILE_STATUS`
 
 ```json
-{"ok":true,"enabled":true,"running":false}
+{"ok":true,"enabled":true,"running":false,"owner":"bridge","session_id":7}
 ```
 
-#### `PROFILE_DUMP [top=N]`
+`owner` is `bridge`, `ui` or `none`. An active UI capture or no Bridge
+session reports zero as its ID. Check status after reconnecting before
+taking any action.
+
+#### `PROFILE_DUMP [top=N] [session_id=N]`
 
 Flat dump of the top `N` (default 32, cap 4096) hot addresses,
 sorted by cycle cost descending. Works for `insns` / `functions` /
 `basicblock` modes.
 
 ```json
-{"ok":true,"total_cycles":213408,"total_insns":50345,"count":3,
+{"ok":true,"session_id":7,"total_cycles":213408,"total_insns":50345,"count":3,
  "hot":[
    {"addr":"$fe79","cycles":59471,"insns":10070,"calls":0},
    {"addr":"$fe75","cycles":44575,"insns":10069,"calls":0},
@@ -1545,11 +1621,10 @@ sorted by cycle cost descending. Works for `insns` / `functions` /
  ]}
 ```
 
-**Calling `PROFILE_DUMP` is one-shot.** The underlying
-`ATCPUProfiler::GetSession` uses `std::move(mSession)` — a second
-call returns `count: 0`. To get fresh data, restart the profiler.
+Both dump commands read the cached session repeatedly. A new successful
+Bridge start or clearing the profile with `FRESH` invalidates it.
 
-#### `PROFILE_DUMP_TREE`
+#### `PROFILE_DUMP_TREE [session_id=N]`
 
 Hierarchical call tree from `callgraph` mode. Each node has its
 context index, parent context, function entry address, and both

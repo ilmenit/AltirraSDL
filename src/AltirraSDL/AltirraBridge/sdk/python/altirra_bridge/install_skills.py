@@ -44,11 +44,12 @@ def _find_bundled_skill() -> Optional[Path]:
 
     1. ``$ALTIRRA_BRIDGE_SKILLS`` environment override (for tests
        and unusual install layouts).
-    2. ``../../skills/altirra-bridge/`` relative to this file —
+    2. ``../../../skills/altirra-bridge/`` relative to this file —
        the layout when running from the source tree (the
        ``AltirraBridge/`` repo subfolder ships ``sdk/python/`` and
        ``skills/`` as siblings).
-    3. ``<sys.prefix>/share/altirra_bridge/skills/altirra-bridge/``
+    3. The copy inside the installed SDK wheel.
+    4. ``<sys.prefix>/share/altirra_bridge/skills/altirra-bridge/``
        — the layout for ``pip install`` with a data-files entry.
 
     Returns the resolved path or ``None`` if no candidate exists.
@@ -60,7 +61,12 @@ def _find_bundled_skill() -> Optional[Path]:
     here = Path(__file__).resolve()
     # altirra_bridge/install_skills.py → altirra_bridge/ → python/
     # → sdk/ → AltirraBridge/ → skills/altirra-bridge/
-    candidate = here.parent.parent.parent.parent / "skills" / "altirra-bridge"
+    if (here.parents[1] / "pyproject.toml").is_file():
+        candidate = here.parents[3] / "skills" / "altirra-bridge"
+        if candidate.is_dir():
+            return candidate
+
+    candidate = here.parent / "skills" / "altirra-bridge"
     if candidate.is_dir():
         return candidate
 

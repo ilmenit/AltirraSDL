@@ -37,6 +37,7 @@ extern "C" {
 #define ATB_ERR_AUTH           -4
 #define ATB_ERR_REMOTE         -5  /* server returned ok=false */
 #define ATB_ERR_TOKEN_FILE     -6
+#define ATB_ERR_TIMEOUT        -7
 
 /* Opaque client handle. Allocate with atb_create(), free with atb_close(). */
 typedef struct atb_client atb_client_t;
@@ -45,6 +46,11 @@ typedef struct atb_client atb_client_t;
  * Create an unconnected client. Returns NULL only on memory exhaustion.
  */
 atb_client_t* atb_create(void);
+
+/* Wall-clock budget per command, including both sending and reading.
+ * Default 30000 ms, zero disables. On timeout, returns ATB_ERR_TIMEOUT
+ * and disconnects. Reconnect and verify state before retrying a write. */
+int atb_set_timeout_ms(atb_client_t* c, unsigned int ms);
 
 /*
  * Close the connection (if any) and free the client. Safe to pass NULL.
@@ -99,6 +105,14 @@ int atb_ping(atb_client_t* c);
 int atb_pause(atb_client_t* c);
 int atb_resume(atb_client_t* c);
 int atb_frame(atb_client_t* c, unsigned int n);
+/* Completion for the last FRAME or RUN_UNTIL. Inspect atb_last_response()
+ * for frames_run, stopped_early, reason, pc and cycles_run. */
+int atb_frame_status(atb_client_t* c);
+int atb_run_frames_and_wait(atb_client_t* c, unsigned int n);
+/* Stop on PC (-1 omits it), breakpoint, pause or frame limit. Pass memory
+ * as "$80:2,$2000:8" or NULL, history as a count (0..4096). */
+int atb_run_until(atb_client_t* c, unsigned int frames, int pc,
+		const char* memory, int changed_only, unsigned int history, int cpu);
 /* Like FRAME: the following command waits until stepping ends. CLOCK
  * reports exact elapsed cycles/completion, including early breakpoint stops.
  * SCANLINES retains beam X and advances n * 114 machine cycles.
@@ -441,6 +455,10 @@ int atb_rawscreen_inline(atb_client_t* c,
  */
 int atb_disasm(atb_client_t* c, unsigned int addr, unsigned int count);
 int atb_history(atb_client_t* c, unsigned int count);
+/* Set compact for columns + rows. fields accepts comma-separated names
+ * or NULL. PC bounds are half-open, -1 omits either bound. */
+int atb_history_ex(atb_client_t* c, unsigned int count, int compact,
+		const char* fields, int pc_start, int pc_end);
 int atb_eval_expr(atb_client_t* c, const char* expr, long* out_value);
 int atb_callstack(atb_client_t* c, unsigned int count);
 int atb_memmap(atb_client_t* c);
@@ -477,12 +495,25 @@ int atb_memsearch(atb_client_t* c, const unsigned char* pattern,
                   size_t pattern_len,
                   unsigned int start, unsigned int end);
 
+/* Search one page of up to limit matches (1..1024). Pass *next_start
+ * as the next start address until it is zero (no more matches). */
+int atb_memsearch_page(atb_client_t* c, const unsigned char* pattern,
+		size_t pattern_len, unsigned int start, unsigned int end,
+		unsigned int limit, unsigned int* next_start);
+
 /* mode: "insns" | "functions" | "callgraph" | "basicblock" */
 int atb_profile_start(atb_client_t* c, const char* mode);
 int atb_profile_stop(atb_client_t* c);
 int atb_profile_status(atb_client_t* c);
 int atb_profile_dump(atb_client_t* c, unsigned int top);
 int atb_profile_dump_tree(atb_client_t* c);
+/* Pass -1 to omit the session guard. Only restart an active Bridge
+ * capture when deliberately discarding its samples. */
+int atb_profile_start_ex(atb_client_t* c, const char* mode, int restart,
+		long long session_id);
+int atb_profile_stop_ex(atb_client_t* c, long long session_id);
+int atb_profile_dump_ex(atb_client_t* c, unsigned int top, long long session_id);
+int atb_profile_dump_tree_ex(atb_client_t* c, long long session_id);
 
 /* Set verifier flag bitmask. Pass 0 to disable. */
 int atb_verifier_set(atb_client_t* c, unsigned int flags);

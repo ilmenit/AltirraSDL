@@ -30,15 +30,21 @@ Quick start — reverse-engineering analysis::
 See ``altirra_bridge.analyzer`` subpackage for the full RE toolkit.
 """
 
-from .client import AltirraBridge, BridgeError, AuthError, RemoteError, RawFrame
+from .client import AltirraBridge, BridgeError, BridgeTimeoutError, AuthError, RemoteError, RawFrame
 from .loader import XexImage, XexSegment, parse_xex, load_xex
 from .project import Project, Note
 from .macro import run_macro
-from . import install_skills
+def __getattr__(name):
+    # Avoid loading the installer twice when invoked with python -m.
+    if name == "install_skills":
+        from importlib import import_module
+        return import_module(".install_skills", __name__)
+    raise AttributeError(name)
+
 
 __all__ = [
     # Client
-    "AltirraBridge", "BridgeError", "AuthError", "RemoteError", "RawFrame",
+    "AltirraBridge", "BridgeError", "BridgeTimeoutError", "AuthError", "RemoteError", "RawFrame",
     # XEX loader
     "XexImage", "XexSegment", "parse_xex", "load_xex",
     # RE project
@@ -48,4 +54,4 @@ __all__ = [
     # Skills installer
     "install_skills",
 ]
-__version__ = "0.1.0"
+__version__ = "0.2.0"

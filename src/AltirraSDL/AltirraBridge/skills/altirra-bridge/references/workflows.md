@@ -9,6 +9,33 @@ All examples use the Python SDK. Translate to C by replacing
 
 ---
 
+## Inspect a player update in one call
+
+Use the instruction address from symbols or disassembly. Substitute the
+actual RAM addresses for the example X/Y pair. Pick a point after the
+update when the goal is to observe its result.
+
+```python
+r = a.run_until(120, pc=0x207a, memory=[(0x80, 2)], history=8)
+print(r["reason"], r["frames_run"], r["pc"], r.get("breakpoint_id"))
+if r["reason"] == "pc":
+    print(r["memory"])
+    trace = r["history"]
+    print(trace["columns"], trace["rows"])
+```
+
+A frame limit means the target was not observed within budget. A
+breakpoint may have interrupted the run. Resolve it before advancing.
+If already at the target, step past it before asking for the next hit.
+The memory result describes endpoint changes. To find a transient
+writer, set a write watchpoint, run with a frame budget, check the
+returned breakpoint ID and clear your own watchpoint in a finally block.
+
+For repeated searches pause once, then process `iter_memsearch` locally.
+Keep only hits relevant to the hypothesis. For example, find calls to
+a routine and compare their PCs with a compact history of the same range.
+Use screenshots only when pixels are part of the question.
+
 ## 1. Boot a game and capture the title screen
 
 ```python
@@ -203,8 +230,8 @@ For a hierarchical call tree:
 **Reminders:**
 - Always `profile_stop()` before `profile_dump*()` — the bridge
   rejects dumps on a running profiler.
-- `profile_dump*()` is destructive: the second call returns empty.
-  Restart the profiler to collect new data.
+- Dumps are cached. Use the same session ID to compare several views.
+  Restart only when you intend to discard a recording.
 
 ---
 

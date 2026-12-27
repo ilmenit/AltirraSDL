@@ -151,24 +151,56 @@ def main():
                     assert not result["running"] and result["step_requested"] == 2000000, result
                     assert result["step_elapsed"] == 2000000, result
                     assert final["tick"] == before + 2000007, (before, final)
-                # Disconnecting a running request must release both its
-                # scheduler/frame gate and the completion reservation.
-                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
-                params = {"name": "advance_frames", "arguments": {"count": 1000000},
-                    "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}}
-                conn.request("POST", "/mcp", body=json.dumps({"jsonrpc": "2.0",
-                    "id": "cancel-me", "method": "tools/call", "params": params}), headers={
-                    "Content-Type": "application/json", "Authorization": "Bearer test-token",
-                    "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/call",
-                    "Mcp-Name": "advance_frames"})
-                deadline = time.monotonic() + 5
-                while True:
-                    status = mcp.rpc("resources/read", {"uri": "altirra://status"})
-                    if json.loads(status["contents"][0]["text"])["running"]:
-                        break
-                    assert time.monotonic() < deadline
-                conn.close()
-                assert mcp.tool("emulator_status")["paused"]
+                assert "run_until" in tools
+                result = mcp.rpc("tools/call", {"name": "run_until", "arguments": {
+                    "frames": 2, "history": 8, "summary": True,
+                    "memory": [{"address": 512, "length": 2}], "changed_only": False}})
+                run = result["structuredContent"]
+                assert run["frames_run"] == 2 and run["reason"] == "frame_limit", run
+                assert run["history"]["count"] == 8 and run["cpu"]["PC"] == run["pc"]
+                assert run["memory"][0]["addr"] == "$0200"
+                text = result["content"][0]["text"]
+                assert "frame_limit" in text and "rows" not in text, text
+                raw = mcp.tool("bridge_command", {"command": "RUN_UNTIL frames=1 cpu=0"})
+                assert raw["frames_run"] == 1 and "cpu" not in raw
+                bridge.config("history", "true")
+                run = mcp.tool("advance_frames", {"count": 1})
+                assert run["reason"] == "completed" and run["frames_run"] == 1
+                rows = mcp.tool("history", {"count": 4, "fields": "pc,op", "compact": True,
+                                            "pc_start": 0, "pc_end": 65536, "summary": True})
+                assert rows["columns"] == ["pc", "op"] and len(rows["rows"]) == 4
+                bridge.memload(0x2000, b"\xaa" * 6)
+                page = mcp.tool("search_memory", {"pattern": "aa aa", "limit": 2,
+                                                  "start": 8192, "end": 8198})
+                assert page["has_more"] and page["next_start"] == "$2002", page
+                session = mcp.tool("profiler", {"action": "start"})["session_id"]
+                duplicate = mcp.rpc("tools/call", {"name": "profiler", "arguments": {"action": "start"}})
+                assert duplicate["isError"]
+                session2 = mcp.tool("profiler", {"action": "start", "restart": True,
+                                                 "session_id": session})["session_id"]
+                assert session2 != session
+                mcp.tool("advance_frames", {"count": 1})
+                mcp.tool("profiler", {"action": "stop", "session_id": session2})
+                assert mcp.tool("profiler", {"action": "dump", "session_id": session2})["count"]
+                for tool, key in [("advance_frames", "count"), ("run_until", "frames")]:
+                    # Disconnecting a running request must release both its
+                    # scheduler/frame gate and the completion reservation.
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
+                    params = {"name": tool, "arguments": {key: 1000000},
+                        "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}}
+                    conn.request("POST", "/mcp", body=json.dumps({"jsonrpc": "2.0",
+                        "id": "cancel-me", "method": "tools/call", "params": params}), headers={
+                        "Content-Type": "application/json", "Authorization": "Bearer test-token",
+                        "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/call",
+                        "Mcp-Name": tool})
+                    deadline = time.monotonic() + 5
+                    while True:
+                        status = mcp.rpc("resources/read", {"uri": "altirra://status"})
+                        if json.loads(status["contents"][0]["text"])["running"]:
+                            break
+                        assert time.monotonic() < deadline
+                    conn.close()
+                    assert mcp.tool("emulator_status")["paused"]
                 bridge.quit()
             assert proc.wait(timeout=10) == 0
         except Exception:

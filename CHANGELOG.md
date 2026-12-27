@@ -2,6 +2,11 @@
 
 ## Nightly — 2026-12-27
 
+- AltirraBridge and MCP can run to an instruction or frame limit and return
+  the stop reason, registers, memory changes and recent history together.
+  Python, C and Free Pascal clients now support deadlines, compact history,
+  paginated memory searches and guarded profiler sessions. A duplicate
+  profiler start now requires an explicit restart to discard a live capture.
 - In 5200 games, the touchscreen stick now follows the distance and
   direction of your drag. Lift your thumb to center it. Both touch D-pads
   also center on release. XL/XE and physical controller mappings are unchanged.

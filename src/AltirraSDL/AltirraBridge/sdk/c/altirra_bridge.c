@@ -10,7 +10,12 @@
  * pulling in a full parser library.
  */
 
+#if !defined(_WIN32) && !defined(__APPLE__) && !defined(_POSIX_C_SOURCE)
+#  define _POSIX_C_SOURCE 200809L
+#endif
 #include "altirra_bridge.h"
+#include <limits.h>
+#include <stdint.h>
 
 #include <errno.h>
 #include <stdio.h>
@@ -21,6 +26,7 @@
 #  define WIN32_LEAN_AND_MEAN
 #  include <winsock2.h>
 #  include <ws2tcpip.h>
+#  include <windows.h>
 #  pragma comment(lib, "ws2_32.lib")
    typedef int atb_socklen_t;
 #  define ATB_INVALID_SOCK INVALID_SOCKET
@@ -28,6 +34,9 @@
    typedef SOCKET atb_sock_t;
 #else
 #  include <arpa/inet.h>
+#  include <time.h>
+#  include <fcntl.h>
+#  include <poll.h>
 #  include <netinet/in.h>
 #  include <netinet/tcp.h>
 #  include <sys/socket.h>
@@ -46,6 +55,8 @@
 struct atb_client {
 	atb_sock_t sock;
 	int        winsock_inited;
+	unsigned int timeout_ms;
+	uint64_t   deadline;
 	char*      recv_buf;        /* dynamic, grows as needed */
 	size_t     recv_len;
 	size_t     recv_cap;
@@ -82,6 +93,108 @@ static int atb_winsock_init(atb_client_t* c) {
 	return ATB_OK;
 }
 
+/* Never continue on a stream with a partial or late reply. A failed
+ * command may have run even if the client did not receive its reply. */
+static void atb_disconnect(atb_client_t* c) {
+	if (c->sock != ATB_INVALID_SOCK) {
+		ATB_CLOSE(c->sock);
+		c->sock = ATB_INVALID_SOCK;
+	}
+	c->recv_len = 0;
+	free(c->response);
+	c->response = NULL;
+}
+
+static uint64_t atb_now_ms(void) {
+#if defined(_WIN32)
+	return GetTickCount64();
+#else
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return (uint64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+#endif
+}
+
+static void atb_begin_request(atb_client_t* c) {
+	c->deadline = c->timeout_ms ? atb_now_ms() + c->timeout_ms : 0;
+}
+
+static int atb_retryable(void) {
+#if defined(_WIN32)
+	int err = WSAGetLastError();
+	return err == WSAEINTR || err == WSAEWOULDBLOCK || err == WSAEINPROGRESS;
+#else
+	return errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK || errno == EINPROGRESS;
+#endif
+}
+
+/* The socket is nonblocking. Recompute the remaining budget after each
+ * partial read/write, including EINTR and spurious readiness. */
+static int atb_wait(atb_client_t* c, int writing) {
+	for (;;) {
+		int ms = -1;
+		if (c->deadline) {
+			uint64_t now = atb_now_ms();
+			if (now >= c->deadline) {
+				atb_set_error(c, "Bridge timed out; check server state before retrying");
+				return ATB_ERR_TIMEOUT;
+			}
+			uint64_t left = c->deadline - now;
+			ms = left > INT_MAX ? INT_MAX : (int)left;
+		}
+#if defined(_WIN32)
+		fd_set ready, failed;
+		FD_ZERO(&ready);
+		FD_SET(c->sock, &ready);
+		failed = ready;
+		struct timeval tv = { ms / 1000, (ms % 1000) * 1000 };
+		int rc = select(0, writing ? NULL : &ready, writing ? &ready : NULL,
+			&failed, ms < 0 ? NULL : &tv);
+#else
+		struct pollfd fd = { c->sock, (short)(writing ? POLLOUT : POLLIN), 0 };
+		int rc = poll(&fd, 1, ms);
+#endif
+		if (rc > 0) return ATB_OK;
+		if (rc < 0 && !atb_retryable()) {
+			atb_set_error(c, "socket readiness check failed");
+			return ATB_ERR_NETWORK;
+		}
+	}
+}
+
+static int atb_connect_socket(atb_client_t* c, const struct sockaddr* addr,
+		atb_socklen_t len) {
+#if defined(_WIN32)
+	u_long nonblock = 1;
+	if (ioctlsocket(c->sock, FIONBIO, &nonblock) != 0) {
+#else
+#  if defined(SO_NOSIGPIPE)
+	int one = 1;
+	(void)setsockopt(c->sock, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+#  endif
+	if (fcntl(c->sock, F_SETFL, O_NONBLOCK) < 0) {
+#endif
+		atb_set_error(c, "could not enable nonblocking socket");
+		atb_disconnect(c);
+		return ATB_ERR_NETWORK;
+	}
+	if (connect(c->sock, addr, len) == 0) return ATB_OK;
+	if (atb_retryable()) {
+		int rc = atb_wait(c, 1);
+		if (rc != ATB_OK) {
+			atb_disconnect(c);
+			return rc;
+		}
+		int error = 0;
+		atb_socklen_t size = sizeof error;
+		if (getsockopt(c->sock, SOL_SOCKET, SO_ERROR, (char*)&error, &size) == 0 && !error)
+			return ATB_OK;
+	}
+	atb_set_error(c, "connect() failed");
+	atb_disconnect(c);
+	return ATB_ERR_NETWORK;
+}
+
 static int atb_recv_grow(atb_client_t* c, size_t need) {
 	if (c->recv_cap >= need) return ATB_OK;
 	size_t new_cap = c->recv_cap ? c->recv_cap : ATB_RECV_BUF_SIZE;
@@ -100,11 +213,16 @@ static int atb_recv_grow(atb_client_t* c, size_t need) {
 static int atb_send_all(atb_client_t* c, const void* buf, size_t len) {
 	const char* p = (const char*)buf;
 	while (len > 0) {
+		int rc = atb_wait(c, 1);
+		if (rc != ATB_OK) return rc;
 #if defined(_WIN32)
-		int n = send(c->sock, p, (int)len, 0);
+		int n = send(c->sock, p, len > INT_MAX ? INT_MAX : (int)len, 0);
+#elif defined(MSG_NOSIGNAL)
+		ssize_t n = send(c->sock, p, len, MSG_NOSIGNAL);
 #else
 		ssize_t n = send(c->sock, p, len, 0);
 #endif
+		if (n < 0 && atb_retryable()) continue;
 		if (n <= 0) {
 			atb_set_error(c, "send() failed");
 			return ATB_ERR_NETWORK;
@@ -121,10 +239,10 @@ static int atb_send_all(atb_client_t* c, const void* buf, size_t len) {
  * error code. */
 static int atb_recv_line(atb_client_t* c, char** outLine) {
 	*outLine = NULL;
-
+	size_t scanned = 0;
 	for (;;) {
 		/* Is there already a complete line in the buffer? */
-		for (size_t i = 0; i < c->recv_len; ++i) {
+		for (size_t i = scanned; i < c->recv_len; ++i) {
 			if (c->recv_buf[i] == '\n') {
 				c->recv_buf[i] = '\0';
 				*outLine = c->recv_buf;
@@ -157,7 +275,10 @@ static int atb_recv_line(atb_client_t* c, char** outLine) {
 		}
 
 		/* Need more bytes. */
-		int rc = atb_recv_grow(c, c->recv_len + 4096);
+		scanned = c->recv_len;
+		int rc = atb_wait(c, 0);
+		if (rc != ATB_OK) return rc;
+		rc = atb_recv_grow(c, c->recv_len + 4096);
 		if (rc != ATB_OK) return rc;
 #if defined(_WIN32)
 		int n = recv(c->sock, c->recv_buf + c->recv_len,
@@ -170,6 +291,7 @@ static int atb_recv_line(atb_client_t* c, char** outLine) {
 			atb_set_error(c, "peer closed connection");
 			return ATB_ERR_NETWORK;
 		}
+		if (n < 0 && atb_retryable()) continue;
 		if (n < 0) {
 			atb_set_error(c, "recv() failed");
 			return ATB_ERR_NETWORK;
@@ -206,15 +328,19 @@ atb_client_t* atb_create(void) {
 	atb_client_t* c = (atb_client_t*)calloc(1, sizeof(atb_client_t));
 	if (!c) return NULL;
 	c->sock = ATB_INVALID_SOCK;
+	c->timeout_ms = 30000;
 	return c;
+}
+
+int atb_set_timeout_ms(atb_client_t* c, unsigned int ms) {
+	if (!c) return ATB_ERR_BAD_ARG;
+	c->timeout_ms = ms;
+	return ATB_OK;
 }
 
 void atb_close(atb_client_t* c) {
 	if (!c) return;
-	if (c->sock != ATB_INVALID_SOCK) {
-		ATB_CLOSE(c->sock);
-		c->sock = ATB_INVALID_SOCK;
-	}
+	atb_disconnect(c);
 #if defined(_WIN32)
 	if (c->winsock_inited) {
 		WSACleanup();
@@ -222,13 +348,13 @@ void atb_close(atb_client_t* c) {
 	}
 #endif
 	free(c->recv_buf);
-	free(c->response);
 	free(c);
 }
 
-int atb_connect(atb_client_t* c, const char* addrSpec) {
+static int atb_connect_impl(atb_client_t* c, const char* addrSpec) {
 	if (!c || !addrSpec) return ATB_ERR_BAD_ARG;
 
+	atb_disconnect(c);
 	int rc = atb_winsock_init(c);
 	if (rc != ATB_OK) return rc;
 
@@ -265,12 +391,8 @@ int atb_connect(atb_client_t* c, const char* addrSpec) {
 			c->sock = ATB_INVALID_SOCK;
 			return ATB_ERR_BAD_ARG;
 		}
-		if (connect(c->sock, (struct sockaddr*)&sa, sizeof sa) != 0) {
-			atb_set_error(c, "connect() failed");
-			ATB_CLOSE(c->sock);
-			c->sock = ATB_INVALID_SOCK;
-			return ATB_ERR_NETWORK;
-		}
+		rc = atb_connect_socket(c, (struct sockaddr*)&sa, sizeof sa);
+		if (rc != ATB_OK) return rc;
 		/* Disable Nagle on the client side. The server already sets
 		 * TCP_NODELAY on accept (see bridge_transport.cpp), but the
 		 * option is per-direction: without this, the kernel batches
@@ -299,12 +421,8 @@ int atb_connect(atb_client_t* c, const char* addrSpec) {
 		memset(&sa, 0, sizeof sa);
 		sa.sun_family = AF_UNIX;
 		strncpy(sa.sun_path, path, sizeof sa.sun_path - 1);
-		if (connect(c->sock, (struct sockaddr*)&sa, sizeof sa) != 0) {
-			atb_set_error(c, "connect(AF_UNIX) failed");
-			ATB_CLOSE(c->sock);
-			c->sock = ATB_INVALID_SOCK;
-			return ATB_ERR_NETWORK;
-		}
+		rc = atb_connect_socket(c, (struct sockaddr*)&sa, sizeof sa);
+		if (rc != ATB_OK) return rc;
 		return ATB_OK;
 	}
 #endif
@@ -313,19 +431,24 @@ int atb_connect(atb_client_t* c, const char* addrSpec) {
 	return ATB_ERR_BAD_ARG;
 }
 
-int atb_hello(atb_client_t* c, const char* token) {
+int atb_connect(atb_client_t* c, const char* addrSpec) {
+	if (!c) return ATB_ERR_BAD_ARG;
+	atb_begin_request(c);
+	return atb_connect_impl(c, addrSpec);
+}
+
+static int atb_send_impl(atb_client_t* c, const char* command, const char** outResponse);
+
+static int atb_hello_impl(atb_client_t* c, const char* token) {
 	if (!c || !token) return ATB_ERR_BAD_ARG;
 	char cmd[256];
-	int n = snprintf(cmd, sizeof cmd, "HELLO %s\n", token);
+	int n = snprintf(cmd, sizeof cmd, "HELLO %s", token);
 	if (n <= 0 || (size_t)n >= sizeof cmd) {
 		atb_set_error(c, "token too long");
 		return ATB_ERR_BAD_ARG;
 	}
-	int rc = atb_send_all(c, cmd, (size_t)n);
-	if (rc != ATB_OK) return rc;
-
-	char* line = NULL;
-	rc = atb_recv_line(c, &line);
+	const char* line = NULL;
+	int rc = atb_send_impl(c, cmd, &line);
 	if (rc != ATB_OK) return rc;
 	if (!atb_response_is_ok(line)) {
 		atb_extract_error(line, c->error, ATB_ERROR_BUF_SIZE);
@@ -334,6 +457,12 @@ int atb_hello(atb_client_t* c, const char* token) {
 		return ATB_ERR_AUTH;
 	}
 	return ATB_OK;
+}
+
+int atb_hello(atb_client_t* c, const char* token) {
+	if (!c) return ATB_ERR_BAD_ARG;
+	atb_begin_request(c);
+	return atb_hello_impl(c, token);
 }
 
 int atb_connect_token_file(atb_client_t* c, const char* tokenFilePath) {
@@ -361,13 +490,21 @@ int atb_connect_token_file(atb_client_t* c, const char* tokenFilePath) {
 		if (token[i] == '\n' || token[i] == '\r') { token[i] = '\0'; break; }
 	}
 
-	int rc = atb_connect(c, addr);
+	atb_begin_request(c);
+	int rc = atb_connect_impl(c, addr);
 	if (rc != ATB_OK) return rc;
-	return atb_hello(c, token);
+	rc = atb_hello_impl(c, token);
+	if (rc != ATB_OK) atb_disconnect(c);
+	return rc;
 }
 
-int atb_send(atb_client_t* c, const char* command, const char** outResponse) {
-	if (!c || !command) return ATB_ERR_BAD_ARG;
+static int atb_send_impl(atb_client_t* c, const char* command, const char** outResponse) {
+	if (outResponse) *outResponse = NULL;
+	if (!c || !command || strpbrk(command, "\r\n")) return ATB_ERR_BAD_ARG;
+	if (c->sock == ATB_INVALID_SOCK) {
+		atb_set_error(c, "not connected");
+		return ATB_ERR_NETWORK;
+	}
 
 	size_t cmdLen = strlen(command);
 	/* Build "<cmd>\n" */
@@ -382,18 +519,25 @@ int atb_send(atb_client_t* c, const char* command, const char** outResponse) {
 
 	int rc = atb_send_all(c, tmp, cmdLen + 1);
 	free(tmp);
-	if (rc != ATB_OK) return rc;
-
 	char* line = NULL;
-	rc = atb_recv_line(c, &line);
-	if (rc != ATB_OK) return rc;
+	if (rc == ATB_OK) rc = atb_recv_line(c, &line);
+	if (rc != ATB_OK) {
+		atb_disconnect(c);
+		return rc;
+	}
 	if (outResponse) *outResponse = line;
 	return ATB_OK;
 }
 
-static int atb_simple_cmd(atb_client_t* c, const char* cmd) {
+int atb_send(atb_client_t* c, const char* command, const char** outResponse) {
+	if (!c) return ATB_ERR_BAD_ARG;
+	atb_begin_request(c);
+	return atb_send_impl(c, command, outResponse);
+}
+
+static int atb_simple_impl(atb_client_t* c, const char* cmd) {
 	const char* response = NULL;
-	int rc = atb_send(c, cmd, &response);
+	int rc = atb_send_impl(c, cmd, &response);
 	if (rc != ATB_OK) return rc;
 	if (!atb_response_is_ok(response)) {
 		atb_extract_error(response, c->error, ATB_ERROR_BUF_SIZE);
@@ -402,6 +546,12 @@ static int atb_simple_cmd(atb_client_t* c, const char* cmd) {
 		return ATB_ERR_REMOTE;
 	}
 	return ATB_OK;
+}
+
+static int atb_simple_cmd(atb_client_t* c, const char* cmd) {
+	if (!c) return ATB_ERR_BAD_ARG;
+	atb_begin_request(c);
+	return atb_simple_impl(c, cmd);
 }
 
 int atb_ping(atb_client_t* c)   { return atb_simple_cmd(c, "PING"); }
@@ -413,6 +563,34 @@ int atb_frame(atb_client_t* c, unsigned int n) {
 	char cmd[64];
 	snprintf(cmd, sizeof cmd, "FRAME %u", n);
 	return atb_simple_cmd(c, cmd);
+}
+
+int atb_frame_status(atb_client_t* c) {
+	return atb_simple_cmd(c, "FRAME_STATUS");
+}
+
+int atb_run_frames_and_wait(atb_client_t* c, unsigned int n) {
+	int rc = atb_frame(c, n);
+	/* FRAME_STATUS shares the FRAME deadline. */
+	return rc == ATB_OK ? atb_simple_impl(c, "FRAME_STATUS") : rc;
+}
+
+int atb_run_until(atb_client_t* c, unsigned int frames, int pc,
+		const char* memory, int changed_only, unsigned int history, int cpu) {
+	if (pc < -1 || pc > 0xffff || !frames || frames > 1000000 || history > 4096)
+		return ATB_ERR_BAD_ARG;
+	char target[32] = "";
+	if (pc >= 0) snprintf(target, sizeof target, " pc=$%x", (unsigned)pc);
+	if (!memory) memory = "";
+	if (strpbrk(memory, " \t\n\r")) return ATB_ERR_BAD_ARG;
+	size_t size = 160 + strlen(memory);
+	char* cmd = (char*)malloc(size);
+	if (!cmd) { atb_set_error(c, "out of memory"); return ATB_ERR_NETWORK; }
+	snprintf(cmd, size, "RUN_UNTIL frames=%u%s%s%s changed_only=%d history=%u cpu=%d",
+		frames, target, *memory ? " memory=" : "", memory, !!changed_only, history, !!cpu);
+	int rc = atb_simple_cmd(c, cmd);
+	free(cmd);
+	return rc;
 }
 
 int atb_cycles(atb_client_t* c, unsigned int n) {
@@ -1137,6 +1315,19 @@ int atb_history(atb_client_t* c, unsigned int count) {
 	snprintf(cmd, sizeof cmd, "HISTORY %u", count ? count : 64);
 	return atb_simple_cmd(c, cmd);
 }
+int atb_history_ex(atb_client_t* c, unsigned int count, int compact,
+		const char* fields, int pc_start, int pc_end) {
+	if (!fields) fields = "";
+	if (pc_start < -1 || pc_end < -1 || strpbrk(fields, " \t\n\r"))
+		return ATB_ERR_BAD_ARG;
+	char lo[32] = "", hi[32] = "", cmd[512];
+	if (pc_start >= 0) snprintf(lo, sizeof lo, " pc_start=$%x", (unsigned)pc_start);
+	if (pc_end >= 0) snprintf(hi, sizeof hi, " pc_end=$%x", (unsigned)pc_end);
+	int n = snprintf(cmd, sizeof cmd, "HISTORY %u%s%s%s%s%s", count ? count : 64,
+		compact ? " format=compact" : "", *fields ? " fields=" : "", fields, lo, hi);
+	if (n < 0 || (size_t)n >= sizeof cmd) return ATB_ERR_BAD_ARG;
+	return atb_simple_cmd(c, cmd);
+}
 int atb_callstack(atb_client_t* c, unsigned int count) {
 	char cmd[32];
 	snprintf(cmd, sizeof cmd, "CALLSTACK %u", count ? count : 64);
@@ -1241,9 +1432,9 @@ int atb_sym_lookup(atb_client_t* c, unsigned int addr, const char* flags) {
 	return atb_simple_cmd(c, cmd);
 }
 
-int atb_memsearch(atb_client_t* c, const unsigned char* pattern,
-                  size_t pattern_len, unsigned int start, unsigned int end) {
-	if (!pattern || pattern_len == 0) return ATB_ERR_BAD_ARG;
+static int atb_search(atb_client_t* c, const unsigned char* pattern,
+		size_t pattern_len, unsigned int start, unsigned int end, unsigned int limit) {
+	if (!pattern || !pattern_len || pattern_len > 65536) return ATB_ERR_BAD_ARG;
 	size_t cmd_size = 64 + pattern_len * 2;
 	char* cmd = (char*)malloc(cmd_size);
 	if (!cmd) { atb_set_error(c, "out of memory"); return ATB_ERR_NETWORK; }
@@ -1251,26 +1442,74 @@ int atb_memsearch(atb_client_t* c, const unsigned char* pattern,
 	for (size_t i = 0; i < pattern_len; ++i) {
 		n += snprintf(cmd + n, cmd_size - (size_t)n, "%02x", pattern[i]);
 	}
-	snprintf(cmd + n, cmd_size - (size_t)n, " start=$%x end=$%x", start, end);
+	n += snprintf(cmd + n, cmd_size - (size_t)n, " start=$%x end=$%x", start, end);
+	if (limit)
+		snprintf(cmd + n, cmd_size - (size_t)n, " limit=%u", limit);
 	int rc = atb_simple_cmd(c, cmd);
 	free(cmd);
 	return rc;
 }
 
-int atb_profile_start(atb_client_t* c, const char* mode) {
-	const char* m = (mode && *mode) ? mode : "insns";
-	char cmd[64];
-	snprintf(cmd, sizeof cmd, "PROFILE_START mode=%s", m);
+int atb_memsearch(atb_client_t* c, const unsigned char* pattern,
+		size_t pattern_len, unsigned int start, unsigned int end) {
+	return atb_search(c, pattern, pattern_len, start, end, 0);
+}
+
+int atb_memsearch_page(atb_client_t* c, const unsigned char* pattern,
+		size_t pattern_len, unsigned int start, unsigned int end,
+		unsigned int limit, unsigned int* next_start) {
+	if (!next_start || !limit || limit > 1024) return ATB_ERR_BAD_ARG;
+	*next_start = 0;
+	int rc = atb_search(c, pattern, pattern_len, start, end, limit);
+	if (rc != ATB_OK) return rc;
+	if (strstr(c->response, "\"has_more\":false")) return ATB_OK;
+	unsigned long cursor;
+	if (!strstr(c->response, "\"has_more\":true")
+		|| !atb_extract_uint(c->response, "next_start", &cursor)
+		|| cursor <= start || cursor >= end) {
+		atb_set_error(c, "invalid or missing MEMSEARCH continuation");
+		return ATB_ERR_PROTOCOL;
+	}
+	*next_start = (unsigned int)cursor;
+	return ATB_OK;
+}
+
+static int atb_profile_cmd(atb_client_t* c, const char* verb, long long session_id) {
+	if (session_id == -1) return atb_simple_cmd(c, verb);
+	if (session_id < 0 || session_id > UINT32_MAX) return ATB_ERR_BAD_ARG;
+	char cmd[128];
+	snprintf(cmd, sizeof cmd, "%s session_id=%lld", verb, session_id);
 	return atb_simple_cmd(c, cmd);
 }
-int atb_profile_stop  (atb_client_t* c) { return atb_simple_cmd(c, "PROFILE_STOP"); }
+int atb_profile_start_ex(atb_client_t* c, const char* mode, int restart,
+		long long session_id) {
+	const char* m = (mode && *mode) ? mode : "insns";
+	if (strpbrk(m, " \t\r\n")) return ATB_ERR_BAD_ARG;
+	char cmd[64];
+	int n = snprintf(cmd, sizeof cmd, "PROFILE_START mode=%s%s", m, restart ? " restart=true" : "");
+	if (n < 0 || (size_t)n >= sizeof cmd) return ATB_ERR_BAD_ARG;
+	return atb_profile_cmd(c, cmd, session_id);
+}
+int atb_profile_start(atb_client_t* c, const char* mode) {
+	return atb_profile_start_ex(c, mode, 0, -1);
+}
+int atb_profile_stop_ex(atb_client_t* c, long long session_id) {
+	return atb_profile_cmd(c, "PROFILE_STOP", session_id);
+}
+int atb_profile_stop(atb_client_t* c) { return atb_profile_stop_ex(c, -1); }
 int atb_profile_status(atb_client_t* c) { return atb_simple_cmd(c, "PROFILE_STATUS"); }
-int atb_profile_dump(atb_client_t* c, unsigned int top) {
+int atb_profile_dump_ex(atb_client_t* c, unsigned int top, long long session_id) {
 	char cmd[32];
 	snprintf(cmd, sizeof cmd, "PROFILE_DUMP top=%u", top ? top : 32);
-	return atb_simple_cmd(c, cmd);
+	return atb_profile_cmd(c, cmd, session_id);
 }
-int atb_profile_dump_tree(atb_client_t* c) { return atb_simple_cmd(c, "PROFILE_DUMP_TREE"); }
+int atb_profile_dump(atb_client_t* c, unsigned int top) {
+	return atb_profile_dump_ex(c, top, -1);
+}
+int atb_profile_dump_tree_ex(atb_client_t* c, long long session_id) {
+	return atb_profile_cmd(c, "PROFILE_DUMP_TREE", session_id);
+}
+int atb_profile_dump_tree(atb_client_t* c) { return atb_profile_dump_tree_ex(c, -1); }
 
 int atb_verifier_status(atb_client_t* c) { return atb_simple_cmd(c, "VERIFIER_STATUS"); }
 int atb_verifier_set(atb_client_t* c, unsigned int flags) {

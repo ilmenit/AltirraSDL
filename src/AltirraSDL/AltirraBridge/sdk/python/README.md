@@ -84,3 +84,48 @@ VBXE development uses `a.vbxe()` for structured state and
 cross the memory boundary. The default core is FX 1.27, which has no shared
 memory mode; request FX 1.26 explicitly for shared-memory experiments.
 See the [VBXE workflow](../../docs/COMMANDS.md#vbxe-development).
+
+## Bounded runs and compact results
+
+Use `run_frames_and_wait(n)` to check `frames_run` and `reason` after a
+frame run. The existing `frame(n)` still acknowledges the request
+immediately. Call `frame_status()` to wait for its result.
+
+For a game with an update routine at `$2000` and two position bytes at
+`$80`, collect the stop reason, CPU, changes and last eight instructions
+in one request. Replace the addresses with the ones from your program.
+
+```python
+with AltirraBridge.from_token_file(token_file, timeout=60) as a:
+    result = a.run_until(120, pc=0x2000, memory=[(0x80, 2)], history=8)
+    print(result["reason"], result["frames_run"], result["memory"])
+    print(result["history"]["columns"], result["history"]["rows"])
+```
+
+- To query previously enabled history, use
+  `a.history_compact(64, fields=["pc", "op"], pc_start=0x2000, pc_end=0x2100)`.
+  The PC range includes the start and excludes the end.
+- Pause before using `a.iter_memsearch("a900")` for a stable view across
+  pages. Use `a.memsearch_page("a900", limit=16)` for a bounded result.
+- Save `sid = a.profile_start()["session_id"]`, then use
+  `a.profile_stop(session_id=sid)` and `a.profile_dump(session_id=sid)`.
+  Repeated dumps read the same capture. Explicitly pass `restart=True`
+  only when you intend to discard a running Bridge capture.
+
+The default request timeout is 30 seconds. Set `a.timeout = None` to
+disable it, or use a longer budget for extended runs. On
+`BridgeTimeoutError`, the SDK closes the socket. Reconnect and verify
+the emulator state before retrying. A command may already have executed.
+
+For JSON workflows, `altirra-macro --timeout 60 --compact TOKEN_FILE MACRO_FILE`
+prints one line of minified JSON. Use `--timeout 0` to disable the deadline.
+`run_until`, `frame_status`, `run_frames_and_wait`, `history_compact` and
+`memsearch_page` are available as macro steps. Pass memory ranges as JSON
+pairs, for example `[[128, 2]]`, and search patterns as hex strings.
+
+## Install the agent skill
+
+The wheel includes the same skill and workflow references as the server
+archive. From your project, run `python -m altirra_bridge.install_skills
+--dest .agents/skills` for Codex or omit `--dest` for Claude Code.
+An existing skill is preserved unless you supply `--force`.

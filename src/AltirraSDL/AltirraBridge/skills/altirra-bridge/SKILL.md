@@ -8,9 +8,7 @@ description: Use this skill when controlling the AltirraSDL Atari emulator progr
 AltirraBridge is a JSON-over-socket scripting interface bolted onto
 the AltirraSDL Atari emulator. It exposes the simulator core
 (CPU/ANTIC/GTIA/POKEY/PIA), the debugger, the profiler, and the
-display pipeline to client scripts. Two SDKs ship in the box:
-**Python** (`altirra_bridge` package, pure stdlib) and **C**
-(`altirra_bridge.h` / `.c`, single-file, libc + Winsock only).
+display pipeline to client scripts. Clients ship for **Python**, **C** and **Free Pascal**.
 
 This skill teaches you how to drive the bridge. It does not teach
 6502 reverse-engineering — that's a separate methodology question.
@@ -103,10 +101,20 @@ It covers local RAM access, structured state and FX 1.27 behavior.
 
 ## Key concepts
 
-- **Frame gate.** `frame(N)` resumes the simulator, lets it run
-  exactly `N` frames, then re-pauses. This is how you get
-  deterministic timing for automated tests. The next command after
-  `frame()` blocks server-side until the gate releases.
+- **Execution.** Prefer `run_until(120, pc=update, memory=[(x, 2)], history=8)`
+  for a stop and snapshot. Check `reason`, `frames_run` and any
+  `breakpoint_id` before drawing conclusions. A stop at the current
+  instruction can take zero cycles. For frame stepping use
+  `run_frames_and_wait(N)`. Legacy `frame(N)` acknowledges immediately.
+- **Small replies.** Ask for changed bytes first. Use
+  `history_compact(16, fields="pc,op,ea")` with a PC range when recording
+  is enabled. Iterate search pages locally and send only relevant hits
+  to the model. MCP clients reading structuredContent can set `summary=true`
+  on `run_until`, `history`, `search_memory` and `profiler`.
+- **Recovery.** The default SDK deadline is 30 seconds. Set a longer
+  budget before slow operations. After a timeout reconnect and inspect
+  state. Never blindly replay a write or restart a recording.
+
 - **Pause preserves on reset.** `cold_reset()` and `warm_reset()`
   restore the simulator's pause state — a paused emulator stays
   paused after reset. This is a deliberate invariant; rely on it.
@@ -128,7 +136,7 @@ It covers local RAM access, structured state and FX 1.27 behavior.
 
 | Group              | Commands                                                                       |
 |--------------------|--------------------------------------------------------------------------------|
-| Lifecycle          | `HELLO PING PAUSE RESUME FRAME QUIT`                                           |
+| Lifecycle          | `HELLO PING PAUSE RESUME FRAME FRAME_STATUS RUN_UNTIL QUIT`                                           |
 | State read         | `REGS PEEK PEEK16 ANTIC GTIA POKEY PIA DLIST HWSTATE PALETTE`                  |
 | State write/input  | `POKE POKE16 MEMDUMP MEMLOAD JOY KEY CONSOL BOOT MOUNT COLD_RESET WARM_RESET`  |
 | Save states        | `STATE_SAVE STATE_LOAD STATE_LIST STATE_DROP` (path / slot / inline modes; `bridge.checkpoint()` is a context manager that auto-rewinds) |
@@ -153,6 +161,8 @@ When the user's task warrants deeper detail, read from
   Read this when the user is writing C against
   `altirra_bridge.h`: `atb_*` functions, struct layouts, parsing
   the JSON responses for commands without struct outputs.
+- **`references/pascal-quickstart.md`** covers Free Pascal execution,
+  selective history, memory searches and profiling.
 - **`references/workflows.md`** — task-oriented playbooks. Read
   this when the user describes a *goal* rather than a method:
   "screenshot every level", "find where the score is stored",
@@ -160,8 +170,8 @@ When the user's task warrants deeper detail, read from
   hand-built display list". Each playbook is a complete script
   the user can adapt.
 
-For full wire-protocol details not covered here, ask the user for the
-bridge package documentation location before trying to inspect it.
+For additional wire details, consult `docs/PROTOCOL.md` in the Bridge
+distribution or `src/AltirraSDL/AltirraBridge/docs/PROTOCOL.md` in the repository.
 
 ## Higher-level Python tools (reverse engineering)
 
@@ -223,17 +233,11 @@ export labelled asm), see
   bridge's `DISASM` command wraps Altirra's own
   `ATDisassembleInsn`, including symbol resolution and 65C816
   mode switching.
-- **Don't poll PROFILE_STATUS in a tight loop.** The profiler is
-  driven by the simulator scheduler; commands are dispatched
-  between frames. Use `profile_start() → frame(N) → profile_stop()
-  → profile_dump()` instead.
-- **Don't call `PROFILE_DUMP*` while the profiler is running.**
-  The underlying `GetSession` is destructive (it `std::move`s
-  the session out of the builder). The bridge will reject a
-  running-state dump with a clear error, but the right pattern
-  is `STOP` first, `DUMP` second.
-- **`PROFILE_DUMP*` is one-shot per session.** Calling it twice
-  returns empty data. Restart the profiler to collect new data.
+- **Protect recordings.** Keep the `session_id` from `profile_start()`.
+  Pass it to stop and dump. A second start fails while collecting.
+  Use `restart=True` only to deliberately discard an active Bridge
+  capture. Respect UI ownership. Dumps after STOP are repeatable.
+
 - **Don't try to set range watches.** Altirra's access-breakpoint
   API is per-byte. `WATCH_SET ... len=N` is rejected; set one
   watch per address instead.

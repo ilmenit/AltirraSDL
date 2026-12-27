@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "altirra_bridge"
-version = "0.1.0"
+version = "0.2.0"
 description = "Python client for the AltirraBridge scripting protocol (Altirra Atari 8-bit emulator)"
 readme = "README.md"
 requires-python = ">=3.8"
@@ -30,7 +30,7 @@ dependencies = []
 altirra-macro = "altirra_bridge.cli_macro:main"
 
 [project.urls]
-Homepage = "https://github.com/anthropics/AltirraSDL"
+Homepage = "https://github.com/ilmenit/AltirraSDL"
 
 [tool.setuptools.packages.find]
 include = ["altirra_bridge*"]

@@ -321,6 +321,10 @@ emulator without going through the UI. This is a fork-only feature.
   keyboard), boot / load commands, screenshot capture, and frame
   synchronisation, symbol loading, disassembly, breakpoints,
   watchpoints, profiling, save states, and execution history.
+- **Bounded debugging** with `RUN_UNTIL` combines a PC target, frame
+  limit, stop reason, CPU registers, changed memory and recent instructions.
+  `FRAME_STATUS` reports early stops. Clients can request compact history,
+  page through memory searches and guard profiler sessions by ID.
 - **65C816 debugging** includes banked memory access, native registers,
   execution history and program banks in profiler output. Use `KEYRAW`
   for Atari key codes and `VBXE_READ` / `VBXE_WRITE` for VBXE memory.
