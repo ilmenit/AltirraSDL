@@ -1137,7 +1137,7 @@ void ATUIDebuggerOpen() {
 
 	// Match Windows: do NOT break on open.  The console input is greyed
 	// out while the simulator is running.  The user can break manually
-	// with F5 (Run/Break) or the menu.
+	// with F8 (Run/Break) or the menu.
 
 	// Register all existing panes as debugger clients before showing
 	// the banner (which generates console output).
@@ -1323,8 +1323,12 @@ void ATUIDebuggerToggleBreakpoint() {
 		return;
 
 	uint32 paneId = g_focusedPaneId ? g_focusedPaneId : g_activePaneId;
-	if (ATImGuiDebuggerPane *pane = ATUIDebuggerGetPane(paneId))
-		pane->OnPaneCommand(kATUIPaneCommandId_DebugToggleBreakpoint);
+	try {
+		if (ATImGuiDebuggerPane *pane = ATUIDebuggerGetPane(paneId))
+			pane->OnPaneCommand(kATUIPaneCommandId_DebugToggleBreakpoint);
+	} catch(const MyError& e) {
+		ATConsolePrintf("%s\n", e.c_str());
+	}
 }
 
 void ATUIDebuggerStepInto() {

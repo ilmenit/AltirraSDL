@@ -96,6 +96,7 @@ private:
 
 	// Source text lines
 	std::vector<VDStringA> mLines;
+	VDStringA mFallbackSourcePath;
 	bool mbLoaded = false;
 	bool mbLoadError = false;
 	bool mbReloadRequested = false;
@@ -158,6 +159,7 @@ bool ATImGuiSourcePaneImpl::LoadFile() {
 	mLines.clear();
 	mFileAddressToLine.clear();
 	mFileLineToAddress.clear();
+	mFallbackSourcePath.clear();
 	BindToSymbols();
 	mFileWatcher.Shutdown();
 
@@ -217,9 +219,9 @@ bool ATImGuiSourcePaneImpl::LoadFile() {
 			++lineNo;
 		}
 
+		if (!listingMode)
+			mFallbackSourcePath = VDTextWToA(VDFileSplitPathRight(mPath));
 		MergeSourceMappings();
-		if (mModulePath.empty() && !listingMode)
-			mModulePath = VDTextWToA(VDFileSplitPathRight(mPath));
 
 		mFileWatcher.Init(mPath.c_str(), this);
 		mbLoaded = true;
@@ -278,6 +280,11 @@ void ATImGuiSourcePaneImpl::BindToSymbols() {
 }
 
 void ATImGuiSourcePaneImpl::MergeSourceMappings() {
+	// Keep the fallback source identity across symbol reloads. Listings
+	// use their embedded addresses instead of deferred source locations.
+	if (mModulePath.empty())
+		mModulePath = mFallbackSourcePath;
+
 	mAddressToLine.clear();
 	mLineToAddress.clear();
 
@@ -534,18 +541,18 @@ bool ATImGuiSourcePaneImpl::Render() {
 						IM_COL32(0, 128, 128, 80));
 				}
 
-				// Check if this line has a breakpoint
-				bool hasBP = false;
-				auto lineAddrIt = mLineToAddress.find(i);
-				if (lineAddrIt != mLineToAddress.end() && dbg) {
-					hasBP = dbg->IsBreakpointAtPC(lineAddrIt->second);
-				}
-
-				// Breakpoint indicator (red bar)
-				if (hasBP) {
+				// Match ATSourceWindow::RecolorLine for deferred breakpoints
+				// that have a source location but no executable address yet.
+				const auto lineAddrIt = mLineToAddress.find(i);
+				const bool hasAddr = lineAddrIt != mLineToAddress.end();
+				const bool hasBP = dbg && hasAddr
+					&& dbg->IsBreakpointAtPC(lineAddrIt->second);
+				const bool pending = dbg && !hasAddr
+					&& dbg->IsDeferredBreakpointSet(mModulePath.c_str(), i + 1);
+				if (hasBP || pending) {
 					ImGui::GetWindowDrawList()->AddRectFilled(
 						pos, ImVec2(pos.x + 8, pos.y + lineH),
-						IM_COL32(255, 80, 80, 200));
+						pending ? IM_COL32(255, 180, 40, 200) : IM_COL32(255, 80, 80, 200));
 				}
 
 				// PC arrow
@@ -562,7 +569,6 @@ bool ATImGuiSourcePaneImpl::Render() {
 
 				// Line number (1-based)
 				ImGui::PushID(i);
-				bool hasAddr = (mLineToAddress.find(i) != mLineToAddress.end());
 				if (hasAddr)
 					ImGui::TextColored(ImVec4(0.6f, 0.6f, 0.6f, 1.0f), "%5d", i + 1);
 				else
@@ -641,13 +647,13 @@ bool ATImGuiSourcePaneImpl::Render() {
 
 				ImGui::Separator();
 
-				if (ImGui::MenuItem("Toggle Breakpoint", nullptr, false, hasAddr)) {
-					if (!mModulePath.empty()) {
-						dbg->ToggleSourceBreakpoint(mModulePath.c_str(), (uint32)(mContextLine + 1));
-					} else {
-						sint32 addr = GetAddressForLine(mContextLine);
-						if (addr >= 0)
-							dbg->ToggleBreakpoint((uint16)addr);
+				if (ImGui::MenuItem("Toggle Breakpoint", nullptr, false,
+						hasAddr || !mModulePath.empty())) {
+					mSelectedLine = mContextLine;
+					try {
+						ToggleSelectedBreakpoint();
+					} catch(const MyError& e) {
+						ATConsolePrintf("%s\n", e.c_str());
 					}
 				}
 

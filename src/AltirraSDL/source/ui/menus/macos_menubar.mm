@@ -1425,7 +1425,6 @@ static void BuildDebugMenu(NSMenu *menu) {
 
 	IATDebugger *dbg = ATGetDebugger();
 	bool dbgEnabled = ATUIDebuggerIsOpen();
-	bool dbgRunning = dbg && (dbg->IsRunning() || dbg->AreCommandsQueued());
 
 	AddItem(menu, @"Enable Debugger", dbgEnabled, true, [=]{
 		if (ATUIDebuggerIsOpen())
@@ -1532,31 +1531,24 @@ static void BuildDebugMenu(NSMenu *menu) {
 
 	AddSeparator(menu);
 
-	AddItem(menu, @"Run/Break", false, true, [=]{
-		ATUIDebuggerRunStop();
-	});
-	AddItem(menu, @"Break", false, dbgRunning, [=]{
-		ATUIDebuggerBreak();
-	});
+	// Match the ImGui menu. The command manager rechecks availability
+	// when the action fires, since execution can continue under a menu.
+	auto commandItem = [menu](NSString *label, const char *name) {
+		const auto *cmd = ATUIGetCommandManager().GetCommand(name);
+		const bool enabled = cmd && (!cmd->mpTestFn || cmd->mpTestFn());
+		AddItem(menu, label, false, enabled, [name] {
+			ATUIExecuteCommandStringAndShowErrors(name, nullptr);
+		});
+	};
 
+	commandItem(@"Run/Break", "Debug.RunStop");
+	commandItem(@"Break", "Debug.Break");
 	AddSeparator(menu);
-
-	AddItem(menu, @"Step Into", false, !g_sim.IsRunning(), [=]{
-		ATUIDebuggerStepInto();
-	});
-	AddItem(menu, @"Step Over", false, !g_sim.IsRunning(), [=]{
-		ATUIDebuggerStepOver();
-	});
-	AddItem(menu, @"Step Out", false, !g_sim.IsRunning(), [=]{
-		ATUIDebuggerStepOut();
-	});
-	AddItem(menu, @"Toggle Breakpoint", false, dbgEnabled, [=]{
-		ATUIDebuggerToggleBreakpoint();
-	});
-	AddItem(menu, @"New Breakpoint...", false, dbgEnabled, [=]{
-		ATActivateUIPane(kATUIPaneId_Breakpoints, true, true);
-		ATUIDebuggerShowBreakpointDialog(-1);
-	});
+	commandItem(@"Step Into", "Debug.StepInto");
+	commandItem(@"Step Over", "Debug.StepOver");
+	commandItem(@"Step Out", "Debug.StepOut");
+	commandItem(@"Toggle Breakpoint", "Debug.ToggleBreakpoint");
+	commandItem(@"New Breakpoint...", "Debug.NewBreakpoint");
 
 	AddSeparator(menu);
 

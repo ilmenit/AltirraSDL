@@ -2,6 +2,7 @@
 //	Split out of ui_menus.cpp (Phase 2c).
 
 #include <stdafx.h>
+#include <at/atui/uicommandmanager.h>
 #include <imgui.h>
 #include <vd2/system/vdtypes.h>
 
@@ -24,7 +25,6 @@ extern SDL_Window *g_pWindow;
 void ATUIRenderDebugMenu(ATSimulator &sim) {
 	IATDebugger *dbg = ATGetDebugger();
 	bool dbgEnabled = ATUIDebuggerIsOpen();
-	bool dbgRunning = dbg && (dbg->IsRunning() || dbg->AreCommandsQueued());
 
 	if (ImGui::MenuItem("Enable Debugger", nullptr, dbgEnabled)) {
 		if (dbgEnabled)
@@ -122,37 +122,24 @@ void ATUIRenderDebugMenu(ATSimulator &sim) {
 
 	ImGui::Separator();
 
-	{
-		// Run/Break shows combined hint from Debug.Run (F5) and Debug.RunStop (F8)
-		const char *runKey = ATUIGetShortcutStringForCommand("Debug.Run");
-		const char *stopKey = ATUIGetShortcutStringForCommand("Debug.RunStop");
-		static char runBreakHint[64];
-		if (runKey[0] && stopKey[0])
-			snprintf(runBreakHint, sizeof(runBreakHint), "%s/%s", runKey, stopKey);
-		else if (runKey[0])
-			snprintf(runBreakHint, sizeof(runBreakHint), "%s", runKey);
-		else
-			snprintf(runBreakHint, sizeof(runBreakHint), "%s", stopKey);
-		if (ImGui::MenuItem("Run/Break", runBreakHint))
-			ATUIDebuggerRunStop();
-	}
-	if (ImGui::MenuItem("Break", nullptr, false, dbgRunning))
-		ATUIDebuggerBreak();
+	// Use the same command predicates and actions as keyboard shortcuts.
+	// In particular, pausing a game alone does not enable stepping.
+	auto commandItem = [](const char *label, const char *name) {
+		const auto *cmd = ATUIGetCommandManager().GetCommand(name);
+		const bool enabled = cmd && (!cmd->mpTestFn || cmd->mpTestFn());
+		if (ImGui::MenuItem(label, ATUIGetShortcutStringForCommand(name),
+				false, enabled))
+			ATUIExecuteCommandStringAndShowErrors(name, nullptr);
+	};
 
+	commandItem("Run/Break", "Debug.RunStop");
+	commandItem("Break", "Debug.Break");
 	ImGui::Separator();
-
-	if (ImGui::MenuItem("Step Into", ATUIGetShortcutStringForCommand("Debug.StepInto"), false, !sim.IsRunning()))
-		ATUIDebuggerStepInto();
-	if (ImGui::MenuItem("Step Over", ATUIGetShortcutStringForCommand("Debug.StepOver"), false, !sim.IsRunning()))
-		ATUIDebuggerStepOver();
-	if (ImGui::MenuItem("Step Out", ATUIGetShortcutStringForCommand("Debug.StepOut"), false, !sim.IsRunning()))
-		ATUIDebuggerStepOut();
-	if (ImGui::MenuItem("Toggle Breakpoint", ATUIGetShortcutStringForCommand("Debug.ToggleBreakpoint"), false, dbgEnabled))
-		ATUIDebuggerToggleBreakpoint();
-	if (ImGui::MenuItem("New Breakpoint...", ATUIGetShortcutStringForCommand("Debug.NewBreakpoint"), false, dbgEnabled)) {
-		ATActivateUIPane(kATUIPaneId_Breakpoints, true, true);
-		ATUIDebuggerShowBreakpointDialog(-1);
-	}
+	commandItem("Step Into", "Debug.StepInto");
+	commandItem("Step Over", "Debug.StepOver");
+	commandItem("Step Out", "Debug.StepOut");
+	commandItem("Toggle Breakpoint", "Debug.ToggleBreakpoint");
+	commandItem("New Breakpoint...", "Debug.NewBreakpoint");
 
 	ImGui::Separator();
 

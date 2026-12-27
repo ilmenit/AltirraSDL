@@ -407,8 +407,7 @@ static void CmdDebugStepOut() {
 }
 
 static bool TestDebuggerPaused() {
-	const auto* debugger = ATGetDebugger();
-	return debugger && debugger->IsEnabled() && !g_sim.IsRunning()
+	return ATUIDebuggerIsOpen() && !g_sim.IsRunning()
 		&& !ATNetplayGlue::IsLockstepping();
 }
 
@@ -446,11 +445,12 @@ static bool TestDebuggerOpen() {
 static bool TestDebuggerRunning() {
 	IATDebugger *dbg = ATGetDebugger();
 
-	return dbg && (dbg->IsRunning() || dbg->AreCommandsQueued());
+	return dbg && (dbg->IsRunning() || dbg->AreCommandsQueued())
+		&& !ATNetplayGlue::IsLockstepping();
 }
 
 static bool TestDebuggerNotRunning() {
-	return !g_sim.IsRunning();
+	return !g_sim.IsRunning() && !ATNetplayGlue::IsLockstepping();
 }
 
 static void CmdPaneDisplay() {
@@ -1316,7 +1316,7 @@ static const ATUICommand kSDL3Commands[] = {
 	{ "Disk.DrivesDialog",             CmdDrivesDialog,         nullptr, nullptr, nullptr },
 	{ "System.Configure",              CmdConfigure,            IsNetplaySessionNotEngaged, nullptr, nullptr },
 	{ "Cheat.CheatDialog",             CmdCheatDialog,          nullptr, nullptr, nullptr },
-	{ "Debug.RunStop",                 CmdDebugRunStop,         nullptr, nullptr, nullptr },
+	{ "Debug.RunStop",                 CmdDebugRunStop,         IsNetplayNotLockstepping, nullptr, nullptr },
 	{ "Debug.StepInto",                CmdDebugStepInto,        TestDebuggerPaused, nullptr, nullptr },
 	{ "Debug.StepOver",                CmdDebugStepOver,        TestDebuggerPaused, nullptr, nullptr },
 	{ "Debug.StepOut",                 CmdDebugStepOut,         TestDebuggerPaused, nullptr, nullptr },
