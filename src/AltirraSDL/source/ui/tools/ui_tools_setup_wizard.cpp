@@ -1424,13 +1424,11 @@ void ATUIRenderSetupWizard(ATSimulator &sim, ATUIState &state, SDL_Window *windo
 			bool isComputer = !is5200;
 
 			if (ImGui::RadioButton("Computer (XL/XE)", isComputer) && !isComputer) {
-				uint32 profileId = ATGetDefaultProfileId(kATDefaultProfile_XL);
-				ATSettingsSwitchProfile(profileId);
+				ATUISwitchHardwareMode(nullptr, kATHardwareMode_800XL, true);
 				g_setupWiz.needsHardwareReset = true;
 			}
 			if (ImGui::RadioButton("Atari 5200", is5200) && !is5200) {
-				uint32 profileId = ATGetDefaultProfileId(kATDefaultProfile_5200);
-				ATSettingsSwitchProfile(profileId);
+				ATUISwitchHardwareMode(nullptr, kATHardwareMode_5200, true);
 				g_setupWiz.needsHardwareReset = true;
 			}
 			break;

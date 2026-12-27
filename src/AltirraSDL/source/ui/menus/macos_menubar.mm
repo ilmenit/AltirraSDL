@@ -1002,8 +1002,9 @@ static void BuildSystemMenu(NSMenu *menu) {
 				g_uiState.showProfiles = true;
 			});
 			bool temporary = ATSettingsGetTemporaryProfileMode();
-			AddItem(profMenu, @"Temporary Profile", temporary, true, [=]{
-				ATSettingsSetTemporaryProfileMode(!ATSettingsGetTemporaryProfileMode());
+			AddItem(profMenu, @"Temporary Profile", temporary, !ATUIIsGameProfileSession(), [=]{
+				if (!ATUIIsGameProfileSession())
+					ATSettingsSetTemporaryProfileMode(!ATSettingsGetTemporaryProfileMode());
 			});
 			AddSeparator(profMenu);
 

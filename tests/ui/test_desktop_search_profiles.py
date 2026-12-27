@@ -299,6 +299,14 @@ def test_shared_game_profile_sessions_and_assignment(desktop, tmp_path, request)
     click(emu, "Game Library", "Launch")
     emu.wait_frames(8)
     assert emu.query_state()["state"]["profiles"]["temporary"]
+    if sys.platform != "darwin":
+        click(emu, "##MainMenuBar", "System")
+        click(emu, "System###Menu_", "Profiles")
+        assert emu.find_item("Profiles###Menu_", "Temporary Profile")["disabled"]
+        emu.send("key escape")
+        emu.wait_frames(3)
+        emu.send("key escape")
+        emu.wait_frames(3)
     assert emu.get_sim_state()["cpuMode"] == expected_cpu
     config(emu, "CPU")
     click(emu, "Configure System", "6502 / 6502C")
@@ -407,3 +415,29 @@ def test_missing_assignment_keeps_library_and_pause_state(desktop, tmp_path):
     assert not desktop.get_sim_state()["running"]
     cache = json.loads((tmp_path / "config" / "altirra" / "gamelibrary.json").read_text())
     assert not any(g.get("playCount", 0) for g in cache["games"])
+
+
+def test_set_default_profile_and_delete_fallback(desktop, request):
+    profile = create_profile(desktop, "Custom XL")
+    current = desktop.query_state()["state"]["profiles"]["current"]
+
+    def toggle():
+        desktop.send('right_click "Profiles" "Custom XL"')
+        desktop.wait_frames(3)
+        click(desktop, "", "Set Default")
+        click(desktop, "##Menu", "XL/XE")
+        state = desktop.query_state()["state"]["profiles"]
+        assert state["current"] == current
+        return state["defaults"][2]
+
+    assert toggle() == profile["id"]
+    assert toggle() == 0xFFFFFFFF
+    assert toggle() == profile["id"]
+    desktop.send('right_click "Profiles" "Custom XL"')
+    desktop.wait_frames(3)
+    click(desktop, "", "Delete")
+    assert desktop.query_state()["state"]["profiles"]["defaults"][2] == 0
+    desktop.send("quit")
+    desktop._proc.wait(timeout=5)
+    with AltirraTestHarness(executable=request.config.getoption("--emu-path")) as restarted:
+        assert restarted.query_state()["state"]["profiles"]["defaults"][2] == 0

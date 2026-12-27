@@ -101,6 +101,10 @@ Open **System → Profiles**.
 - **Add Profile** captures an independent copy of the live configuration,
   including every native settings category: hardware, firmware selections,
   devices, acceleration, input maps, display, audio, and device NVRAM.
+- Right-click a profile and choose **Set Default** to assign it to a
+  hardware type without switching machines. Choose the same type again
+  to clear the assignment. Deleting a default profile transfers its
+  assignments to its parent.
 - **Add inherited profile** creates a profile sharing its parent's settings.
 - **Edit active profile**, or the profile's context menu, lets you select its
   parent and which categories it owns. Unselected categories are inherited.

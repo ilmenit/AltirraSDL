@@ -59,7 +59,8 @@ void ATUIRenderSystemMenu(ATSimulator &sim, ATUIState &state) {
 			state.showProfiles = true;
 
 		bool temporary = ATSettingsGetTemporaryProfileMode();
-		if (ImGui::MenuItem("Temporary Profile", nullptr, temporary))
+		if (ImGui::MenuItem("Temporary Profile", nullptr, temporary,
+			!ATUIIsGameProfileSession()))
 			ATSettingsSetTemporaryProfileMode(!temporary);
 
 		ImGui::Separator();

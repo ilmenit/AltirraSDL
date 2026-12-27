@@ -25,6 +25,27 @@ extern void ATRegistryFlushToDisk();
 extern ATSimulator g_sim;
 
 namespace {
+	constexpr const char *kDefaultProfileNames[] = {
+		"400/800", "1200XL", "XL/XE", "XEGS", "5200"
+	};
+	static_assert(vdcountof(kDefaultProfileNames) == kATDefaultProfileCount);
+
+	// Windows OnSetDefault toggles the chosen machine on the selected
+	// profile. Use the row menu so assignment never switches the machine.
+	void SetDefaultMenu(uint32 id) {
+		if (!ImGui::BeginMenu("Set Default"))
+			return;
+		for (int i = 0; i < kATDefaultProfileCount; ++i) {
+			const auto type = (ATDefaultProfile)i;
+			const bool assigned = ATGetDefaultProfileId(type) == id;
+			if (ImGui::MenuItem(kDefaultProfileNames[i], nullptr, assigned)) {
+				ATSetDefaultProfileId(type, assigned ? kATProfileId_Invalid : id);
+				ATRegistryFlushToDisk();
+			}
+		}
+		ImGui::EndMenu();
+	}
+
 	bool g_editOpen = false;
 	uint32 g_editId = kATProfileId_Invalid;
 	uint32 g_parentId = 0;
@@ -199,11 +220,6 @@ void ATUIRenderProfiles(ATSimulator &sim, ATUIState &state) {
 	vdfastvector<uint32> profileIds;
 	ATSettingsProfileEnum(profileIds);
 
-	// Default profile names
-	static const char *kDefaultProfileNames[] = {
-		"400/800", "1200XL", "XL/XE", "XEGS", "5200"
-	};
-
 	// Show current profile
 	VDStringW curName = ATSettingsProfileGetName(currentId);
 	VDStringA curNameU8 = VDTextWToU8(curName);
@@ -259,20 +275,22 @@ void ATUIRenderProfiles(ATSimulator &sim, ATUIState &state) {
 
 		for (int i = 0; i < kATDefaultProfileCount; ++i) {
 			uint32 defId = ATGetDefaultProfileId((ATDefaultProfile)i);
-			VDStringW defName = ATSettingsProfileGetName(defId);
-			VDStringA defNameU8 = VDTextWToU8(defName);
+			const bool assigned = !defId || (defId != kATProfileId_Invalid
+				&& ATSettingsIsValidProfile(defId));
 
 			ImGui::TableNextRow();
 			ImGui::TableNextColumn();
 			ImGui::TextUnformatted(kDefaultProfileNames[i]);
 			ImGui::TableNextColumn();
-			ImGui::Text("%s", defNameU8.c_str());
+			ImGui::TextUnformatted(assigned
+				? VDTextWToU8(ATSettingsProfileGetName(defId)).c_str() : "(none)");
 			ImGui::TableNextColumn();
 
 			ImGui::PushID(i);
-			if (ImGui::SmallButton("Switch")) {
+			ImGui::BeginDisabled(!assigned);
+			if (ImGui::SmallButton("Switch"))
 				ATUISwitchProfile(defId);
-			}
+			ImGui::EndDisabled();
 			ImGui::PopID();
 		}
 		ImGui::EndTable();
@@ -299,6 +317,10 @@ void ATUIRenderProfiles(ATSimulator &sim, ATUIState &state) {
 				if (!isActive || ATUIIsGameProfileSession()) {
 					ATUISwitchProfile(0);
 				}
+			}
+			if (ImGui::BeginPopupContextItem()) {
+				SetDefaultMenu(0);
+				ImGui::EndPopup();
 			}
 			if (isActive) {
 				ImGui::SameLine();
@@ -358,6 +380,7 @@ void ATUIRenderProfiles(ATSimulator &sim, ATUIState &state) {
 				if (ImGui::MenuItem("Switch To")) {
 					ATUISwitchProfile(id);
 				}
+				SetDefaultMenu(id);
 				if (ImGui::MenuItem("Edit categories and inheritance..."))
 					OpenProfileEditor(id);
 				if (ImGui::MenuItem("Rename")) {
@@ -374,6 +397,13 @@ void ATUIRenderProfiles(ATSimulator &sim, ATUIState &state) {
 				const bool hasChildren = std::any_of(profileIds.begin(), profileIds.end(),
 					[id](uint32 child) { return ATSettingsProfileGetParent(child) == id; });
 				if (ImGui::MenuItem("Delete", nullptr, false, !isActive && !hasChildren)) {
+					// The core reparents defaults in memory only. Persist
+					// them before deletion so they survive a restart.
+					for (int i = 0; i < kATDefaultProfileCount; ++i) {
+						const auto type = (ATDefaultProfile)i;
+						if (ATGetDefaultProfileId(type) == id)
+							ATSetDefaultProfileId(type, ATSettingsProfileGetParent(id));
+					}
 					ATSettingsProfileDelete(id);
 					ATRegistryFlushToDisk();
 				}

@@ -645,6 +645,12 @@ static std::string BuildStateJson(ATSimulator &sim, ATUIState &state) {
 
 	json += ",\"configurationPage\":" + std::to_string(state.systemConfigCategory);
 	json += ",\"profiles\":{\"current\":" + std::to_string(ATSettingsGetCurrentProfileId());
+	json += ",\"defaults\":[";
+	for (int i = 0; i < kATDefaultProfileCount; ++i) {
+		if (i) json += ",";
+		json += std::to_string(ATGetDefaultProfileId((ATDefaultProfile)i));
+	}
+	json += "]";
 	json += ",\"temporary\":";
 	json += ATSettingsGetTemporaryProfileMode() ? "true" : "false";
 	json += ",\"items\":[";
