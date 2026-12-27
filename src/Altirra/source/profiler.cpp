@@ -77,14 +77,16 @@ namespace {
 	void MergeRecords(ATProfileFrame& dst, const ATProfileSession& srcSession, uint32 start, uint32 end, ATProfileFrame::Records ATProfileFrame::*field) {
 		auto& dstRecords = dst.*field;
 
-		vdhashmap<uint32, uint32> addressLookup;
+		vdhashmap<uint64, uint32> addressLookup;
 
 		for(uint32 i = start; i < end; ++i) {
 			const auto& srcFrame = *srcSession.mpFrames[i];
 			const auto& srcRecords = srcFrame.*field;
 
 			for(const auto& srcRecord : srcRecords) {
-				auto r = addressLookup.insert(srcRecord.mAddress);
+				// Keep the same (address, context) identity as the live builder.
+				const uint64 key = ((uint64)srcRecord.mContext << 32) | srcRecord.mAddress;
+				auto r = addressLookup.insert(key);
 
 				if (r.second) {
 					uint32 newIndex = (uint32)dstRecords.size();
@@ -191,6 +193,9 @@ void ATCPUProfileBuilder::Init(ATProfileMode mode, ATProfileCounterMode c1, ATPr
 	else
 		std::fill(mNCGStackTable, mNCGStackTable+256, NCGStackEntry { kInvalidStackEntryAddress });
 
+	// A new capture may start before a previous session was retrieved.
+	// Keep neither its frames nor its counter slots.
+	mSession = {};
 	mSession.mProfileMode = mode;
 
 	if (c1)
@@ -404,6 +409,7 @@ void ATCPUProfileBuilder::UpdateNonCallGraph(const ATCPUTimestampDecoder& tsDeco
 
 							if (prevFrame != kInvalidStackEntryAddress) {
 								mCurrentFrameAddress = prevFrame;
+								mCurrentFrameContext = mNCGStackTable[mLastS].mContext;
 								mNCGStackTable[mLastS].mAddress = kInvalidStackEntryAddress;
 							}
 						} while(++mLastS != hentp->mS);
@@ -477,6 +483,8 @@ void ATCPUProfileBuilder::UpdateNonCallGraph(const ATCPUTimestampDecoder& tsDeco
 
 				if (isCall)
 					++hl->mRecord.mCalls;
+				if (mbCountersEnabled)
+					UpdateCounters(hl->mRecord.mCounters, *hentp);
 			}
 
 			uint32 hc = addr & 0xFF;
@@ -541,6 +549,7 @@ void ATCPUProfileBuilder::UpdateBasicLines(const ATCPUTimestampDecoder& tsDecode
 				hl = mHashLinkAllocator.Allocate<HashLink>();
 				hl->mpNext = hh;
 				hl->mRecord.mAddress = lineNo;
+				hl->mRecord.mContext = kATProfileContext_Main;
 				hl->mRecord.mCycles = 0;
 				hl->mRecord.mUnhaltedCycles = 0;
 				hl->mRecord.mInsns = 0;
@@ -669,6 +678,7 @@ void ATCPUProfileBuilder::UpdateCallGraph(const ATCPUTimestampDecoder& tsDecoder
 				hl = mHashLinkAllocator.Allocate<HashLink>();
 				hl->mpNext = hh;
 				hl->mRecord.mAddress = addr;
+				hl->mRecord.mContext = kATProfileContext_Main;
 				hl->mRecord.mCycles = 0;
 				hl->mRecord.mUnhaltedCycles = 0;
 				hl->mRecord.mInsns = 0;
@@ -982,7 +992,7 @@ void ATCPUProfiler::OnScheduledEvent(uint32 id) {
 
 		Update();
 	} else if (id == 2) {
-		mpUpdateEvent = mpSlowScheduler->AddEvent(2, this, 1);
+		mpUpdateEvent = mpSlowScheduler->AddEvent(2, this, 2);
 
 		Update();
 	}

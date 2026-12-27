@@ -17,6 +17,7 @@
 #include "disasm.h"
 #include "simulator.h"
 #include "profiler.h"
+#include "ui_dbg_profile_table.h"
 
 extern ATSimulator g_sim;
 
@@ -105,6 +106,8 @@ private:
 	void RemakeView();
 	void RebuildSortedRecords();
 	void ToggleCounterMode(ATProfileCounterMode mode);
+	const char *AddressColumnName() const;
+	VDStringA FormatAddress(uint32 addr) const;
 	void CopyProfileAsCsv() const;
 	void OpenDetailForAddress(uint32 addr);
 	void BuildDetailRecords(const ATProfileFrame& frame);
@@ -120,9 +123,7 @@ private:
 	int TimelinePointToFrame(float x, float width, bool clamp) const;
 
 	ATProfileMode mProfileMode = kATProfileMode_Insns;
-	ATProfileMode mCapturedProfileMode = kATProfileMode_Insns;
 	ATProfileCounterMode mProfileCounterModes[2] = {};
-	ATProfileCounterMode mProfileSessionCounterModes[2] = {};
 	ATProfileBoundaryRule mBoundaryRule = kATProfileBoundaryRule_None;
 	char mBoundaryAddrExpr[256] = {};
 	char mBoundaryAddrExpr2[256] = {};
@@ -150,6 +151,7 @@ private:
 	int mTimelineDragEnd = -1;
 	bool mbTimelineAutoFitPending = false;
 	bool mbDetailOpen = false;
+	bool mbSortPending = false;
 	VDStringA mError;
 };
 
@@ -184,11 +186,11 @@ bool ATImGuiProfileViewPane::Render() {
 		ImGui::PopStyleColor();
 	}
 
+	RenderTimeline();
+	RenderFrameRangeControls();
 	if (!mpRecords || mpRecords->empty()) {
 		ImGui::TextWrapped("No profiling data is available. Begin execution with the Play button in this profiler pane to begin data collection and Stop to end the session.");
 	} else {
-		RenderTimeline();
-		RenderFrameRangeControls();
 		RenderProfileTable();
 	}
 
@@ -559,7 +561,7 @@ void ATImGuiProfileViewPane::RenderTimeline() {
 }
 
 void ATImGuiProfileViewPane::StartProfiler() {
-	if (g_sim.IsProfilingEnabled())
+	if (auto *active = g_sim.GetProfiler(); active && active->IsRunning())
 		return;
 
 	uint32 param = 0;
@@ -583,7 +585,6 @@ void ATImGuiProfileViewPane::StartProfiler() {
 	}
 
 	mError.clear();
-	mCapturedProfileMode = mProfileMode;
 
 	g_sim.SetProfilingEnabled(true);
 
@@ -633,7 +634,6 @@ void ATImGuiProfileViewPane::LoadProfile() {
 		return;
 
 	profiler->GetSession(mSession);
-	memcpy(mProfileSessionCounterModes, mProfileCounterModes, sizeof mProfileSessionCounterModes);
 
 	UpdateTimelineVerticalRange();
 	mbTimelineAutoFitPending = true;
@@ -677,7 +677,7 @@ void ATImGuiProfileViewPane::RemakeView() {
 	mSortedRecords.clear();
 
 	if (mpCurrentFrame) {
-		switch (mCapturedProfileMode) {
+		switch (mSession.mProfileMode) {
 			case kATProfileMode_Insns:
 			case kATProfileMode_BasicLines:
 			case kATProfileMode_CallGraph:
@@ -712,10 +712,8 @@ void ATImGuiProfileViewPane::RebuildSortedRecords() {
 		mSortedRecords.push_back(sr);
 	}
 
-	std::sort(mSortedRecords.begin(), mSortedRecords.end(),
-		[](const ProfileTableRecord& a, const ProfileTableRecord& b) {
-			return a.mCycles > b.mCycles;
-		});
+	// ImGui only marks a change of sort keys, not a new capture or range.
+	mbSortPending = true;
 }
 
 void ATImGuiProfileViewPane::UpdateTimelineVerticalRange() {
@@ -816,6 +814,23 @@ void ATImGuiProfileViewPane::ToggleCounterMode(ATProfileCounterMode mode) {
 	mProfileCounterModes[1] = packed[1];
 }
 
+const char *ATImGuiProfileViewPane::AddressColumnName() const {
+	return mSession.mProfileMode == kATProfileMode_BasicLines ? "Line" : "Address";
+}
+
+VDStringA ATImGuiProfileViewPane::FormatAddress(uint32 addr) const {
+	VDStringA text;
+	if (mSession.mProfileMode == kATProfileMode_BasicLines)
+		text.sprintf("%u", addr);
+	else if (addr == ~UINT32_C(0))
+		text = "Unk.";
+	else if (IATDebugger *dbg = ATGetDebugger())
+		text = dbg->GetAddressText(addr, false, true);
+	else
+		text.sprintf("$%04X", addr);
+	return text;
+}
+
 void ATImGuiProfileViewPane::CopyProfileAsCsv() const {
 	if (mSortedRecords.empty())
 		return;
@@ -847,7 +862,7 @@ void ATImGuiProfileViewPane::CopyProfileAsCsv() const {
 	};
 
 	appendField("Thread");
-	appendField("Address");
+	appendField(AddressColumnName());
 	appendField("Calls");
 	appendField("Clocks");
 	appendField("Insns");
@@ -856,7 +871,7 @@ void ATImGuiProfileViewPane::CopyProfileAsCsv() const {
 	appendField("CPUClocks");
 	appendField("CPUClocks%");
 	appendField("DMA%");
-	for (auto cm : mProfileSessionCounterModes) {
+	for (auto cm : mSession.mCounterModes) {
 		if (cm != kATProfileCounterMode_None) {
 			appendField(GetCounterModeName(cm));
 
@@ -870,14 +885,7 @@ void ATImGuiProfileViewPane::CopyProfileAsCsv() const {
 	for (const auto& rec : mSortedRecords) {
 		appendField(GetContextName(rec.mContext));
 
-		if (IATDebugger *dbg = ATGetDebugger()) {
-			VDStringA addrText = dbg->GetAddressText(rec.mAddress, false, true);
-			appendField(addrText.c_str());
-		} else {
-			char buf[16];
-			snprintf(buf, sizeof buf, "$%04X", rec.mAddress);
-			appendField(buf);
-		}
+		appendField(FormatAddress(rec.mAddress).c_str());
 
 		char buf[128];
 		snprintf(buf, sizeof buf, "%u", rec.mCalls);
@@ -900,8 +908,8 @@ void ATImGuiProfileViewPane::CopyProfileAsCsv() const {
 			buf[0] = 0;
 		appendField(buf);
 
-		for (int i = 0; i < 2; ++i) {
-			if (mProfileSessionCounterModes[i] != kATProfileCounterMode_None) {
+		for (size_t i = 0; i < mSession.mCounterModes.size(); ++i) {
+			if (mSession.mCounterModes[i] != kATProfileCounterMode_None) {
 				snprintf(buf, sizeof buf, "%u", rec.mCounters[i]);
 				appendField(buf);
 				if (rec.mInsns)
@@ -922,7 +930,7 @@ void ATImGuiProfileViewPane::OpenDetailForAddress(uint32 addr) {
 	if (!mpCurrentFrame)
 		return;
 
-	if (addr == 0xFFFFFF) {
+	if (addr == ~UINT32_C(0)) {
 		mError = "The selected entry corresponds to the unknown function executing when profiling was started. It can't be expanded.";
 		return;
 	}
@@ -1235,7 +1243,7 @@ void ATImGuiProfileViewPane::RenderProfileTable() {
 			mpCurrentFrame->mTotalInsns);
 	}
 
-	if (mCapturedProfileMode == kATProfileMode_CallGraph) {
+	if (mSession.mProfileMode == kATProfileMode_CallGraph) {
 		RenderCallGraphTree();
 		return;
 	}
@@ -1244,23 +1252,25 @@ void ATImGuiProfileViewPane::RenderProfileTable() {
 
 	const int baseColumnCount = 10;
 	int counterColumns = 0;
-	for (auto cm : mProfileSessionCounterModes) {
+	for (auto cm : mSession.mCounterModes) {
 		if (cm != kATProfileCounterMode_None)
 			counterColumns += 2;
 	}
 
 	ImGuiTableFlags tableFlags = ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg
 		| ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable
-		| ImGuiTableFlags_Sortable | ImGuiTableFlags_SizingFixedFit;
+		| ImGuiTableFlags_Sortable | ImGuiTableFlags_SizingFixedFit
+		| ImGuiTableFlags_ScrollX;
 
 	if (!ImGui::BeginTable("##ProfileRecords", baseColumnCount + counterColumns, tableFlags))
 		return;
 
 	ImGui::TableSetupScrollFreeze(0, 1);
 	ImGui::TableSetupColumn("Thread", ImGuiTableColumnFlags_WidthFixed, 65);
-	ImGui::TableSetupColumn("Address", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_DefaultSort, 120);
+	ImGui::TableSetupColumn(AddressColumnName(), ImGuiTableColumnFlags_WidthFixed, 120);
 	ImGui::TableSetupColumn("Calls", ImGuiTableColumnFlags_WidthFixed, 60);
-	ImGui::TableSetupColumn("Clocks", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_PreferSortDescending, 80);
+	ImGui::TableSetupColumn("Clocks", ImGuiTableColumnFlags_WidthFixed
+		| ImGuiTableColumnFlags_DefaultSort | ImGuiTableColumnFlags_PreferSortDescending, 80);
 	ImGui::TableSetupColumn("Insns", ImGuiTableColumnFlags_WidthFixed, 70);
 	ImGui::TableSetupColumn("Clocks%", ImGuiTableColumnFlags_WidthFixed, 60);
 	ImGui::TableSetupColumn("Insns%", ImGuiTableColumnFlags_WidthFixed, 60);
@@ -1268,7 +1278,7 @@ void ATImGuiProfileViewPane::RenderProfileTable() {
 	ImGui::TableSetupColumn("CPUClocks%", ImGuiTableColumnFlags_WidthFixed, 70);
 	ImGui::TableSetupColumn("DMA%", ImGuiTableColumnFlags_WidthFixed, 50);
 
-	for (auto cm : mProfileSessionCounterModes) {
+	for (auto cm : mSession.mCounterModes) {
 		if (cm != kATProfileCounterMode_None) {
 			const char *name = GetCounterModeName(cm);
 			char buf[64];
@@ -1281,46 +1291,7 @@ void ATImGuiProfileViewPane::RenderProfileTable() {
 
 	ImGui::TableHeadersRow();
 
-	if (ImGuiTableSortSpecs *sortSpecs = ImGui::TableGetSortSpecs()) {
-		if (sortSpecs->SpecsDirty && sortSpecs->SpecsCount > 0) {
-			const ImGuiTableColumnSortSpecs& spec = sortSpecs->Specs[0];
-			const bool ascending = spec.SortDirection == ImGuiSortDirection_Ascending;
-			const int sortCol = spec.ColumnIndex;
-
-			std::sort(mSortedRecords.begin(), mSortedRecords.end(),
-				[sortCol, ascending](const ProfileTableRecord& a, const ProfileTableRecord& b) {
-					int cmp = 0;
-					switch (sortCol) {
-						case 0: cmp = (a.mContext < b.mContext) ? -1 : (a.mContext > b.mContext) ? 1 : 0; break;
-						case 1: cmp = (a.mAddress < b.mAddress) ? -1 : (a.mAddress > b.mAddress) ? 1 : 0; break;
-						case 2: cmp = (a.mCalls < b.mCalls) ? -1 : (a.mCalls > b.mCalls) ? 1 : 0; break;
-						case 3:
-						case 5: cmp = (a.mCycles < b.mCycles) ? -1 : (a.mCycles > b.mCycles) ? 1 : 0; break;
-						case 4:
-						case 6: cmp = (a.mInsns < b.mInsns) ? -1 : (a.mInsns > b.mInsns) ? 1 : 0; break;
-						case 7:
-						case 8: cmp = (a.mUnhaltedCycles < b.mUnhaltedCycles) ? -1 : (a.mUnhaltedCycles > b.mUnhaltedCycles) ? 1 : 0; break;
-						case 9:
-							{
-								const uint32 dmaA = a.mCycles > a.mUnhaltedCycles ? a.mCycles - a.mUnhaltedCycles : 0;
-								const uint32 dmaB = b.mCycles > b.mUnhaltedCycles ? b.mCycles - b.mUnhaltedCycles : 0;
-								const uint64 lhs = (uint64)dmaA * b.mCycles;
-								const uint64 rhs = (uint64)dmaB * a.mCycles;
-								cmp = (lhs < rhs) ? -1 : (lhs > rhs) ? 1 : 0;
-							}
-							break;
-						case 10:
-						case 11: cmp = (a.mCounters[0] < b.mCounters[0]) ? -1 : (a.mCounters[0] > b.mCounters[0]) ? 1 : 0; break;
-						case 12:
-						case 13: cmp = (a.mCounters[1] < b.mCounters[1]) ? -1 : (a.mCounters[1] > b.mCounters[1]) ? 1 : 0; break;
-						default: break;
-					}
-					return ascending ? cmp < 0 : cmp > 0;
-				});
-
-			sortSpecs->SpecsDirty = false;
-		}
-	}
+	ATUIProfileTable::Sort(mSortedRecords, mbSortPending);
 
 	const uint32 totalCycles = mpCurrentFrame ? std::max(1u, mpCurrentFrame->mTotalCycles) : 1;
 	const uint32 totalInsns = mpCurrentFrame ? std::max(1u, mpCurrentFrame->mTotalInsns) : 1;
@@ -1345,12 +1316,7 @@ void ATImGuiProfileViewPane::RenderProfileTable() {
 			ImGui::PopID();
 
 			ImGui::TableSetColumnIndex(1);
-			if (IATDebugger *dbg = ATGetDebugger()) {
-				VDStringA addrText = dbg->GetAddressText(rec.mAddress, false, true);
-				ImGui::TextUnformatted(addrText.c_str());
-			} else {
-				ImGui::Text("$%04X", rec.mAddress);
-			}
+			ImGui::TextUnformatted(FormatAddress(rec.mAddress).c_str());
 
 			ImGui::TableSetColumnIndex(2);
 			ImGui::Text("%u", rec.mCalls);
@@ -1371,8 +1337,8 @@ void ATImGuiProfileViewPane::RenderProfileTable() {
 				ImGui::Text("%.2f%%", 100.0f * (1.0f - (float)rec.mUnhaltedCycles / (float)rec.mCycles));
 
 			int col = baseColumnCount;
-			for (int i = 0; i < 2; ++i) {
-				if (mProfileSessionCounterModes[i] != kATProfileCounterMode_None) {
+			for (size_t i = 0; i < mSession.mCounterModes.size(); ++i) {
+				if (mSession.mCounterModes[i] != kATProfileCounterMode_None) {
 					ImGui::TableSetColumnIndex(col++);
 					ImGui::Text("%u", rec.mCounters[i]);
 					ImGui::TableSetColumnIndex(col++);

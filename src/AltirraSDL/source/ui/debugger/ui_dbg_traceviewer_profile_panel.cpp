@@ -14,6 +14,7 @@
 #include "trace.h"
 #include "tracecpu.h"
 #include "profiler.h"
+#include "ui_dbg_profile_table.h"
 #include "debugger.h"
 #include "simulator.h"
 #include "disasm.h"
@@ -29,6 +30,7 @@ struct ProfileState {
 	vdrefptr<ATProfileMergedFrame> mpMergedFrame;
 	ATProfileMode mMode = kATProfileMode_Insns;
 	bool mbNeedsRefresh = true;
+	bool mbSortPending = false;
 	bool mbValid = false;
 	double mLastSelectStart = -1;
 	double mLastSelectEnd = -1;
@@ -56,6 +58,7 @@ ProfileState s_profState;
 
 void ResetCPUProfileState() {
 	s_profState.mbValid = false;
+	s_profState.mSession = {};
 	s_profState.mbNeedsRefresh = true;
 	s_profState.mSortedRecords.clear();
 	s_profState.mpMergedFrame.clear();
@@ -92,21 +95,19 @@ static void BuildProfile(ATImGuiTraceViewerContext& ctx) {
 		const ATCPUTimestampDecoder& tsDecoder = cpuCh.GetTimestampDecoder();
 		const bool useGlobalAddrs = cpuCh.GetDisasmMode() == kATDebugDisasmMode_6502;
 
-		// Determine range
-		double rangeStart = 0;
-		double rangeEnd = cpuCh.GetDuration();
-		if (ctx.mbSelectionValid) {
-			rangeStart = std::min(ctx.mSelectStart, ctx.mSelectEnd);
-			rangeEnd = std::max(ctx.mSelectStart, ctx.mSelectEnd);
-		}
-
-		// Use a zero-based cursor since FindEvent returns absolute positions
-		// and ReadHistoryEvents adds cursor.mIterPos to the offset
+		// Each instruction needs the next timestamp. FindEvent returns
+		// the index at or before the requested time, relative to the cursor.
 		auto cursor = cpuCh.StartHistoryIteration(0, 0);
-		uint32 startIdx = cpuCh.FindEvent(cursor, rangeStart);
-		uint32 endIdx = cpuCh.FindEvent(cursor, rangeEnd);
-		if (endIdx <= startIdx)
-			endIdx = cpuCh.GetEventCount();
+		uint32 startIdx = 0;
+		uint32 endIdx = cpuCh.GetEventCount() - 1;
+		if (ctx.mbSelectionValid && ctx.mSelectStart != ctx.mSelectEnd) {
+			startIdx = cpuCh.FindEvent(cursor, std::min(ctx.mSelectStart, ctx.mSelectEnd));
+			endIdx = cpuCh.FindEvent(cursor, std::max(ctx.mSelectStart, ctx.mSelectEnd));
+		}
+		if (startIdx >= endIdx) {
+			s_profState.mbNeedsRefresh = false;
+			return;
+		}
 
 		// Open a single frame for the whole range
 		const ATCPUHistoryEntry *firstHents[1];
@@ -117,6 +118,8 @@ static void BuildProfile(ATImGuiTraceViewerContext& ctx) {
 
 		const ATCPUHistoryEntry *hents[257];
 		uint32 pos = startIdx;
+		uint32 cycle = firstHents[0]->mCycle;
+		uint32 unhalted = firstHents[0]->mUnhaltedCycle;
 		while (pos < endIdx) {
 			// Read n+1 entries (Update needs overlap of 1)
 			uint32 toRead = std::min<uint32>(endIdx - pos, 256);
@@ -126,14 +129,12 @@ static void BuildProfile(ATImGuiTraceViewerContext& ctx) {
 
 			builder.Update(tsDecoder, hents, n - 1, useGlobalAddrs);
 			pos += n - 1;
+			cycle = hents[n - 1]->mCycle;
+			unhalted = hents[n - 1]->mUnhaltedCycle;
 		}
 
-		// Read one more for the final timestamp
-		const ATCPUHistoryEntry *lastHents[1];
-		if (cpuCh.ReadHistoryEvents(cursor, lastHents, endIdx > 0 ? endIdx - 1 : 0, 1) > 0)
-			builder.CloseFrame(lastHents[0]->mCycle, lastHents[0]->mUnhaltedCycle, true);
-		else
-			builder.CloseFrame(0, 0, true);
+		// The overlap entry at pos ends the last instruction we processed.
+		builder.CloseFrame(cycle, unhalted, true);
 
 		builder.Finalize();
 		builder.TakeSession(s_profState.mSession);
@@ -146,10 +147,9 @@ static void BuildProfile(ATImGuiTraceViewerContext& ctx) {
 
 	// Merge all frames
 	if (!s_profState.mSession.mpFrames.empty()) {
-		ATProfileMergedFrame *mergedRaw = nullptr;
-		ATProfileMergeFrames(s_profState.mSession, 0, (uint32)s_profState.mSession.mpFrames.size(), &mergedRaw);
-		s_profState.mpMergedFrame = mergedRaw;
-
+		ATProfileMergeFrames(s_profState.mSession, 0,
+			(uint32)s_profState.mSession.mpFrames.size(), ~s_profState.mpMergedFrame);
+		const auto *mergedRaw = s_profState.mpMergedFrame.get();
 		if (mergedRaw) {
 			// Capture counter modes at build time
 			s_profState.mCapturedCounterModes[0] = s_profState.mSession.mCounterModes.size() > 0 ? s_profState.mSession.mCounterModes[0] : kATProfileCounterMode_None;
@@ -180,12 +180,7 @@ static void BuildProfile(ATImGuiTraceViewerContext& ctx) {
 				s_profState.mSortedRecords.push_back(sr);
 			}
 
-			// Default sort by cycles descending
-			std::sort(s_profState.mSortedRecords.begin(), s_profState.mSortedRecords.end(),
-				[](const ProfileState::SortedRecord& a, const ProfileState::SortedRecord& b) {
-					return a.mCycles > b.mCycles;
-				});
-
+			s_profState.mbSortPending = true;
 			s_profState.mbValid = true;
 		}
 	}
@@ -626,14 +621,16 @@ void RenderCPUProfile(ATImGuiTraceViewerContext& ctx) {
 
 	ImGuiTableFlags tableFlags = ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg
 		| ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable
-		| ImGuiTableFlags_Sortable | ImGuiTableFlags_SizingFixedFit;
+		| ImGuiTableFlags_Sortable | ImGuiTableFlags_SizingFixedFit
+		| ImGuiTableFlags_ScrollX;
 
 	if (ImGui::BeginTable("##CPUProfile", totalColumns, tableFlags)) {
 		ImGui::TableSetupScrollFreeze(0, 1);
 		ImGui::TableSetupColumn("Thread", ImGuiTableColumnFlags_WidthFixed, 65);
-		ImGui::TableSetupColumn("Address", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_DefaultSort, 120);
+		ImGui::TableSetupColumn("Address", ImGuiTableColumnFlags_WidthFixed, 120);
 		ImGui::TableSetupColumn("Calls", ImGuiTableColumnFlags_WidthFixed, 60);
-		ImGui::TableSetupColumn("Clocks", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_PreferSortDescending, 80);
+		ImGui::TableSetupColumn("Clocks", ImGuiTableColumnFlags_WidthFixed
+			| ImGuiTableColumnFlags_DefaultSort | ImGuiTableColumnFlags_PreferSortDescending, 80);
 		ImGui::TableSetupColumn("Insns", ImGuiTableColumnFlags_WidthFixed, 70);
 		ImGui::TableSetupColumn("Clocks%", ImGuiTableColumnFlags_WidthFixed, 60);
 		ImGui::TableSetupColumn("Insns%", ImGuiTableColumnFlags_WidthFixed, 60);
@@ -655,60 +652,12 @@ void RenderCPUProfile(ATImGuiTraceViewerContext& ctx) {
 		}
 		ImGui::TableHeadersRow();
 
-		// Handle sorting
-		ImGuiTableSortSpecs *sortSpecs = ImGui::TableGetSortSpecs();
-		if (sortSpecs && sortSpecs->SpecsDirty && sortSpecs->SpecsCount > 0) {
-			const ImGuiTableColumnSortSpecs& spec = sortSpecs->Specs[0];
-			bool ascending = (spec.SortDirection == ImGuiSortDirection_Ascending);
+		ATUIProfileTable::Sort(s_profState.mSortedRecords, s_profState.mbSortPending);
 
-			// Map column indices to sort keys
-			// 0=Thread, 1=Address, 2=Calls, 3=Clocks, 4=Insns, 5=Clocks%, 6=Insns%,
-			// 7=CPUClocks, 8=CPUClocks%, 9=DMA%, 10+=counters
-			const int sortCol = spec.ColumnIndex;
-
-			std::sort(s_profState.mSortedRecords.begin(), s_profState.mSortedRecords.end(),
-				[sortCol, ascending](const ProfileState::SortedRecord& a, const ProfileState::SortedRecord& b) {
-					int cmp = 0;
-					switch (sortCol) {
-						case 0: cmp = (a.mContext < b.mContext) ? -1 : (a.mContext > b.mContext) ? 1 : 0; break;
-						case 1: cmp = (a.mAddress < b.mAddress) ? -1 : (a.mAddress > b.mAddress) ? 1 : 0; break;
-						case 2: cmp = (a.mCalls < b.mCalls) ? -1 : (a.mCalls > b.mCalls) ? 1 : 0; break;
-						case 3: // Clocks (sort by cycles)
-						case 5: // Clocks% (same ordering as cycles)
-							cmp = (a.mCycles < b.mCycles) ? -1 : (a.mCycles > b.mCycles) ? 1 : 0; break;
-						case 4: // Insns
-						case 6: // Insns% (same ordering as insns)
-							cmp = (a.mInsns < b.mInsns) ? -1 : (a.mInsns > b.mInsns) ? 1 : 0; break;
-						case 7: // CPUClocks
-						case 8: // CPUClocks%
-							cmp = (a.mUnhaltedCycles < b.mUnhaltedCycles) ? -1 : (a.mUnhaltedCycles > b.mUnhaltedCycles) ? 1 : 0; break;
-						case 9: // DMA% — sort by (cycles - unhaltedCycles) / cycles
-							{
-								uint32 dmaA = a.mCycles > a.mUnhaltedCycles ? a.mCycles - a.mUnhaltedCycles : 0;
-								uint32 dmaB = b.mCycles > b.mUnhaltedCycles ? b.mCycles - b.mUnhaltedCycles : 0;
-								// Cross-multiply to avoid division: dmaA/a.mCycles vs dmaB/b.mCycles
-								uint64 lhs = (uint64)dmaA * b.mCycles;
-								uint64 rhs = (uint64)dmaB * a.mCycles;
-								cmp = (lhs < rhs) ? -1 : (lhs > rhs) ? 1 : 0;
-							}
-							break;
-						case 10: // Counter0
-						case 11: // Counter0%
-							cmp = (a.mCounters[0] < b.mCounters[0]) ? -1 : (a.mCounters[0] > b.mCounters[0]) ? 1 : 0; break;
-						case 12: // Counter1
-						case 13: // Counter1%
-							cmp = (a.mCounters[1] < b.mCounters[1]) ? -1 : (a.mCounters[1] > b.mCounters[1]) ? 1 : 0; break;
-						default: break;
-					}
-					return ascending ? cmp < 0 : cmp > 0;
-				});
-
-			sortSpecs->SpecsDirty = false;
-		}
-
-		uint32 totalCycles = s_profState.mpMergedFrame ? std::max(1u, s_profState.mpMergedFrame->mTotalCycles) : 1;
-		uint32 totalInsns = s_profState.mpMergedFrame ? std::max(1u, s_profState.mpMergedFrame->mTotalInsns) : 1;
-		uint32 totalUnhaltedCycles = s_profState.mpMergedFrame ? std::max(1u, s_profState.mpMergedFrame->mTotalUnhaltedCycles) : 1;
+		const auto& frame = *s_profState.mpMergedFrame;
+		const uint32 totalCycles = std::max(1u, frame.mTotalCycles);
+		const uint32 totalInsns = std::max(1u, frame.mTotalInsns);
+		const uint32 totalUnhaltedCycles = std::max(1u, frame.mTotalUnhaltedCycles);
 		const int recordCount = (int)s_profState.mSortedRecords.size();
 
 		ImGuiListClipper clipper;
