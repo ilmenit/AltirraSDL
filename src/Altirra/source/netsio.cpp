@@ -36,6 +36,10 @@ enum : uint8 {
 	Warm = 0xFE, Cold = 0xFF
 };
 constexpr size_t kQueueLimit = 64;
+constexpr uint8 kCreditWindow = 3;
+// Legacy firmware can send three packets before receiving the initial grant.
+constexpr size_t kBootstrapHeadroom = kCreditWindow;
+constexpr auto kCreditStallTimeout = std::chrono::seconds(2);
 using Clock = std::chrono::steady_clock;
 
 uint32 Read32(const uint8 *p) {
@@ -136,6 +140,7 @@ private:
 	void Heartbeat();
 	void QueueWake();
 	void FinishPacket();
+	void TryGrantCredit();
 	bool Send(const uint8*, size_t);
 	bool SendDatagram(const ATSocketAddress&, const uint8*, size_t, bool wait);
 	void SendCode(uint8 code) { Send(&code, 1); }
@@ -174,6 +179,8 @@ private:
 	bool mbSyncDone = false;
 	bool mbWaitDataSync = false;
 	bool mbCreditRequested = false;
+	uint8 mCreditRemaining = 0;
+	Clock::time_point mCreditProgress {};
 	uint8 mSyncNumber = 0;
 
 	// Emulation-thread state only.
@@ -409,13 +416,14 @@ void ATDeviceNetSIO::OnSocketEvent(const ATSocketStatus& status) {
 		QueueWake();
 		return;
 	}
+	if (status.mbCanWrite) TryGrantCredit();
 	uint8 buffer[514];
 	ATSocketAddress from;
 	for (;;) {
 		const sint32 size = mpSocket->RecvFrom(from, buffer, sizeof buffer);
 		if (size < 0) break;
 		std::vector<uint8> reply;
-		bool wake = false, sync = false;
+		bool wake = false, sync = false, grant = false;
 		{
 			std::lock_guard lock(mMutex);
 			++mStatus.rxPackets;
@@ -437,21 +445,31 @@ void ATDeviceNetSIO::OnSocketEvent(const ATSocketStatus& status) {
 				// endpoint is unchanged. Abort the previous transaction.
 				mWaitSync = -1;
 				mbSyncDone = false;
-				mbCreditRequested = false;
+				mCreditRemaining = 0;
+				mbCreditRequested = true;
 				mInbox.push_back({ { Joined }, mGeneration });
-				reply = { Grant, 3 };
-				wake = sync = true;
+				grant = wake = sync = true;
 			} else if (!mStatus.connected || from != mPeer) {
 				++mStatus.droppedPackets;
 			} else {
 				mLastPacket = Clock::now();
 				if (buffer[0] == Alive) reply = { AliveReply };
 				else if (buffer[0] == Credit) {
-					// Credit is an absolute packet allowance, not a byte count.
-					// Retain headroom for packets already in the network socket.
-					const size_t free = kQueueLimit - std::min(kQueueLimit, mOutstanding);
-					mbCreditRequested = free < 2;
-					if (free >= 2) reply = { Grant, (uint8)std::min<size_t>(3, free) };
+					if (!mCreditRemaining) {
+						mbCreditRequested = true;
+						grant = true;
+					} else if (!buffer[1] && Clock::now() - mCreditProgress
+						>= kCreditStallTimeout) {
+						// Without a grant ID, retransmission can overgrant.
+						mStatus.connected = false;
+						mStatus.lastError = L"NetSIO receive credits stalled; "
+							L"reconnect required.";
+						++mGeneration;
+						mInbox.clear();
+						mOutstanding = 0;
+						mWaitSync = -1;
+						wake = sync = true;
+					}
 				} else if (buffer[0] == Left) {
 					mStatus.connected = false;
 					++mGeneration;
@@ -482,6 +500,10 @@ void ATDeviceNetSIO::OnSocketEvent(const ATSocketStatus& status) {
 					packet.dataSync = buffer[0] == SyncReply && mbWaitDataSync;
 					mInbox.push_back(std::move(packet));
 					++mOutstanding;
+					if (mCreditRemaining) {
+						--mCreditRemaining;
+						mCreditProgress = Clock::now();
+					}
 					if (buffer[0] == SyncReply && buffer[1] == mWaitSync) {
 						mbSyncDone = true;
 						mStatus.lastError.clear();
@@ -492,6 +514,7 @@ void ATDeviceNetSIO::OnSocketEvent(const ATSocketStatus& status) {
 			}
 		}
 		if (!reply.empty()) SendDatagram(from, reply.data(), reply.size(), false);
+		if (grant) TryGrantCredit();
 		if (sync) mSyncCondition.notify_all();
 		if (wake) QueueWake();
 	}
@@ -509,7 +532,10 @@ void ATDeviceNetSIO::ClearBus() {
 		std::lock_guard lock(mMutex);
 		mInbox.clear();
 		mOutstanding = 0;
-		mbCreditRequested = false;
+		if (!mStatus.connected) {
+			mCreditRemaining = 0;
+			mbCreditRequested = false;
+		}
 		mStatus.baud = 19200;
 		mWaitSync = -1;
 		mbSyncDone = false;
@@ -521,6 +547,7 @@ void ATDeviceNetSIO::ClearBus() {
 		mpSIO->SetSIOInterrupt(this, false);
 		mpSIO->SetExternalClock(this, 0, 0);
 	}
+	TryGrantCredit();
 }
 void ATDeviceNetSIO::DrainTransport() {
 	std::deque<Packet> incoming;
@@ -571,13 +598,35 @@ void ATDeviceNetSIO::FinishPacket() {
 	bool grant = false;
 	if (credit) {
 		std::lock_guard lock(mMutex);
-		if (generation == mGeneration && mOutstanding) --mOutstanding;
-		if (mStatus.connected && mbCreditRequested && mOutstanding <= kQueueLimit - 3) {
-			mbCreditRequested = false;
-			grant = true;
+		if (generation == mGeneration && mOutstanding) {
+			--mOutstanding;
+			grant = mbCreditRequested;
 		}
 	}
-	if (grant) { const uint8 packet[] = { Grant, 3 }; Send(packet, sizeof packet); }
+	if (grant) TryGrantCredit();
+}
+
+void ATDeviceNetSIO::TryGrantCredit() {
+	std::lock_guard sendLock(mSendMutex);
+	std::lock_guard lock(mMutex);
+	if (!mStatus.connected || !mpSocket || !mbCreditRequested
+		|| mCreditRemaining)
+		return;
+
+	constexpr size_t creditLimit = kQueueLimit - kBootstrapHeadroom;
+	if (mOutstanding >= creditLimit) return;
+	const uint8 credit = (uint8)std::min<size_t>(kCreditWindow,
+		creditLimit - mOutstanding);
+	const uint8 packet[] = { Grant, credit };
+	if (!mpSocket->SendTo(mPeer, packet, sizeof packet)) {
+		++mStatus.droppedPackets;
+		return;
+	}
+
+	mCreditRemaining = credit;
+	mCreditProgress = Clock::now();
+	mbCreditRequested = false;
+	++mStatus.txPackets;
 }
 void ATDeviceNetSIO::Pump() {
 	if (mpEvent || !mpSIO || !mpScheduler) return;
