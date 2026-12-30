@@ -88,8 +88,6 @@ depends on the platform and build options.
 - **Memory and video expansions** include RAM-Cart, SiDiCar, Mosaic 64K
   Select and the Austin Franklin AF80 display board. Configure System →
   Memory also lets you control the BASIC/Self Test latch during banking.
-  MaxFlash8 switches banks on writes so that RapidusOS and SpartaDOS X
-  can probe cartridge registers without changing the active bank.
 - **Peripheral support** includes the Custom Device VM, CS8900A Ethernet
   and MidiMate MIDI output on Linux, macOS and Windows. Custom devices
   can also open network connections on Windows, including to FujiNet-PC.

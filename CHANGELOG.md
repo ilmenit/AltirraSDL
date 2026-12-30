@@ -1,5 +1,11 @@
 # AltirraSDL changes
 
+## Nightly — 2026-12-31
+
+- MaxFlash 8Mbit cartridges (CAR types 42 and 75) switch banks on reads of
+  `$D5xx` as well as writes again, matching Windows Altirra. This fixes
+  software that selects banks with `LDA $D5xx`. (#142)
+
 ## Nightly — 2026-12-27
 
 - AltirraBridge and MCP can run to an instruction or frame limit and return

@@ -25,8 +25,8 @@ static void Check(bool ok, const char *message) {
 	}
 }
 
-// This test never executes flash mapper selection; options are a test
-// service with default-constructed chip-name strings only.
+// Options are a test service with default-constructed chip-name strings only,
+// so flash mappers use their default chip types.
 ATOptionsData::ATOptionsData() = default;
 ATOptions g_ATOptions;
 
@@ -135,6 +135,52 @@ static void TestCCTLReads() {
 	}
 }
 
+// AtariMax 8Mbit carts decode only the address, so CCTL reads must switch banks
+// exactly like writes (issue #142). Covers .CAR types 42 and 75.
+static void TestMaxFlash8Mbit() {
+	for (int mapper : {42, 75}) {
+		auto services = std::make_unique<Services>();
+		ATCartridgeEmulator cart(100, kATCartridgePriority_Default, false);
+		cart.SetManager(services.get());
+		cart.InitCartridge(services.get());
+		cart.Init();
+		cart.LoadNewCartridge(ATGetCartridgeModeForMapper(mapper));
+		auto *rom = static_cast<uint8 *>(cart.GetImage()->GetBuffer());
+		for (int bank = 0; bank < 128; ++bank)
+			std::fill_n(rom + bank * 8192, 8192, uint8(bank));
+		auto& mem = services->memory;
+		std::fill_n(services->ram + 0xA000, 8192, 0xEE);
+
+		for (bool useRead : {false, true}) {
+			auto access = [&](uint32 address) {
+				if (useRead)
+					Check(mem.CPUReadByte(address) == 0xFF,
+						"MaxFlash 8Mbit CCTL read value");
+				else
+					mem.CPUWriteByte(address, 0);
+			};
+
+			for (int bank = 0; bank < 128; ++bank) {
+				// Start disabled so that every access must reenable the cart.
+				access(0xD580 + bank);
+				Check(!services->rd5 && mem.CPUReadByte(0xA000) == 0xEE,
+					"MaxFlash 8Mbit CCTL access did not disable cartridge");
+				mem.CPUDebugReadByte(0xD500 + bank);
+				Check(!services->rd5,
+					"MaxFlash 8Mbit debugger read enabled cartridge");
+				access(0xD500 + bank);
+				Check(services->rd5 && mem.CPUReadByte(0xA000) == bank
+					&& mem.CPUReadByte(0xBFFF) == bank,
+					"MaxFlash 8Mbit CCTL access did not select bank");
+				mem.CPUDebugReadByte(0xD580 + bank);
+				Check(services->rd5 && mem.CPUReadByte(0xA000) == bank,
+					"MaxFlash 8Mbit debugger read disabled cartridge");
+			}
+		}
+		cart.Shutdown();
+	}
+}
+
 static void TestTelelinkII() {
 	auto services = std::make_unique<Services>();
 	ATCartridgeEmulator cart(100, kATCartridgePriority_Default, false);
@@ -209,6 +255,7 @@ int main() {
 	TestTelelinkII();
 	TestUltimateSDHybrid();
 	TestCCTLReads();
+	TestMaxFlash8Mbit();
 	const uint32 sizes[] = {64,128,256,1024,2048,4096,8192,16384,32768,32};
 	for (int mapper = 94; mapper <= 103; ++mapper) {
 		const auto mode = ATGetCartridgeModeForMapper(mapper);
