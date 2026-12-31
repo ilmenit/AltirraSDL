@@ -557,13 +557,13 @@ static bool SDLCALL QueueAndroidLifecycleEvent(void *, SDL_Event *event) {
 static void HandleEvents() {
 	ATUIVirtualKeyboard_UpdateHardwareMode(g_sim);
 	static bool recoveryOwnedInput = false;
-	const bool recoveryActive = ATDisplayRecovery::Active() || ATDisplayAdvisor::Active()
 	extern bool ATUIIsGamingLoadScreenActive();
+	const bool recoveryActive = ATDisplayRecovery::Active() || ATDisplayAdvisor::Active()
 		|| ATNightlyOwnsInput() || ATUIIsEmuErrorDialogOpen()
-		|| (ATUIIsGamingMode() && (ATMobileUI_HasDialog()
 		|| ATUIIsGamingLoadScreenActive()
-			|| GameBrowser_IsVariantPickerOpen() || ATUIIsConfirmDialogActive()));
+		|| (ATUIIsGamingMode() && (ATMobileUI_HasDialog()
 			|| ATMobileUI_DialogScreenOwnsInput()
+			|| GameBrowser_IsVariantPickerOpen() || ATUIIsConfirmDialogActive()));
 	if (recoveryActive && !recoveryOwnedInput)
 		ReleaseEmulatorInputsForUI();
 	recoveryOwnedInput = recoveryActive;
