@@ -6,6 +6,7 @@
 #include "ui_main.h"
 #include "ui_mobile.h"
 #include "ui_confirm_dialog.h"
+#include "touch_widgets.h"
 #include "uiaccessors.h"
 #include "input_capture.h"
 #include "logging.h"
@@ -189,20 +190,35 @@ void RenderUI(bool gaming) {
 	// Nonpersistent preview controls: centered on open, no saved position.
 	// Gameplay keeps rendering so the user can judge the difference.
 	const auto *viewport = ImGui::GetMainViewport();
-	const float width = std::max(1.0f, std::min(440.0f, viewport->WorkSize.x - 16));
+	// In Gaming Mode it is a touch-sized panel at the bottom of the safe area,
+	// not a full screen, because the game must stay visible.
+	const auto &insets = g_mobileState.layout.insets;
+	ImVec2 areaPos = viewport->WorkPos, areaSize = viewport->WorkSize;
+	if (gaming) {
+		areaPos = ImVec2(viewport->Pos.x + insets.left, viewport->Pos.y + insets.top);
+		areaSize = ImVec2(std::max(1.0f, viewport->Size.x - insets.left - insets.right),
+			std::max(1.0f, viewport->Size.y - insets.top - insets.bottom));
+	}
+	const float width = std::max(1.0f,
+		std::min(gaming ? ATTouchDp(440.0f) : 440.0f, areaSize.x - 16));
 	static ImVec2 previousWorkSize {};
 	const bool resized = previousWorkSize.x != viewport->WorkSize.x
 		|| previousWorkSize.y != viewport->WorkSize.y;
 	previousWorkSize = viewport->WorkSize;
-	ImGui::SetNextWindowPos(viewport->GetCenter(),
-		resized ? ImGuiCond_Always : ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+	if (gaming)
+		ImGui::SetNextWindowPos(ImVec2(areaPos.x + areaSize.x * 0.5f,
+			areaPos.y + areaSize.y - 8), ImGuiCond_Always, ImVec2(0.5f, 1.0f));
+	else
+		ImGui::SetNextWindowPos(viewport->GetCenter(),
+			resized ? ImGuiCond_Always : ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
 	ImGui::SetNextWindowSize(ImVec2(width, 0), ImGuiCond_Appearing);
 	ImGui::SetNextWindowSizeConstraints(ImVec2(width, 0),
-		ImVec2(width, std::max(1.0f, viewport->WorkSize.y - 16)));
+		ImVec2(width, std::max(1.0f, areaSize.y - 16)));
 	bool open = true;
 	if (ImGui::Begin("Graphics trial", &open,
 		ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize
-		| ImGuiWindowFlags_NoCollapse)) {
+		| ImGuiWindowFlags_NoCollapse
+		| (gaming ? ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove : 0))) {
 		const Uint64 now = SDL_GetTicksNS();
 		ImGui::TextWrapped("Trying %s. Restores in %d seconds.",
 			s_trial == Trial::Effects ? "screen effects off" : "bilinear filtering",
@@ -222,9 +238,16 @@ void RenderUI(bool gaming) {
 			|| ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false);
 		bool keep = activate && keepSelected;
 		bool restore = activate && !keepSelected;
-		const ImVec2 size(-1, gaming ? std::max(48.0f, ImGui::GetFrameHeight() * 1.5f) : 0);
+		const ImVec2 size(-1, gaming ? ATTouchDp(48.0f) : 0);
 		ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
 		auto button = [&](const char *label, bool selected) {
+			if (gaming) {
+				const bool pressed = ATTouchButton(label, size);
+				if (selected)
+					ATTouchDrawFocusRing(ImGui::GetWindowDrawList(),
+						ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), ATTouchDp(8.0f));
+				return pressed;
+			}
 			if (selected) {
 				ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 2.0f);
 				ImGui::PushStyleColor(ImGuiCol_Border,

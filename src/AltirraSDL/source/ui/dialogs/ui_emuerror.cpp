@@ -15,6 +15,7 @@
 #include "ui_emuerror.h"
 #include "ui_main.h"
 #include "ui_mode.h"
+#include "ui_mobile.h"
 #include "touch_widgets.h"
 #include "simulator.h"
 #include "constants.h"
@@ -389,6 +390,8 @@ static float GamingDP(float v) {
 	return v * scale;
 }
 
+extern ATMobileUIState g_mobileState;
+
 static void RenderEmuErrorGaming(ATSimulator &sim) {
 	g_emuErrorNeedOpen = false;
 
@@ -400,15 +403,19 @@ static void RenderEmuErrorGaming(ATSimulator &sim) {
 		ImVec2(0, 0), io.DisplaySize,
 		palette.backdropDim);
 
+	// Keep clear of display cutouts and system bars.
+	const auto &insets = g_mobileState.layout.insets;
+	const ImVec2 safeSize(io.DisplaySize.x - insets.left - insets.right,
+		io.DisplaySize.y - insets.top - insets.bottom);
 	const float margin = GamingDP(16.0f);
 	const float sheetW = std::max(1.0f, std::min(GamingDP(520.0f),
-		io.DisplaySize.x - margin * 2.0f));
+		safeSize.x - margin * 2.0f));
 	const float desiredH = GamingDP(56.0f * 8.0f + 130.0f + 170.0f);
 	const float windowH = std::max(1.0f, std::min(desiredH,
-		io.DisplaySize.y - margin * 2.0f));
+		safeSize.y - margin * 2.0f));
 
 	ImGui::SetNextWindowPos(
-		ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f),
+		ImVec2(insets.left + safeSize.x * 0.5f, insets.top + safeSize.y * 0.5f),
 		ImGuiCond_Always, ImVec2(0.5f, 0.5f));
 	ImGui::SetNextWindowSize(ImVec2(sheetW, windowH));
 

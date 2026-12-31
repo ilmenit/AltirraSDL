@@ -24,8 +24,16 @@
 #include <at/atcore/configvar.h>
 #include "simulator.h"
 
+#include "touch_widgets.h"
+#include "ui_confirm_dialog.h"
+#include "ui_mode.h"
+#include "../ui/mobile/mobile_internal.h"
+#include "../ui/mobile/ui_mobile.h"
+
 #ifdef __ANDROID__
 #include <vd2/system/androiddocument.h>
+#include "android_platform.h"
+#include "altirra_icons.h"
 #endif
 
 VDStringA ATUISelectedMediaPath(const char *path) {
@@ -37,6 +45,7 @@ VDStringA ATUISelectedMediaPath(const char *path) {
 }
 
 extern ATSimulator g_sim;
+extern ATMobileUIState g_mobileState;
 
 #if defined(__EMSCRIPTEN__)
 #include <emscripten.h>
@@ -163,6 +172,10 @@ namespace {
 		int						sortColumn = 0;	// 0=Name, 1=Modified, 2=Size
 		bool					sortAscending = true;
 		bool					needsRefresh = true;
+		bool					focusEntries = false;	// Gaming Mode: move to the new folder's list
+#ifdef __ANDROID__
+		bool					storageAllowed = true;
+#endif
 		std::vector<FallbackEntry> entries;
 	};
 
@@ -284,6 +297,7 @@ namespace {
 		ctx.directoryError.clear();
 		ctx.replacePath.clear();
 		ctx.needsRefresh = true;
+		ctx.focusEntries = true;
 		for (FallbackEntry& entry : ctx.entries)
 			entry.selected = false;
 	}
@@ -293,6 +307,11 @@ namespace {
 		if (ctx->currentDir.empty()) {
 			if (!ctx->defaultLocationUtf8.empty())
 				SetFallbackDirectory(*ctx, ctx->defaultLocationUtf8.c_str());
+#ifdef __ANDROID__
+			// Android has no home folder, and apps cannot list "/".
+			else if (const char *dir = ATAndroid_GetPublicDownloadsDir(); dir && *dir)
+				SetFallbackDirectory(*ctx, dir);
+#endif
 			else if (const char *home = SDL_GetUserFolder(SDL_FOLDER_HOME))
 				SetFallbackDirectory(*ctx, home);
 			else
@@ -651,6 +670,386 @@ static void RenderShortcutButton(const char *label, const char *path,
 	ImGui::SameLine();
 }
 
+// Check the current choice. Returns the paths to complete with, or none after
+// recording an error, asking to replace a file or entering a typed folder.
+static std::vector<std::string> SubmitFallback(DialogContext *ctx) {
+	std::vector<std::string> paths;
+	if (ctx->mode == DialogMode::SaveFile) {
+		std::string name = ctx->fileName;
+		if (!name.empty()) {
+			if (name.find_first_of("/\\") != std::string::npos
+				|| name == "." || name == "..") {
+				ctx->fileError = "Enter a file name without a path.";
+			} else {
+				if (name.find_last_of('.') == std::string::npos) {
+					std::string ext = FirstFilterExtension(*ctx);
+					if (!ext.empty())
+						name += "." + ext;
+				}
+				const std::string path = JoinPath(ctx->currentDir, name);
+				SDL_PathInfo info;
+				if (SDL_GetPathInfo(path.c_str(), &info)) {
+					if (info.type == SDL_PATHTYPE_FILE) {
+						ctx->replacePath = path;
+					} else {
+						ctx->fileError = "Choose a file name, not a folder.";
+					}
+				} else {
+					paths.push_back(path);
+				}
+			}
+		}
+	} else if (ctx->mode == DialogMode::OpenFile && !ctx->fileName.empty()) {
+		const std::string path = JoinPath(ctx->currentDir, ctx->fileName);
+		SDL_PathInfo info;
+		if (SDL_GetPathInfo(path.c_str(), &info)) {
+			if (info.type == SDL_PATHTYPE_DIRECTORY)
+				SetFallbackDirectory(*ctx, path);
+			else if (info.type == SDL_PATHTYPE_FILE)
+				paths.push_back(path);
+			else
+				ctx->fileError = "Choose a regular file.";
+		} else {
+			ctx->fileError = "File not found in this folder.";
+		}
+	} else {
+		for (const FallbackEntry& e : ctx->entries) {
+			if (e.selected)
+				paths.push_back(e.path);
+		}
+	}
+	return paths;
+}
+
+// Gaming Mode version of the picker: full-screen, sized for touch and
+// navigable with a gamepad.
+static void RenderGamingFallback(DialogContext *ctx, const char *popupName,
+	const char *title)
+{
+	if (!BeginMobileDialogScreen(g_mobileState, popupName, title, true))
+		return;
+
+	const bool appearing = ImGui::IsWindowAppearing();
+	const float buttonH = ATTouchDp(ATTouch::kButtonHeightNormal);
+	const float chipH = ATTouchDp(44.0f);
+	const ImGuiStyle& style = ImGui::GetStyle();
+
+	auto finish = [&](std::vector<std::string> paths) {
+		ImGui::CloseCurrentPopup();
+		ImGui::EndPopup();
+		if (paths.empty())
+			CancelFallback(ctx);
+		else
+			CompleteFallback(ctx, std::move(paths));
+	};
+
+	if (!ctx->replacePath.empty()) {
+		ATUIConfirmOptions options;
+		options.message = "This file already exists. Replace it?";
+		options.confirmLabel = "Replace";
+		options.cancelLabel = "Keep editing";
+		options.destructive = true;
+		switch (RenderMobileDialogChoices(options, !appearing)) {
+		case MobileDialogChoice::Confirm:
+			finish({ ctx->replacePath });
+			return;
+		case MobileDialogChoice::Cancel:
+			ctx->replacePath.clear();
+			break;
+		default:
+			break;
+		}
+		ImGui::EndPopup();
+		return;
+	}
+
+	if (!appearing && MobileDialogBackPressed()) {
+		finish({});
+		return;
+	}
+
+#ifdef __ANDROID__
+	// Files appear as soon as access is granted, without reopening.
+	const bool storageAllowed = ATAndroid_HasStoragePermission();
+	if (storageAllowed != ctx->storageAllowed) {
+		ctx->storageAllowed = storageAllowed;
+		ctx->needsRefresh = true;
+	}
+#endif
+	if (ctx->needsRefresh)
+		RefreshFallbackEntries(*ctx);
+
+	const bool focusEntries = ctx->focusEntries && !appearing;
+	if (ctx->focusEntries)
+		ImGui::SetNextWindowScroll(ImVec2(0, 0));
+	ctx->focusEntries = false;
+
+	bool submit = false;
+	std::string openPath;
+	std::string enterPath;
+
+	// Everything but the title and the buttons scrolls, so the list stays
+	// usable in landscape.
+	ImGui::BeginChild("##content",
+		ImVec2(0, -buttonH - style.ItemSpacing.y), ImGuiChildFlags_NavFlattened);
+	ATTouchDragScroll();
+
+	// Text fields tall enough to tap.
+	ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
+		ImVec2(ATTouchDp(12.0f), ATTouchDp(12.0f)));
+	const float right = ImGui::GetCursorScreenPos().x
+		+ ImGui::GetContentRegionAvail().x;
+	auto wrapFor = [&](float width) {
+		if (ImGui::GetItemRectMax().x + style.ItemSpacing.x + width <= right)
+			ImGui::SameLine();
+	};
+	auto chip = [&](const char *label, bool active = false) {
+		const float width = ImGui::CalcTextSize(label, nullptr, true).x
+			+ ATTouchDp(32.0f);
+		wrapFor(width);
+		return ATTouchButton(label, ImVec2(width, chipH),
+			active ? ATTouchButtonStyle::Accent : ATTouchButtonStyle::Neutral);
+	};
+
+#ifdef __ANDROID__
+	if (!storageAllowed) {
+		ImGui::TextWrapped("To list files in shared folders, Altirra needs "
+			"the \"All files access\" permission.");
+		if (ATTouchButton("Open Settings to Grant Access",
+			ImVec2(-1, buttonH), ATTouchButtonStyle::Danger, ICON_MD_SETTINGS))
+			ATAndroid_OpenManageStorageSettings();
+	}
+#endif
+
+	if (ctx->mode != DialogMode::OpenFolder) {
+		char nameBuf[1024];
+		snprintf(nameBuf, sizeof nameBuf, "%s", ctx->fileName.c_str());
+		ImGui::TextUnformatted("File name");
+		ImGui::SetNextItemWidth(-1);
+		submit = ATTouchInputTextWithHintScrollAware("##filename",
+			ctx->mode == DialogMode::SaveFile ? "Enter a file name"
+				: "Select a file or enter its name",
+			nameBuf, sizeof nameBuf, ImGuiInputTextFlags_EnterReturnsTrue);
+		if (ImGui::IsItemEdited()) {
+			ctx->fileName = nameBuf;
+			ctx->fileError.clear();
+			if (ctx->mode == DialogMode::OpenFile) {
+				for (FallbackEntry& entry : ctx->entries)
+					entry.selected = false;
+			}
+		}
+		if (!ctx->fileError.empty()) {
+			ImGui::PushStyleColor(ImGuiCol_Text,
+				ATMobileCol(ATMobileGetPalette().danger));
+			ImGui::TextWrapped("%s", ctx->fileError.c_str());
+			ImGui::PopStyleColor();
+		}
+	}
+
+	char pathBuf[4096];
+	snprintf(pathBuf, sizeof pathBuf, "%s", ctx->editDir.c_str());
+	ImGui::TextUnformatted("Folder");
+	ImGui::SetNextItemWidth(-1);
+	if (ATTouchInputTextWithHintScrollAware("##path", "Folder path", pathBuf,
+		sizeof pathBuf, ImGuiInputTextFlags_EnterReturnsTrue))
+	{
+		SDL_PathInfo info;
+		if (SDL_GetPathInfo(pathBuf, &info)
+			&& info.type == SDL_PATHTYPE_DIRECTORY)
+			enterPath = pathBuf;
+		else
+			ctx->directoryError = "Folder not found. Check the path and try again.";
+	} else if (ImGui::IsItemEdited()) {
+		ctx->editDir = pathBuf;
+		ctx->directoryError.clear();
+	}
+	if (!ctx->directoryError.empty()) {
+		ImGui::PushStyleColor(ImGuiCol_Text,
+			ATMobileCol(ATMobileGetPalette().danger));
+		ImGui::TextWrapped("%s", ctx->directoryError.c_str());
+		ImGui::PopStyleColor();
+	}
+
+	if (focusEntries && ctx->entries.empty())
+		ImGui::SetKeyboardFocusHere();
+	if (ATTouchButton("Up", ImVec2(ATTouchDp(64.0f), chipH)))
+		enterPath = ParentPath(ctx->currentDir);
+#ifdef __ANDROID__
+	const VDStringA downloads(ATAndroid_GetPublicDownloadsDir());
+	if (!downloads.empty() && chip("Downloads"))
+		enterPath = downloads.c_str();
+	const auto& volumes = ATAndroid_GetStorageVolumes();
+	for (size_t i = 0; i < volumes.size(); ++i) {
+		ImGui::PushID((int)i);
+		if (chip(volumes[i].removable ? volumes[i].label.c_str() : "Internal"))
+			enterPath = volumes[i].path;
+		ImGui::PopID();
+	}
+#else
+	static constexpr struct { const char *label; SDL_Folder folder; } kFolders[] {
+		{ "Home", SDL_FOLDER_HOME },
+		{ "Downloads", SDL_FOLDER_DOWNLOADS },
+		{ "Desktop", SDL_FOLDER_DESKTOP },
+	};
+	for (const auto& item : kFolders) {
+		const char *path = SDL_GetUserFolder(item.folder);
+		if (path && *path && chip(item.label))
+			enterPath = path;
+	}
+#endif
+#ifdef _WIN32
+	// SDL lists the drives for an empty path.
+	std::vector<std::string> drives;
+	SDL_EnumerateDirectory("", [](void *ud, const char *, const char *name) {
+		static_cast<std::vector<std::string> *>(ud)->emplace_back(name);
+		return SDL_ENUM_CONTINUE;
+	}, &drives);
+	for (const std::string& drive : drives) {
+		if (chip(drive.c_str()))
+			enterPath = drive;
+	}
+#else
+	if (chip("/"))
+		enterPath = "/";
+#endif
+	if (chip("Refresh"))
+		ctx->needsRefresh = true;
+	if (chip("Hidden", ctx->showHidden)) {
+		ctx->showHidden = !ctx->showHidden;
+		ctx->needsRefresh = true;
+	}
+
+	static constexpr const char *kSortNames[] { "Name", "Modified", "Size" };
+	for (int i = 0; i < 3; ++i) {
+		const bool active = ctx->sortColumn == i;
+		char label[48];
+		snprintf(label, sizeof label, "%s%s###sort%d", kSortNames[i],
+			!active ? "" : ctx->sortAscending ? " ^" : " v", i);
+		if (chip(label, active)) {
+			// As in the desktop table, dates and sizes start descending.
+			ctx->sortAscending = active ? !ctx->sortAscending : i == 0;
+			ctx->sortColumn = i;
+			ctx->needsRefresh = true;
+		}
+	}
+
+	// A popup list would take focus from this screen, so show every type.
+	if (ctx->expandedFilters.size() > 1) {
+		for (int i = 0; i < (int)ctx->expandedFilters.size(); ++i) {
+			ImGui::PushID(0x100 + i);
+			const char *name = ctx->expandedFilters[i].name;
+			if (chip(name ? name : "Filter", ctx->selectedFilter == i)) {
+				ctx->selectedFilter = i;
+				ctx->needsRefresh = true;
+			}
+			ImGui::PopID();
+		}
+	}
+
+	char searchBuf[256];
+	snprintf(searchBuf, sizeof searchBuf, "%s", ctx->search.c_str());
+	ImGui::SetNextItemWidth(-1);
+	if (ATTouchInputTextWithHintScrollAware("##search", "Search this folder",
+		searchBuf, sizeof searchBuf))
+	{
+		ctx->search = searchBuf;
+		ctx->needsRefresh = true;
+	}
+	ImGui::PopStyleVar();
+	ImGui::Separator();
+
+	if (ctx->entries.empty() && ctx->directoryError.empty())
+		ATTouchMutedText(!ctx->search.empty() ? "No names match your search."
+			: ctx->mode == DialogMode::OpenFolder ? "No folders here."
+			: "No files to show in this folder.");
+
+	const bool chooseFolders = ctx->mode == DialogMode::OpenFolder && ctx->allowMany;
+	bool first = true;
+	for (FallbackEntry& entry : ctx->entries) {
+		const bool isDir = entry.info.type == SDL_PATHTYPE_DIRECTORY;
+		ImGui::PushID(entry.path.c_str());
+		if (focusEntries && first)
+			ImGui::SetKeyboardFocusHere();
+		first = false;
+
+		// Opening a folder and choosing it are separate actions here: touch
+		// has no double-click.
+		if (chooseFolders) {
+			if (ATTouchButton(entry.selected ? "Selected###choose" : "Select###choose",
+				ImVec2(-1, chipH), entry.selected ? ATTouchButtonStyle::Accent
+					: ATTouchButtonStyle::Neutral))
+				entry.selected = !entry.selected;
+		}
+
+		std::string detail = FormatTime(entry.info.modify_time);
+		if (!isDir) {
+			if (!detail.empty())
+				detail += "   ";
+			detail += FormatSize((uint64_t)entry.info.size);
+		}
+		const std::string label = isDir ? "[DIR] " + entry.name : entry.name;
+		if (ATTouchListItem(label.c_str(), detail.empty() ? nullptr : detail.c_str(),
+			entry.selected, isDir))
+		{
+			if (isDir) {
+				enterPath = entry.path;
+			} else if (ctx->mode == DialogMode::SaveFile) {
+				ctx->fileName = entry.name;
+				ctx->fileError.clear();
+			} else if (ctx->allowMany) {
+				entry.selected = !entry.selected;
+				ctx->fileName.clear();
+				ctx->fileError.clear();
+			} else {
+				openPath = entry.path;
+			}
+		}
+		ImGui::PopID();
+	}
+	ATTouchEndDragScroll();
+	ImGui::EndChild();
+
+	const bool hasSelection = std::any_of(ctx->entries.begin(),
+		ctx->entries.end(), [](const FallbackEntry& entry) {
+			return entry.selected;
+		});
+	const float buttonW = (ImGui::GetContentRegionAvail().x
+		- style.ItemSpacing.x) * 0.5f;
+	const bool cancel = ATTouchButton("Cancel", ImVec2(buttonW, buttonH));
+	ImGui::SameLine();
+	const bool currentFolder = ctx->mode == DialogMode::OpenFolder && !hasSelection;
+	ImGui::BeginDisabled(ctx->mode != DialogMode::OpenFolder
+		&& ctx->fileName.empty() && !hasSelection);
+	submit |= ATTouchButton(currentFolder ? "Select This Folder"
+		: ctx->mode == DialogMode::OpenFolder ? "Select Folders"
+		: ctx->mode == DialogMode::SaveFile ? "Save" : "Open",
+		ImVec2(buttonW, buttonH), ATTouchButtonStyle::Accent);
+	ImGui::EndDisabled();
+
+	if (cancel) {
+		finish({});
+		return;
+	}
+	if (!openPath.empty()) {
+		finish({ openPath });
+		return;
+	}
+	if (!enterPath.empty()) {
+		SetFallbackDirectory(*ctx, enterPath);
+	} else if (submit) {
+		std::vector<std::string> paths;
+		if (currentFolder)
+			paths.push_back(ctx->currentDir);
+		else
+			paths = SubmitFallback(ctx);
+		if (!paths.empty()) {
+			finish(std::move(paths));
+			return;
+		}
+	}
+	ImGui::EndPopup();
+}
+
 void ATUIRenderFileDialogFallback() {
 	DialogContext *ctx = nullptr;
 	bool openNext = false;
@@ -671,8 +1070,15 @@ void ATUIRenderFileDialogFallback() {
 	snprintf(popupName, sizeof popupName, "%s##ATFileDialogFallback",
 		title);
 
-	if (openNext)
+	const bool gaming = ATUIIsGamingMode();
+	// Focusing a Gaming Mode screen below closes popups above it. Reopen the
+	// picker so that its request cannot be left waiting out of sight.
+	if (openNext || (gaming && !ImGui::IsPopupOpen(popupName)))
 		ImGui::OpenPopup(popupName);
+	if (gaming) {
+		RenderGamingFallback(ctx, popupName, title);
+		return;
+	}
 
 	const ImGuiViewport *vp = ImGui::GetMainViewport();
 	ImGui::SetNextWindowSize(ImVec2(
@@ -962,51 +1368,7 @@ void ATUIRenderFileDialogFallback() {
 	const bool primaryClicked = ImGui::Button(primary, ImVec2(buttonWidth, 0));
 	ImGui::EndDisabled();
 	if (nameSubmitted || primaryClicked) {
-		std::vector<std::string> paths;
-		if (ctx->mode == DialogMode::SaveFile) {
-			std::string name = ctx->fileName;
-			if (!name.empty()) {
-				if (name.find_first_of("/\\") != std::string::npos
-					|| name == "." || name == "..") {
-					ctx->fileError = "Enter a file name without a path.";
-				} else {
-					if (name.find_last_of('.') == std::string::npos) {
-						std::string ext = FirstFilterExtension(*ctx);
-						if (!ext.empty())
-							name += "." + ext;
-					}
-					const std::string path = JoinPath(ctx->currentDir, name);
-					SDL_PathInfo info;
-					if (SDL_GetPathInfo(path.c_str(), &info)) {
-						if (info.type == SDL_PATHTYPE_FILE) {
-							ctx->replacePath = path;
-						} else {
-							ctx->fileError = "Choose a file name, not a folder.";
-						}
-					} else {
-						paths.push_back(path);
-					}
-				}
-			}
-		} else if (ctx->mode == DialogMode::OpenFile && !ctx->fileName.empty()) {
-			const std::string path = JoinPath(ctx->currentDir, ctx->fileName);
-			SDL_PathInfo info;
-			if (SDL_GetPathInfo(path.c_str(), &info)) {
-				if (info.type == SDL_PATHTYPE_DIRECTORY)
-					SetFallbackDirectory(*ctx, path);
-				else if (info.type == SDL_PATHTYPE_FILE)
-					paths.push_back(path);
-				else
-					ctx->fileError = "Choose a regular file.";
-			} else {
-				ctx->fileError = "File not found in this folder.";
-			}
-		} else {
-			for (const FallbackEntry& e : ctx->entries) {
-				if (e.selected)
-					paths.push_back(e.path);
-			}
-		}
+		std::vector<std::string> paths = SubmitFallback(ctx);
 		if (!paths.empty()) {
 			CompleteFallback(ctx, std::move(paths));
 			ImGui::EndPopup();
@@ -1246,6 +1608,18 @@ void ATUIShowOpenFolderDialog(
 
 #else // !__EMSCRIPTEN__
 
+// Gaming Mode must work with touch or a gamepad, which desktop file dialogs
+// do not. Android's own document picker is full-screen and can read files
+// without storage access, so keep it; only its missing folder picker falls
+// back to ours, through SDL's error.
+static bool UseBuiltinPicker() {
+#ifndef __ANDROID__
+	if (ATUIIsGamingMode())
+		return true;
+#endif
+	return ATUIGetForceBuiltinFileDialog();
+}
+
 void ATUIShowOpenFileDialog(
 	long nKey,
 	SDL_DialogFileCallback callback,
@@ -1266,7 +1640,7 @@ void ATUIShowOpenFileDialog(
 	ExpandFilters(ctx, filters, nfilters);
 	const char *defLoc = ctx->defaultLocationUtf8.empty() ? nullptr : ctx->defaultLocationUtf8.c_str();
 
-	if (ATUIGetForceBuiltinFileDialog()) {
+	if (UseBuiltinPicker()) {
 		QueueFallback(std::move(owned));
 		return;
 	}
@@ -1294,7 +1668,7 @@ void ATUIShowSaveFileDialog(
 	ExpandFilters(ctx, filters, nfilters);
 	const char *defLoc = ctx->defaultLocationUtf8.empty() ? nullptr : ctx->defaultLocationUtf8.c_str();
 
-	if (ATUIGetForceBuiltinFileDialog()) {
+	if (UseBuiltinPicker()) {
 		QueueFallback(std::move(owned));
 		return;
 	}
@@ -1322,7 +1696,7 @@ void ATUIShowOpenFolderDialog(
 	const char *defLoc = ctx->defaultLocationUtf8.empty()
 		? nullptr : ctx->defaultLocationUtf8.c_str();
 
-	if (ATUIGetForceBuiltinFileDialog()) {
+	if (UseBuiltinPicker()) {
 		QueueFallback(std::move(owned));
 		return;
 	}

@@ -174,9 +174,9 @@ def test_url_import_and_help_fit_narrow_window(emu, monkeypatch, tmp_path, mode)
             assert 0 <= item['y'] < item['y'] + item['h'] <= 800
         click(fresh, TITLE, 'Import help')
         fresh.wait_frames(5)
-        assert fresh.query_window('Help — Contents')['visible']
+        help_title = '##MobileHelp' if mode == 'gaming' else 'Help — Contents'
+        assert fresh.query_window(help_title)['visible']
         assert fresh.send('help_status')['topic'] == 'sdl-remote-media.xml'
-        help_title = 'Help — Contents'
 
         def help_child(name):
             windows = fresh.query_state()['state']['windows']

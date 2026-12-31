@@ -56,6 +56,7 @@ void RenderSettingsPage_Firmware(ATMobileUIState &mobileState) {
 			ImVec2(-1, dp(56.0f)), ATTouchButtonStyle::Accent,
 			ICON_MD_FOLDER_OPEN))
 		{
+			ResetFileBrowserModes();
 			s_romFolderMode = true;
 			s_fileBrowserNeedsRefresh = true;
 			mobileState.currentScreen = ATMobileUIScreen::FileBrowser;

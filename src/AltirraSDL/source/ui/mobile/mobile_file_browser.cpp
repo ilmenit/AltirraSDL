@@ -210,7 +210,7 @@ void RenderFileBrowser(ATSimulator &sim, ATUIState &uiState,
 		const bool focusDestination = locationChanged && !ImGui::IsWindowAppearing()
 			&& !s_confirmActive && !s_infoModalOpen;
 		// ESC / B-button / Backspace navigates back (same as "<" arrow).
-		if (!s_confirmActive && !s_infoModalOpen) {
+		if (!MobileDialogOwnsInput()) {
 			bool back = ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false);
 			if (!ImGui::IsAnyItemActive()) {
 				back = back
@@ -278,7 +278,7 @@ void RenderFileBrowser(ATSimulator &sim, ATUIState &uiState,
 				"Mount into D%d:", s_diskMountTargetDrive + 1);
 			title = mountTitle;
 		} else if (s_folderPickerMode) {
-			title = "Select Folder";
+			title = s_folderPickerTitle ? s_folderPickerTitle : "Select Folder";
 		} else if (s_archiveFilePickerMode) {
 			title = "Select ZIP Archive";
 		} else if (s_romFolderMode) {

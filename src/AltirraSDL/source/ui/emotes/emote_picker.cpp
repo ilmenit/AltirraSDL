@@ -27,6 +27,8 @@
 #include "emote_netplay.h"
 #include "emote_picker.h"
 #include "netplay/netplay_glue.h"
+#include "ui_mode.h"
+#include "touch_widgets.h"
 
 namespace ATEmotePicker {
 
@@ -43,10 +45,6 @@ OpenRequest gRequest = OpenRequest::None;
 bool        gPopupOpen = false;
 bool        gNavFlagsPushed = false;
 ImGuiConfigFlags gPrevNavFlags = 0;
-
-bool IsGamingMode() {
-	return ImGui::GetIO().FontGlobalScale >= 1.25f;
-}
 
 void PushNavFlags() {
 	if (gNavFlagsPushed) return;
@@ -115,10 +113,11 @@ void Render() {
 	ImGuiViewport *vp = ImGui::GetMainViewport();
 	const float vw = vp->Size.x;
 	const float vh = vp->Size.y;
-	const bool gaming = IsGamingMode();
+	const bool gaming = ATUIIsGamingMode();
+	const float touchScale = gaming ? ATTouchDp(1.0f) : 1.0f;
 
-	const float pad       = gaming ? 12.0f : 8.0f;   // item spacing (also grid pad)
-	const float cancelH   = gaming ? 56.0f : 40.0f;  // touch-friendly cancel
+	const float pad       = gaming ? 12.0f * touchScale : 8.0f;   // item spacing (also grid pad)
+	const float cancelH   = gaming ? 56.0f * touchScale : 40.0f;  // touch-friendly cancel
 	const float framePadX = style.FramePadding.x;
 	const float framePadY = style.FramePadding.y;
 	const float winPadX   = style.WindowPadding.x;
@@ -151,7 +150,7 @@ void Render() {
 	// Clamp so taps stay finger-sized and tiles don't balloon past a
 	// comfortable max on 4K monitors.
 	const float minTile = gaming ? 64.0f : 56.0f;
-	const float maxTile = gaming ? 144.0f : 112.0f;
+	const float maxTile = gaming ? 144.0f * touchScale : 112.0f;
 	tileSize = std::max(minTile, std::min(maxTile, tileSize));
 
 	const float buttonW = tileSize + 2.0f * framePadX;

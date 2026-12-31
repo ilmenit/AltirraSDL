@@ -4,6 +4,8 @@
 #include "ui_library_url.h"
 #include "ui_main.h"
 #include "ui_main_internal.h"
+#include "ui_mode.h"
+#include "ui/mobile/mobile_popup_screen.h"
 #include "ui/gamelibrary/game_library.h"
 #include "media/library_url.h"
 #include "media/media_url.h"
@@ -210,7 +212,66 @@ void ATUIPollLibraryURLImport() {
 	s_status.files = result.supportedFileCount;
 	s_status.path = VDTextWToU8(result.path).c_str();
 }
+static void RenderGaming() {
+	if (!BeginMobilePopupScreen("Add to Game Library from URL##Mobile",
+		"Add to Game Library from URL", s_status.open))
+		return;
+	if (MobilePopupScreenBack())
+		s_status.open = false;
+	const ImVec2 button(-1, dp(48.0f));
+	const auto status = ATUIGetLibraryURLStatus();
+	BeginMobilePopupBody(1);
+	ImGui::TextWrapped("Add a game file or a ZIP game pack. Packs stay as archives; the library lists the games inside.");
+	ImGui::BeginDisabled(status.pending);
+	ImGui::SetNextItemWidth(-1);
+	ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(dp(12.0f), dp(12.0f)));
+	ATTouchInputTextWithHintScrollAware("##Library URL", "https://...", s_url, sizeof s_url);
+	ImGui::PopStyleVar();
+	ImGui::EndDisabled();
+	if (status.pending) {
+		if (status.total)
+			ImGui::ProgressBar((float)((double)status.received / status.total));
+		ImGui::Text("%.2f GiB downloaded%s", (double)status.received / (1024*1024*1024),
+			status.cancelling ? " (cancelling...)" : "");
+		ImGui::BeginDisabled(status.cancelling);
+		if (ATTouchButton("Cancel Import", button)) ATUICancelLibraryURLImport();
+		ImGui::EndDisabled();
+		ATTouchMutedText("You can close this screen and keep using the emulator. Open Import progress to see it again.");
+	} else {
+		ImGui::BeginDisabled(!ATHttp::Available());
+		if (ATTouchButton("Import", button, ATTouchButtonStyle::Accent))
+			ATUIStartLibraryURLImport(s_url);
+		ImGui::EndDisabled();
+		if (!status.path.empty()) {
+			ImGui::TextWrapped(status.added ? "Added %llu game files to your library."
+				: "This download is already in your library (%llu game files).",
+				(unsigned long long)status.files);
+			if (status.scanning) ImGui::TextUnformatted("Scanning the download...");
+		}
+	}
+	if (!status.error.empty()) ImGui::TextWrapped("%s", status.error.c_str());
+	if (!ATHttp::Available())
+		ImGui::TextWrapped("Native URL imports need a supported HTTP backend. Browser builds use their existing game-pack installer.");
+	ATTouchSection("Download location");
+	ImGui::TextWrapped("%s", status.destination.c_str());
+	ATTouchMutedText("Choose a drive with enough free space for the pack. Removing a library source keeps the downloaded file.");
+	ImGui::BeginDisabled(status.pending);
+	// The file picker takes over the screen and this one returns after it.
+	if (ATTouchButton("Choose Folder...", button))
+		ATUIShowOpenFolderDialog('lurl', PickDirectory, nullptr, g_pWindow);
+	ImGui::EndDisabled();
+	if (ATTouchButton("Import help", button, ATTouchButtonStyle::Subtle))
+		ATUIShowHelpTopic("sdl-remote-media.html", nullptr);
+	EndMobilePopupBody();
+	if (ATTouchButton(status.pending ? "Hide" : "Close", button))
+		s_status.open = false;
+	ImGui::EndPopup();
+}
 void ATUIRenderLibraryURLDialog() {
+	if (ATUIIsGamingMode()) {
+		RenderGaming();
+		return;
+	}
 	if (!s_status.open) return;
 	ATUIConstrainDialogSize();
 	ImGui::SetNextWindowSize(ImVec2(std::min(620.0f,

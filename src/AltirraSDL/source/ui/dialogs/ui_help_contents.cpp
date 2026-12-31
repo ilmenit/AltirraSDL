@@ -20,6 +20,12 @@
 #include "ui_main.h"
 #include "ui_main_internal.h"
 #include "ui_help_contents.h"
+#include "ui_mode.h"
+#include "ui_mobile.h"
+#include "ui/mobile/mobile_internal.h"
+#include "touch_widgets.h"
+
+extern ATMobileUIState g_mobileState;
 
 // Cross-platform URL launcher (defined in os/oshelper_sdl3.cpp).
 extern void ATLaunchURL(const wchar_t *url);
@@ -205,7 +211,13 @@ void RenderTocNode(uint16_t firstSiblingOff, int depth)
 
 		ImGui::PushID((const void *)n);
 		bool open = ImGui::TreeNodeEx(name, flags, "%s", name);
-		if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen() && hasHref) {
+		// In Gaming Mode a press may start a scroll, and a gamepad has no click.
+		const bool chosen = !ATUIIsGamingMode() ? ImGui::IsItemClicked()
+			: (ImGui::IsItemDeactivated() && ImGui::IsItemHovered()
+				&& !ATTouchIsDraggingBeyondSlop())
+				|| (ImGui::IsItemFocused()
+					&& ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false));
+		if (chosen && !ImGui::IsItemToggledOpen() && hasHref) {
 			s_pendingTopic = data.FindTopicByFilename(href);
 			s_pendingAnchor.clear();
 			s_pushOnNavigate = true;
@@ -237,7 +249,7 @@ void RenderToolbar(bool compact)
 	bool canFwd = (s_histIndex + 1 < s_history.size());
 
 	ImGui::BeginDisabled(!canBack);
-	if (ImGui::Button("◀##back") && canBack) {
+	if (ImGui::Button("<##back") && canBack) {
 		--s_histIndex;
 		const auto &e = s_history[s_histIndex];
 		DoNavigate(e.topicIndex, e.anchor, /*pushHistory=*/false);
@@ -245,9 +257,9 @@ void RenderToolbar(bool compact)
 	ImGui::EndDisabled();
 	if (ImGui::IsItemHovered()) ImGui::SetTooltip("Back");
 
-	ToolbarSameLine("▶");
+	ToolbarSameLine(">");
 	ImGui::BeginDisabled(!canFwd);
-	if (ImGui::Button("▶##fwd") && canFwd) {
+	if (ImGui::Button(">##fwd") && canFwd) {
 		++s_histIndex;
 		const auto &e = s_history[s_histIndex];
 		DoNavigate(e.topicIndex, e.anchor, /*pushHistory=*/false);
@@ -394,6 +406,49 @@ const char* ATUIGetCurrentHelpTopic() {
 		: data.GetString(data.GetTopic(s_currentTopic).filenameIdx);
 }
 
+// AltirraSDL extension: Gaming Mode shows help full screen, one pane at a time.
+static void RenderHelpGaming(ATUIState &state, bool available)
+{
+	if (BeginMobileDialogScreen(g_mobileState, "##MobileHelp", "Help")) {
+		const float buttonH = ATTouchDp(48.0f);
+		const bool back = !ImGui::IsWindowAppearing() && !ImGui::IsAnyItemActive()
+			&& MobileDialogBackPressed();
+		if (available) {
+			ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ATTouchDp(12.0f),
+				std::max(0.0f, (ATTouchDp(44.0f) - ImGui::GetFontSize()) * 0.5f)));
+			RenderToolbar(true);
+			ImGui::PopStyleVar();
+			ImGui::Separator();
+		} else {
+			ImGui::TextWrapped("Help data is unavailable in this build.");
+		}
+		const ImVec2 size(0, -buttonH - ImGui::GetStyle().ItemSpacing.y);
+		if (available && s_showContents) {
+			if (ImGui::BeginChild("##toc", size, ImGuiChildFlags_NavFlattened)) {
+				ATTouchDragScroll();
+				ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ATTouchDp(4.0f),
+					std::max(0.0f, (ATTouchDp(40.0f) - ImGui::GetFontSize()) * 0.5f)));
+				RenderTocNode(ATHelp::GetHelpData().TocFirstRootOff(), 0);
+				ImGui::PopStyleVar();
+				ATTouchEndDragScroll();
+			}
+			ImGui::EndChild();
+		} else {
+			if (ImGui::BeginChild("##content", size, ImGuiChildFlags_NavFlattened,
+				ImGuiWindowFlags_HorizontalScrollbar)) {
+				ATTouchDragScroll();
+				if (available)
+					RenderContentPane();
+				ATTouchEndDragScroll();
+			}
+			ImGui::EndChild();
+		}
+		if (ATTouchButton("Close", ImVec2(-1, buttonH), ATTouchButtonStyle::Accent) || back)
+			state.showHelpContents = false;
+	}
+	ImGui::End();
+}
+
 void ATUIRenderHelpContents(ATUIState &state)
 {
 	if (!state.showHelpContents) return;
@@ -401,6 +456,10 @@ void ATUIRenderHelpContents(ATUIState &state)
 	auto &data = ATHelp::GetHelpData();
 	if (!data.EnsureLoaded()) {
 		// Show an error-only window.
+		if (ATUIIsGamingMode()) {
+			RenderHelpGaming(state, false);
+			return;
+		}
 		ImGui::SetNextWindowSize(ImVec2(400, 100), ImGuiCond_FirstUseEver);
 		if (ImGui::Begin("Help — Contents", &state.showHelpContents)) {
 			ImGui::TextWrapped("Help data is unavailable in this build.");
@@ -429,6 +488,11 @@ void ATUIRenderHelpContents(ATUIState &state)
 		s_pendingTopic = -1;
 		s_pendingAnchor.clear();
 		s_pushOnNavigate = true;
+	}
+
+	if (ATUIIsGamingMode()) {
+		RenderHelpGaming(state, true);
+		return;
 	}
 
 	ATUIConstrainDialogSize();

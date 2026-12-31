@@ -18,6 +18,10 @@
 #include "compatdb.h"
 #include "uicompat.h"
 #include "logging.h"
+#include "ui_mode.h"
+#include "ui_mobile.h"
+#include "ui/mobile/mobile_internal.h"
+#include "../../input/touch_widgets.h"
 
 extern ATSimulator g_sim;
 
@@ -97,49 +101,24 @@ void ATUICheckCompatibility(ATSimulator &, ATUIState &state) {
 	state.showCompatWarning = true;
 }
 
-void ATUIRenderCompatWarning(ATSimulator &sim, ATUIState &state) {
-	if (!state.showCompatWarning)
-		return;
-
-	// Helper to apply mute settings from checkboxes
-	auto applyMuteSettings = [&]() {
-		auto &s = g_compatWarningState;
-		if (s.ignoreAll)
-			ATCompatSetAllMuted(true);
-		else if (s.ignoreThistitle)
-			ATCompatSetTitleMuted(s.pTitle, true);
-	};
-
-	ImGui::SetNextWindowSize(ImVec2(480, 320), ImGuiCond_Appearing);
-	ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-
-	bool wasOpen = state.showCompatWarning;
-	if (!ImGui::Begin("Compatibility Warning", &state.showCompatWarning,
-			ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings)) {
-		// Window collapsed — if user closed via X, resume emulation
-		if (wasOpen && !state.showCompatWarning) {
-			applyMuteSettings();
-			sim.Resume();
-		}
-		ImGui::End();
-		return;
-	}
-
-	// Detect X-button or ESC close (showCompatWarning toggled to false by ImGui)
-	if (!state.showCompatWarning || ATUICheckEscClose()) {
-		state.showCompatWarning = false;
-		applyMuteSettings();
-		sim.Resume();
-		ImGui::End();
-		return;
-	}
-
+static void ApplyCompatMuteSettings() {
 	auto &s = g_compatWarningState;
+	if (s.ignoreAll)
+		ATCompatSetAllMuted(true);
+	else if (s.ignoreThistitle)
+		ATCompatSetTitleMuted(s.pTitle, true);
+}
 
-	const bool canAdjust = std::any_of(s.issues.begin(), s.issues.end(),
+static bool CanAdjustCompatIssues() {
+	const auto &issues = g_compatWarningState.issues;
+	return std::any_of(issues.begin(), issues.end(),
 		[](const ATCompatFoundIssue& issue) {
 			return ATCompatIsKnownTagFixableByConfig(issue.mKnownTag);
 		});
+}
+
+static void RenderCompatIssues(bool canAdjust) {
+	auto &s = g_compatWarningState;
 	if (s.pTitle) {
 		ImGui::TextWrapped(canAdjust
 			? "The title \"%s\" being booted has compatibility issues with current settings:"
@@ -161,27 +140,124 @@ void ATUIRenderCompatWarning(ATSimulator &sim, ATUIState &state) {
 		ImGui::TextWrapped("Do you want to automatically adjust emulation settings "
 			"for better compatibility?");
 	}
+}
+
+static void AdjustCompatAndReboot(ATSimulator &sim) {
+	auto &s = g_compatWarningState;
+	ATCompatAdjust(nullptr, s.issues.data(), s.issues.size());
+	sim.ColdReset();
+	sim.Resume();
+}
+
+extern ATMobileUIState g_mobileState;
+
+// AltirraSDL extension: full-screen Gaming Mode version with the same choices.
+// Back boots anyway, like closing the desktop window.
+static void RenderCompatWarningGaming(ATSimulator &sim, ATUIState &state) {
+	enum class Choice { None, Adjust, Pause, Boot } choice = Choice::None;
+	auto &s = g_compatWarningState;
+
+	if (BeginMobileDialogScreen(g_mobileState, "##MobileCompatWarning",
+		"Compatibility Warning"))
+	{
+		const bool appearing = ImGui::IsWindowAppearing();
+		if (appearing && (ImGui::GetIO().BackendFlags & ImGuiBackendFlags_HasGamepad))
+			ImGui::SetNavCursorVisible(true);
+		if (ImGui::BeginChild("##message", ImVec2(0, 0), ImGuiChildFlags_NavFlattened)) {
+			ATTouchDragScroll();
+			const bool canAdjust = CanAdjustCompatIssues();
+			RenderCompatIssues(canAdjust);
+			ImGui::Spacing();
+
+			const ImVec2 size(-1, ATTouchDp(48.0f));
+			if (appearing)
+				ImGui::SetKeyboardFocusHere();
+			if (canAdjust && ATTouchButton("Auto-adjust settings and reboot", size,
+				ATTouchButtonStyle::Accent))
+				choice = Choice::Adjust;
+			if (ATTouchButton("Boot anyway", size, canAdjust
+				? ATTouchButtonStyle::Neutral : ATTouchButtonStyle::Accent))
+				choice = Choice::Boot;
+			if (ATTouchButton("Pause emulation to adjust manually", size))
+				choice = Choice::Pause;
+
+			ImGui::Spacing();
+			ATTouchToggle("Turn off checks for this title", &s.ignoreThistitle);
+			ATTouchToggle("Turn off all compatibility warnings", &s.ignoreAll);
+			ATTouchEndDragScroll();
+		}
+		ImGui::EndChild();
+		if (choice == Choice::None && !appearing && MobileDialogBackPressed())
+			choice = Choice::Boot;
+	}
+	ImGui::End();
+
+	if (choice == Choice::None)
+		return;
+	ApplyCompatMuteSettings();
+	if (choice == Choice::Adjust)
+		AdjustCompatAndReboot(sim);
+	else if (choice == Choice::Boot)
+		sim.Resume();
+	state.showCompatWarning = false;
+}
+
+void ATUIRenderCompatWarning(ATSimulator &sim, ATUIState &state) {
+	if (!state.showCompatWarning)
+		return;
+
+	if (ATUIIsGamingMode()) {
+		RenderCompatWarningGaming(sim, state);
+		return;
+	}
+
+	ImGui::SetNextWindowSize(ImVec2(480, 320), ImGuiCond_Appearing);
+	ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+
+	bool wasOpen = state.showCompatWarning;
+	if (!ImGui::Begin("Compatibility Warning", &state.showCompatWarning,
+			ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings)) {
+		// Window collapsed — if user closed via X, resume emulation
+		if (wasOpen && !state.showCompatWarning) {
+			ApplyCompatMuteSettings();
+			sim.Resume();
+		}
+		ImGui::End();
+		return;
+	}
+
+	// Detect X-button or ESC close (showCompatWarning toggled to false by ImGui)
+	if (!state.showCompatWarning || ATUICheckEscClose()) {
+		state.showCompatWarning = false;
+		ApplyCompatMuteSettings();
+		sim.Resume();
+		ImGui::End();
+		return;
+	}
+
+	auto &s = g_compatWarningState;
+
+	const bool canAdjust = CanAdjustCompatIssues();
+	RenderCompatIssues(canAdjust);
 
 	ImGui::Spacing();
 	ImGui::Separator();
 	ImGui::Spacing();
 
 	if (canAdjust && ImGui::Button("Auto-adjust settings and reboot", ImVec2(-1, 0))) {
-		applyMuteSettings();
-		ATCompatAdjust(nullptr, s.issues.data(), s.issues.size());
-		sim.ColdReset();
-		sim.Resume();
+		ApplyCompatMuteSettings();
+		AdjustCompatAndReboot(sim);
 		state.showCompatWarning = false;
 	}
 
 	if (ImGui::Button("Pause emulation to adjust manually", ImVec2(-1, 0))) {
-		applyMuteSettings();
+		ApplyCompatMuteSettings();
 		// Leave paused — user wants to manually adjust settings
 		state.showCompatWarning = false;
 	}
 
 	if (ImGui::Button("Boot anyway", ImVec2(-1, 0))) {
-		applyMuteSettings();
+		ApplyCompatMuteSettings();
 		sim.Resume();
 		state.showCompatWarning = false;
 	}

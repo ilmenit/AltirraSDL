@@ -16,6 +16,8 @@
 #include <at/atcore/logging.h>
 
 #include "ui_main.h"
+#include "ui_mode.h"
+#include "ui/mobile/mobile_popup_screen.h"
 
 namespace {
 
@@ -182,6 +184,26 @@ VDStringA Snapshot() {
 	return copy;
 }
 
+void RenderGaming(ATUIState &state) {
+	if (!BeginMobilePopupScreen("Debug Log##Mobile", "Debug Log", state.showDebugLog))
+		return;
+	static bool s_select = false;
+	if (ImGui::IsWindowAppearing())
+		s_select = false;
+	if (MobilePopupScreenBack())
+		state.showDebugLog = false;
+	const VDStringA snapshot = Snapshot();
+	ATTouchToggle("Select text", &s_select);
+	MobileTextView(snapshot.c_str(), snapshot.size(), s_select, 1);
+	const ImVec2 button = MobilePopupHalfButton();
+	if (ATTouchButton("Copy to clipboard", button))
+		ImGui::SetClipboardText(snapshot.c_str());
+	ImGui::SameLine();
+	if (ATTouchButton("Close", button, ATTouchButtonStyle::Accent))
+		state.showDebugLog = false;
+	ImGui::EndPopup();
+}
+
 } // namespace
 
 void ATDebugLogInstall() {
@@ -205,6 +227,10 @@ void ATDebugLogInstall() {
 }
 
 void ATUIRenderDebugLogDialog(ATUIState &state) {
+	if (ATUIIsGamingMode()) {
+		RenderGaming(state);
+		return;
+	}
 	if (!state.showDebugLog)
 		return;
 

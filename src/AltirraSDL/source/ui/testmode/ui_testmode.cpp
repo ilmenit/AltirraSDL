@@ -2406,13 +2406,19 @@ static std::string DispatchCommand(std::string cmd, ATSimulator &sim, ATUIState 
 		else if (name == "settings") screen = ATMobileUIScreen::Settings;
 		else if (name == "files")    screen = ATMobileUIScreen::FileBrowser;
 		else if (name == "menu")     screen = ATMobileUIScreen::HamburgerMenu;
+		else if (name == "about")    screen = ATMobileUIScreen::About;
+		else if (name == "setup")    screen = ATMobileUIScreen::SetupWizard;
 		else if (name == "none")     screen = ATMobileUIScreen::None;
 		else
 			return JsonError("usage: mobile_screen "
-				"<browser|details|settings|files|menu|none>");
+				"<browser|details|settings|files|menu|about|setup|none>");
 
-		ATUISetMode(ATUIMode::Gaming);
-		ATUIApplyModeStyle(1.0f);
+		if (!ATUIIsGamingMode()) {
+			ATUISetMode(ATUIMode::Gaming);
+			ATUIApplyModeStyle(1.0f);
+		}
+		if (screen == ATMobileUIScreen::SetupWizard)
+			state.showSetupWizard = true;
 		g_mobileState.currentScreen = screen;
 		return JsonOk();
 	}
@@ -3870,7 +3876,7 @@ static std::string DispatchCommand(std::string cmd, ATSimulator &sim, ATUIState 
 			"\"close_dialog <name>\","
 			"\"system_config_category <index>\","
 			"\"mobile_hamburger\","
-			"\"mobile_screen <browser|details|settings|files|menu|none>\","
+			"\"mobile_screen <browser|details|settings|files|menu|about|setup|none>\","
 			"\"set_window_size <w> <h>\","
 			"\"mobile_exit_confirm [on_back]\","
 			"\"send_text <utf8>\","

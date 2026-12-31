@@ -229,6 +229,9 @@ bool ATMobileUI_IsFirstRun();
 // Main render entry point — call from ATUIRenderFrame() when in Gaming Mode
 void ATMobileUI_UpdateLayout(ATMobileUIState &mobileState, SDL_Window *window);
 bool ATMobileUI_HasDialog();
+// A full-screen dialog was drawn in the last frame. It may be over a running
+// game, so touch, keyboard and gamepad input belong to it.
+bool ATMobileUI_DialogScreenOwnsInput();
 void ATMobileUI_Render(ATSimulator &sim, ATUIState &uiState,
 	ATMobileUIState &mobileState, SDL_Window *window);
 

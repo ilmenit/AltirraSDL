@@ -136,8 +136,8 @@ def test_gaming_file_browser_opens_url(emu, monkeypatch, tmp_path, image_server)
         fresh.send('mobile_screen files')
         fresh.wait_frames(5)
         click(fresh, '##FileBrowser', 'From URL...')
-        fresh.wait_frames(3)
-        assert fresh.query_window('Open Image from URL')['visible']
+        fresh.wait_frames(8)
+        assert fresh.query_window('Open Image from URL##Mobile')['visible']
         fresh.send(f'open_url boot {image_server}/disk.zip')
         assert wait_download(fresh)['error'] == ''
         assert fresh.query_state()['state']['disks'][0]['sectors'] == 720

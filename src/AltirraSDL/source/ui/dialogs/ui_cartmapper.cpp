@@ -16,6 +16,10 @@
 #include "cartridge.h"
 #include "compatengine.h"
 #include "uitypes.h"
+#include "ui_mode.h"
+#include "ui_mobile.h"
+#include "ui/mobile/mobile_internal.h"
+#include "../../input/touch_widgets.h"
 
 #include <algorithm>
 
@@ -470,6 +474,95 @@ static void ATUIBuildCartridgeMapperList() {
 	s.selectedIndex = s.displayMappers.empty() ? -1 : 0;
 }
 
+extern ATMobileUIState g_mobileState;
+
+// AltirraSDL extension: Gaming Mode shows the same choices full screen, sized
+// for touch and gamepad. OK and Cancel stay visible below the list.
+static void RenderCartridgeMapperGaming(ATUIState &state) {
+	auto &s = g_cartMapperState;
+	bool accept = false;
+	bool cancel = false;
+
+	if (BeginMobileDialogScreen(g_mobileState, "##MobileCartridgeMapper",
+		"Select Cartridge Mapper"))
+	{
+		const bool appearing = ImGui::IsWindowAppearing();
+		if (appearing && (ImGui::GetIO().BackendFlags & ImGuiBackendFlags_HasGamepad))
+			ImGui::SetNavCursorVisible(true);
+		const float buttonH = ATTouchDp(48.0f);
+		const float gap = ImGui::GetStyle().ItemSpacing.x;
+
+		if (ImGui::BeginChild("##mappers",
+			ImVec2(0, -buttonH - ImGui::GetStyle().ItemSpacing.y),
+			ImGuiChildFlags_NavFlattened))
+		{
+			ATTouchDragScroll();
+			if (s.show2600Warning) {
+				ImGui::PushStyleColor(ImGuiCol_Text, ATUIColorWarningText());
+				ImGui::TextWrapped("Warning: This image appears to be an Atari 2600 cartridge. "
+					"Altirra is an Atari 800/5200 emulator and cannot run 2600 games.");
+				ImGui::PopStyleColor();
+			}
+			ImGui::TextWrapped("Image size: %u bytes  |  %zu mapper(s) detected",
+				s.cartSize, s.originalMappers.size());
+
+			const bool showAllChanged = ATTouchToggle("Show All", &s.showAll);
+			const bool showDetailsChanged = ATTouchToggle("Show Details", &s.showDetails);
+			if (showAllChanged || showDetailsChanged)
+				ATUIBuildCartridgeMapperList();
+
+			if (s.displayMappers.empty())
+				ImGui::TextWrapped("No compatible mappers found for this image size.");
+
+			for (int i = 0; i < (int)s.displayMappers.size(); ++i) {
+				const int mode = s.displayMappers[i];
+				const bool recommended = i == 0 && s.recommendedCount == 1;
+				const bool suggested = i < (int)s.recommendedCount && s.recommendedCount > 1;
+				char title[256];
+				snprintf(title, sizeof title, "%s%s%s", suggested ? "*" : "",
+					ATUIGetCartridgeModeName(mode), recommended ? " (recommended)" : "");
+				char number[32] = {};
+				if (const int mapper = ATGetCartridgeMapperForMode(
+					(ATCartridgeMode)mode, s.cartSize))
+					snprintf(number, sizeof number, "Mapper %d", mapper);
+
+				ImGui::PushID(mode);
+				if (ATTouchListItem(title, number, i == s.selectedIndex, false))
+					s.selectedIndex = i;
+				if (s.showDetails) {
+					const char *description = ATUIGetCartridgeModeDesc(mode);
+					if (*description)
+						ATTouchMutedText(description);
+				}
+				ImGui::PopID();
+			}
+			ATTouchEndDragScroll();
+		}
+		ImGui::EndChild();
+
+		const bool canOK = s.selectedIndex >= 0
+			&& s.selectedIndex < (int)s.displayMappers.size();
+		const float buttonW = (ImGui::GetContentRegionAvail().x - gap) * 0.5f;
+		if (appearing && !canOK)
+			ImGui::SetKeyboardFocusHere();
+		cancel = ATTouchButton("Cancel", ImVec2(buttonW, buttonH));
+		ImGui::SameLine(0.0f, gap);
+		ImGui::BeginDisabled(!canOK);
+		if (appearing && canOK)
+			ImGui::SetKeyboardFocusHere();
+		accept = ATTouchButton("OK", ImVec2(buttonW, buttonH), ATTouchButtonStyle::Accent)
+			&& canOK;
+		ImGui::EndDisabled();
+		cancel |= !appearing && MobileDialogBackPressed();
+	}
+	ImGui::End();
+
+	if (accept || cancel) {
+		state.showCartridgeMapper = false;
+		FinishCartridgeMapper(accept, accept ? s.displayMappers[s.selectedIndex] : 0);
+	}
+}
+
 void ATUIRenderCartridgeMapper(ATUIState &state) {
 	if (!state.showCartridgeMapper)
 		return;
@@ -479,6 +572,11 @@ void ATUIRenderCartridgeMapper(ATUIState &state) {
 	if (!s.initialized) {
 		ATUIBuildCartridgeMapperList();
 		s.initialized = true;
+	}
+
+	if (ATUIIsGamingMode()) {
+		RenderCartridgeMapperGaming(state);
+		return;
 	}
 
 	ImGui::SetNextWindowSize(ImVec2(560, 420), ImGuiCond_Appearing);

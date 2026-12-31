@@ -470,26 +470,33 @@ VDStringA Wiz_GetKernelFirmwareName(ATSimulator &sim) {
 	return Wiz_TryFirmwareName(*fwmgr, fwType);
 }
 
-// Column position (offset from content-region start) where the value
-// half of each summary row begins.  Computed once at the top of
-// Wiz_RenderConfigurationSummary based on the surrounding container's
-// width so the layout adapts to the narrow Gaming Mode wizard, the
-// wider desktop wizard, and the About popup without truncation.
-float s_summaryValueColX = 220.0f;
-
-// Render one "label : value" row with an aligned column for the
-// values.  Indent is in IndentSpacing units (1.0 = one normal indent)
-// so sub-rows scale with the font / dp.
+// Render one label/value row of the summary table. Long values wrap inside
+// their column. Indent is in IndentSpacing units so sub-rows scale with the
+// font.
 void Wiz_DrawSummaryRow(const char *label, const char *value, int indent = 0) {
+	ImGui::TableNextRow();
+	ImGui::TableNextColumn();
 	if (indent > 0) {
 		const float indentPx = indent * ImGui::GetStyle().IndentSpacing;
 		ImGui::SetCursorPosX(ImGui::GetCursorPosX() + indentPx);
 	}
+	// The caller's wrap position must not wrap labels: they set the width
+	// of their column.
+	ImGui::PushTextWrapPos(-1.0f);
 	ImGui::TextUnformatted(label);
-	ImGui::SameLine(s_summaryValueColX);
-	ImGui::TextDisabled(":");
-	ImGui::SameLine();
+	ImGui::SameLine(0.0f, ImGui::GetFontSize());
+	ImGui::Dummy(ImVec2(0, 0));
+	ImGui::PopTextWrapPos();
+	ImGui::TableNextColumn();
+	ImGui::PushTextWrapPos(0.0f);
 	ImGui::TextUnformatted(value);
+	ImGui::PopTextWrapPos();
+}
+
+void Wiz_DrawSummaryGap() {
+	ImGui::TableNextRow();
+	ImGui::TableNextColumn();
+	ImGui::Dummy(ImVec2(0, ImGui::GetTextLineHeight() * 0.25f));
 }
 
 } // namespace
@@ -499,16 +506,13 @@ void Wiz_RenderConfigurationSummary(ATSimulator &sim,
 	const ATHardwareMode hw = sim.GetHardwareMode();
 	const bool is5200 = (hw == kATHardwareMode_5200);
 
-	// Adapt the value column to the surrounding container.  45% of
-	// available width keeps the column reasonable on a narrow phone
-	// portrait window (~360 px → 162 px), while the floor protects
-	// against very narrow embeds and the ceiling stops the column
-	// drifting far right on a wide desktop About popup.
-	const float availW = ImGui::GetContentRegionAvail().x;
-	float col = availW * 0.45f;
-	if (col < 140.0f) col = 140.0f;
-	if (col > 240.0f) col = 240.0f;
-	s_summaryValueColX = col;
+	// Fit the label column to its longest label. A width in pixels cannot
+	// work for every display density and interface size.
+	if (!ImGui::BeginTable("##configSummary", 2, ImGuiTableFlags_NoSavedSettings
+		| ImGuiTableFlags_NoPadOuterX))
+		return;
+	ImGui::TableSetupColumn("Setting", ImGuiTableColumnFlags_WidthFixed);
+	ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
 
 	// Interface mode
 	Wiz_DrawSummaryRow("Interface mode",
@@ -525,7 +529,7 @@ void Wiz_RenderConfigurationSummary(ATSimulator &sim,
 	Wiz_DrawSummaryRow("Firmware",
 		fw.empty() ? "AltirraOS (built-in)" : fw.c_str());
 
-	ImGui::Dummy(ImVec2(0, 4));
+	Wiz_DrawSummaryGap();
 
 	// Experience preset (5200 has no relevant experience axis)
 	if (!is5200) {
@@ -548,7 +552,7 @@ void Wiz_RenderConfigurationSummary(ATSimulator &sim,
 		Wiz_DrawSummaryRow("Display filter",
 			Wiz_FilterModeLabel(ATUIGetDisplayFilterMode()), 1);
 
-		ImGui::Dummy(ImVec2(0, 4));
+		Wiz_DrawSummaryGap();
 	}
 
 	// Hardware add-ons (5200 has no relevant add-ons)
@@ -568,7 +572,7 @@ void Wiz_RenderConfigurationSummary(ATSimulator &sim,
 		Wiz_DrawSummaryRow("Covox",        hasCovox  ? "on" : "off", 1);
 		Wiz_DrawSummaryRow("Stereo POKEY", hasPokey2 ? "on" : "off", 1);
 
-		ImGui::Dummy(ImVec2(0, 4));
+		Wiz_DrawSummaryGap();
 	}
 
 	// Disk write mode
@@ -599,6 +603,8 @@ void Wiz_RenderConfigurationSummary(ATSimulator &sim,
 		Wiz_DrawSummaryRow("Joystick port 1",
 			mapName.empty() ? "(none active)" : mapName.c_str());
 	}
+
+	ImGui::EndTable();
 }
 
 void Wiz_FormatConfigSummaryLine(ATSimulator &sim, char *buf, size_t buflen) {

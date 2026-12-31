@@ -285,8 +285,8 @@ void RenderMobileDiskRow(ATSimulator &sim, int driveIdx,
 	if (ATTouchButton("Mount", ImVec2(btnW, btnH),
 		ATTouchButtonStyle::Accent, ICON_MD_UPLOAD_FILE))
 	{
+		ResetFileBrowserModes();
 		s_diskMountTargetDrive = driveIdx;
-		s_romFolderMode = false;
 		mobileState.currentScreen = ATMobileUIScreen::FileBrowser;
 		s_fileBrowserNeedsRefresh = true;
 	}

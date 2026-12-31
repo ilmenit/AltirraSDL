@@ -54,6 +54,25 @@ extern void ATRegistryFlushToDisk();
 // Helpers
 // =========================================================================
 
+#ifndef __EMSCRIPTEN__
+// Choose a folder in the full-screen file browser, which returns to this
+// wizard page. Wiz_PumpAsync() handles the path, as for the desktop picker.
+static void WizMobile_PickFolder(const char *title, std::string *pendingPath) {
+	s_zipArchivePath.clear();
+	s_zipInternalDir.clear();
+	ResetFileBrowserModes();
+	s_folderPickerMode = true;
+	s_folderPickerTitle = title;
+	s_folderPickerReturnScreen = ATMobileUIScreen::SetupWizard;
+	s_folderPickerCallback = [pendingPath](const VDStringW &path) {
+		std::lock_guard<std::mutex> lock(g_setupWiz.scanMutex);
+		*pendingPath = VDTextWToU8(path).c_str();
+	};
+	s_fileBrowserNeedsRefresh = true;
+	g_mobileState.currentScreen = ATMobileUIScreen::FileBrowser;
+}
+#endif
+
 // Step indicator label for the top of the wizard window.  Mirrors the
 // Desktop sidebar but inline (touch UIs don't have horizontal screen
 // real-estate for a permanent sidebar).
@@ -230,32 +249,7 @@ static void WizMobile_GameLibrary(SDL_Window *window) {
 	if (ATTouchButton("Add Folder", ImVec2(-1, dp(48.0f)),
 		ATTouchButtonStyle::Accent, ICON_MD_CREATE_NEW_FOLDER))
 	{
-		// Mobile folder picker: stash a callback that updates the
-		// library, return target = SetupWizard so the file browser
-		// returns here when the user confirms or cancels.
-		s_zipArchivePath.clear();
-		s_zipInternalDir.clear();
-		s_archiveFilePickerMode = false;
-		s_archiveFilePickerCallback = nullptr;
-		s_folderPickerMode = true;
-		s_folderPickerReturnScreen = ATMobileUIScreen::SetupWizard;
-		s_folderPickerCallback = [](const VDStringW &path) {
-			GameBrowser_Init();
-			ATGameLibrary *l = GetGameLibrary();
-			if (!l) return;
-			auto srcs = l->GetSources();
-			GameSource src;
-			src.mPath = path;
-			src.mbIsArchive = false;
-			srcs.push_back(std::move(src));
-			l->SetSources(std::move(srcs));
-			l->SaveSettingsToRegistry();
-			l->StartScan();
-			GameBrowser_Invalidate();
-			ATRegistryFlushToDisk();
-		};
-		s_fileBrowserNeedsRefresh = true;
-		g_mobileState.currentScreen = ATMobileUIScreen::FileBrowser;
+		WizMobile_PickFolder("Select Game Folder", &g_setupWiz.pendingLibFolderPath);
 	}
 #endif
 }
@@ -387,7 +381,11 @@ static void WizMobile_Firmware(SDL_Window *window) {
 	if (ATTouchButton("Scan for Firmware...", ImVec2(-1, dp(48.0f)),
 		ATTouchButtonStyle::Accent, ICON_MD_FOLDER_OPEN))
 	{
+#ifdef __EMSCRIPTEN__
 		Wiz_TriggerFirmwareScan(window);
+#else
+		WizMobile_PickFolder("Select Firmware Folder", &g_setupWiz.pendingScanPath);
+#endif
 	}
 
 	if (!g_setupWiz.scanMessage.empty()) {
@@ -676,7 +674,7 @@ void RenderMobileSetupWizard(ATSimulator &sim, ATUIState &uiState,
 
 	// Back-key handling: B / ESC / Backspace closes the wizard, just
 	// like the Desktop renderer's ESC handler.
-	{
+	if (!MobileDialogOwnsInput()) {
 		bool back = ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false);
 		if (!ImGui::IsAnyItemActive()) {
 			back = back

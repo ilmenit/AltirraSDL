@@ -16,6 +16,9 @@
 #include <vd2/system/VDString.h>
 #include <vd2/system/text.h>
 
+#include "ui_mode.h"
+#include "ui/mobile/mobile_popup_screen.h"
+
 // Provided by src/system/source/configdir_sdl3.cpp.
 extern VDStringA ATGetConfigDir();
 
@@ -58,6 +61,30 @@ FILE *OpenUtf8(const char *path, const char *mode) {
 #else
 	return fopen(path, mode);
 #endif
+}
+
+void RenderGaming() {
+	if (!BeginMobilePopupScreen("Crash report##Mobile", "Crash report",
+		s_viewerOpen && !s_pendingReport.empty()))
+		return;
+	static bool s_select = false;
+	if (ImGui::IsWindowAppearing())
+		s_select = false;
+	if (MobilePopupScreenBack())
+		s_viewerOpen = false;
+	ImGui::TextWrapped("Altirra recorded a fatal error. Copy the log below to report it.");
+#ifdef __ANDROID__
+	ATTouchMutedText("It is also in the Android system log (logcat, tag \"SDL\").");
+#endif
+	ATTouchToggle("Select text", &s_select);
+	MobileTextView(s_pendingReport.c_str(), s_pendingReport.size(), s_select, 1);
+	const ImVec2 button = MobilePopupHalfButton();
+	if (ATTouchButton("Copy to clipboard", button))
+		ImGui::SetClipboardText(s_pendingReport.c_str());
+	ImGui::SameLine();
+	if (ATTouchButton("Close", button, ATTouchButtonStyle::Accent))
+		s_viewerOpen = false;
+	ImGui::EndPopup();
 }
 
 } // namespace
@@ -139,6 +166,10 @@ void ATCrashReportShowNow(const char *phase, const char *message) {
 }
 
 void ATCrashReportRender() {
+	if (ATUIIsGamingMode()) {
+		RenderGaming();
+		return;
+	}
 	if (!s_viewerOpen || s_pendingReport.empty())
 		return;
 

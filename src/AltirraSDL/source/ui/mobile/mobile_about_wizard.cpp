@@ -476,6 +476,7 @@ void RenderFirstRunWizard(ATSimulator &sim, ATUIState &uiState,
 			ATTouchButtonStyle::Accent, ICON_MD_FOLDER_OPEN))
 		{
 			applyChosenDefaults();
+			ResetFileBrowserModes();
 			s_romFolderMode = true;
 			s_fileBrowserNeedsRefresh = true;
 			mobileState.currentScreen = ATMobileUIScreen::FileBrowser;
@@ -600,7 +601,7 @@ void RenderLoadGamePrompt(ATSimulator &sim, ATUIState &uiState,
 	if (ATTouchButton("Load Game", ImVec2(btnW, btnH),
 		ATTouchButtonStyle::Accent, ICON_MD_PLAY_ARROW))
 	{
-		s_romFolderMode = false;
+		ResetFileBrowserModes();
 		mobileState.currentScreen = ATMobileUIScreen::FileBrowser;
 		s_fileBrowserNeedsRefresh = true;
 	}

@@ -4,6 +4,8 @@
 #include "ui_media_url.h"
 #include "ui_main.h"
 #include "ui_main_internal.h"
+#include "ui_mode.h"
+#include "ui/mobile/mobile_popup_screen.h"
 #include "../../media/media_url.h"
 #include "../../media/http_client.h"
 #include <vd2/system/VDString.h>
@@ -76,6 +78,60 @@ void Start(const std::string& url, bool boot, uint32 profile = kATProfileId_Inva
 		s_error = error.what();
 	}
 }
+
+void CancelDownload() {
+	if (s_job)
+		s_job->progress.cancel.store(true, std::memory_order_relaxed);
+}
+
+void RenderProgress() {
+	const auto received = s_job->progress.received.load(std::memory_order_relaxed);
+	const auto total = s_job->progress.total.load(std::memory_order_relaxed);
+	if (total)
+		ImGui::ProgressBar((float)((double)received / total));
+	ImGui::Text("%.2f MiB received%s", (double)received / (1024 * 1024),
+		s_job->progress.cancel.load(std::memory_order_relaxed) ? " (cancelling...)" : "");
+}
+
+void RenderGaming() {
+	if (!BeginMobilePopupScreen("Open Image from URL##Mobile", "Open Image from URL", s_open))
+		return;
+	// Like the desktop title bar button, Back also cancels the download.
+	if (MobilePopupScreenBack()) {
+		s_open = false;
+		CancelDownload();
+	}
+	const ImVec2 button(-1, dp(48.0f));
+	BeginMobilePopupBody(1);
+	ImGui::TextWrapped("Paste a direct HTTP(S) image, ZIP or gzip URL.");
+	ImGui::BeginDisabled(s_job != nullptr || !ATHttp::Available());
+	ImGui::SetNextItemWidth(-1);
+	ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(dp(12.0f), dp(12.0f)));
+	ATTouchInputTextWithHintScrollAware("##image-url", "https://...", s_url, sizeof s_url);
+	ImGui::PopStyleVar();
+	if (ATTouchButton("Boot Image", button, ATTouchButtonStyle::Accent))
+		Start(s_url, true);
+	if (ATTouchButton("Open Image", button))
+		Start(s_url, false);
+	ImGui::EndDisabled();
+	if (s_job)
+		RenderProgress();
+	if (!s_error.empty())
+		ImGui::TextWrapped("%s", s_error.c_str());
+	if (!ATHttp::Available())
+		ImGui::TextWrapped("HTTP(S) downloads are unavailable in this build.");
+	ATTouchMutedText("Downloads are limited to 64 MiB and retained in the downloads cache.");
+	if (ATTouchButton("URL help", button, ATTouchButtonStyle::Subtle))
+		ATUIShowHelpTopic("sdl-remote-media.html", nullptr);
+	EndMobilePopupBody();
+	if (ATTouchButton(s_job ? "Cancel Download" : "Close", button)) {
+		if (s_job)
+			CancelDownload();
+		else
+			s_open = false;
+	}
+	ImGui::EndPopup();
+}
 } // namespace
 
 void ATUIShowMediaURLDialog() {
@@ -122,6 +178,10 @@ void ATUIPollMediaURLDownload() {
 }
 
 void ATUIRenderMediaURLDialog() {
+	if (ATUIIsGamingMode()) {
+		RenderGaming();
+		return;
+	}
 	if (!s_open)
 		return;
 	ATUIConstrainDialogSize();
@@ -145,19 +205,13 @@ void ATUIRenderMediaURLDialog() {
 		SameLineIfFits(s_job ? "Cancel Download" : "Close");
 		if (ImGui::Button(s_job ? "Cancel Download" : "Close")) {
 			if (s_job)
-				s_job->progress.cancel.store(true, std::memory_order_relaxed);
+				CancelDownload();
 			else
 				s_open = false;
 		}
 		ImGui::TextWrapped("Downloads are limited to 64 MiB and retained in the downloads cache.");
-		if (s_job) {
-			const auto received = s_job->progress.received.load(std::memory_order_relaxed);
-			const auto total = s_job->progress.total.load(std::memory_order_relaxed);
-			if (total)
-				ImGui::ProgressBar((float)((double)received / total));
-			ImGui::Text("%.2f MiB received%s", (double)received / (1024 * 1024),
-				s_job->progress.cancel.load(std::memory_order_relaxed) ? " (cancelling...)" : "");
-		}
+		if (s_job)
+			RenderProgress();
 		if (!ATHttp::Available())
 			ImGui::TextWrapped("HTTP(S) downloads are unavailable in this build.");
 		if (ImGui::Button("URL help"))
@@ -168,8 +222,8 @@ void ATUIRenderMediaURLDialog() {
 	ImGui::End();
 	// Closing via the titlebar never leaves an invisible download that can
 	// later replace the user's mounted image.
-	if (!s_open && s_job)
-		s_job->progress.cancel.store(true, std::memory_order_relaxed);
+	if (!s_open)
+		CancelDownload();
 }
 
 void ATUIShutdownMediaURLDownload() {

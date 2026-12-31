@@ -15,6 +15,7 @@
 #include <imgui.h>
 
 #include <cstdio>
+#include <cstring>
 
 #include <vd2/system/text.h>
 
@@ -32,6 +33,8 @@
 extern ATGameLibrary *GetGameLibrary();
 
 extern void GameBrowser_Invalidate();
+
+extern ATMobileUIState g_mobileState;
 
 namespace {
 
@@ -85,18 +88,8 @@ bool OptionPickerModal(const char *title, const char *const *items,
 {
 	bool changed = false;
 
-	ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(),
-		ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-	const ImGuiIO &io = ImGui::GetIO();
-	const float popupW = io.DisplaySize.x * 0.9f < dp(520.0f)
-		? io.DisplaySize.x * 0.9f : dp(520.0f);
-	const float popupH = io.DisplaySize.y * 0.8f < dp(560.0f)
-		? io.DisplaySize.y * 0.8f : dp(560.0f);
-	ImGui::SetNextWindowSize(ImVec2(popupW, popupH), ImGuiCond_Appearing);
-
-	if (ImGui::BeginPopupModal(title, nullptr,
-		ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse
-		| ImGuiWindowFlags_NoResize))
+	const VDStringA heading(title, strstr(title, "##"));
+	if (BeginMobileDialogScreen(g_mobileState, title, heading.c_str(), true))
 	{
 		ImGui::BeginChild("##optlist", ImVec2(0, -dp(56.0f)),
 			ImGuiChildFlags_NavFlattened);

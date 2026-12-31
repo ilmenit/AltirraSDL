@@ -17,6 +17,17 @@
   the last game from its second launch.
 - Gaming Mode: the PAUSED label and other in-game indicators no longer appear
   over menus.
+- Gaming Mode: First Time Setup selects firmware and game folders in the same
+  full-screen browser as the rest of Gaming Mode.
+- Gaming Mode: more windows are now full-screen and work with touch and
+  gamepads: the built-in file picker, cartridge mapper, compatibility warning,
+  opening images and adding games from a URL, Help, Debug Log, crash report and
+  metadata options. On computers, Gaming Mode uses the built-in file picker
+  instead of the system file window.
+- Gaming Mode: the Disk Drives, Game Library and About shortcuts open the Gaming
+  Mode screens instead of desktop windows.
+- The current configuration list in About and the setup wizard no longer draws
+  values over their labels on phones and other high-density screens.
 - Android: returning to a game first opened from a file or shortcut, after the
   system closed the app, no longer restarts it from the beginning.
 - Gaming Mode: updates have their own **Settings → App Updates** page with the

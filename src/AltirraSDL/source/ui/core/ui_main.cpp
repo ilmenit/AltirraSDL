@@ -77,6 +77,8 @@ extern void GameBrowser_OnBootedGame(const VDStringW &variantPath);
 #include "ui_main_internal.h"
 #include "ui_mobile.h"
 #include "ui/mobile/mobile_internal.h"
+#include "ui/mobile/mobile_gamepad.h"
+#include "ui/mobile/mobile_popup_screen.h"
 #include "ui_mode.h"
 #include "ui_debugger.h"
 #include "ui_textselection.h"
@@ -2636,6 +2638,80 @@ bool ATUIIsDialogVisible(const ATUIState& state) {
 		g_showFirmwareManager;
 }
 
+// Questions asked while a game loads own the whole Gaming Mode screen and
+// all input, as their desktop windows would otherwise sit under the touch
+// controls. Message sheets go first.
+bool ATUIIsGamingLoadScreenActive() {
+	extern ATUIState g_uiState;
+	return ATUIIsGamingMode() && !ATMobileUI_HasDialog()
+		&& (g_uiState.showCartridgeMapper || g_cartMapperPending
+			|| g_uiState.showCompatWarning || g_compatCheckPending);
+}
+
+// Pick up dialogs requested by deferred actions.
+static void OpenPendingLoadDialogs(ATSimulator &sim, ATUIState &state) {
+	if (g_cartMapperPending) {
+		state.showCartridgeMapper = true;
+		g_cartMapperPending = false;
+	}
+	if (g_compatCheckPending) {
+		g_compatCheckPending = false;
+		ATUICheckCompatibility(sim, state);
+	}
+}
+
+// Keep desktop windows that have a Gaming Mode screen out of Gaming Mode.
+static void RouteDesktopWindowsToGamingMode(ATSimulator &sim, ATUIState &state) {
+	extern ATMobileUIState g_mobileState;
+	static bool s_wasGaming = ATUIIsGamingMode();
+	const bool gaming = ATUIIsGamingMode();
+	const bool entered = gaming && !s_wasGaming;
+	s_wasGaming = gaming;
+	if (!gaming)
+		return;
+
+	if (entered) {
+		// Windows left open in Desktop Mode. Only those that apply changes
+		// immediately are closed; editors with unsaved input stay.
+		state.showSystemConfig = false;
+		state.showDiskManager = false;
+		state.showGameLibrary = false;
+		state.showCassetteControl = false;
+		state.showAboutDialog = false;
+		state.showAdjustColors = false;
+		state.showDisplaySettings = false;
+		state.showAudioOptions = false;
+		state.showGlobalSearch = false;
+		state.showCommandLineHelp = false;
+		state.showChangeLog = false;
+		state.showHelpContents = false;
+		state.showScreenEffects = false;
+		state.showCalibrate = false;
+		state.showCustomizeHud = false;
+		return;
+	}
+
+	// Keyboard shortcuts and action search open the Gaming Mode screen.
+	ATMobileUIScreen screen = ATMobileUIScreen::None;
+	if (state.showDiskManager)
+		screen = ATMobileUIScreen::DiskManager;
+	else if (state.showGameLibrary)
+		screen = ATMobileUIScreen::GameBrowser;
+	else if (state.showAboutDialog) {
+		screen = ATMobileUIScreen::About;
+		s_aboutReturnScreen = ATMobileUIScreen::HamburgerMenu;
+	}
+	if (screen == ATMobileUIScreen::None)
+		return;
+	state.showDiskManager = false;
+	state.showGameLibrary = false;
+	state.showAboutDialog = false;
+	// Enter through the menu, which pauses the game and restores its state.
+	if (g_mobileState.currentScreen == ATMobileUIScreen::None)
+		ATMobileUI_OpenMenu(sim, g_mobileState);
+	g_mobileState.currentScreen = screen;
+}
+
 static void RenderDesktopQuickBar(const ATUIState& state) {
 	static bool s_viewPopupOpen = false;
 
@@ -2860,8 +2936,11 @@ void ATUIRenderFrame(ATSimulator &sim, VDVideoDisplaySDL3 &display,
 	const bool gamingUpdate = ATUIIsGamingMode() && ATNightlyOwnsInput();
 	const bool gamingConfirm = ATUIIsGamingMode() && ATUIIsConfirmDialogActive();
 	const bool programError = ATUIIsEmuErrorDialogOpen();
+	RouteDesktopWindowsToGamingMode(sim, state);
+	const bool gamingLoadScreen = ATUIIsGamingLoadScreenActive();
 	ATImGuiSDL3NewFrame(programError || (ATUIIsGamingMode()
-		&& (gamingUpdate || gamingConfirm || ATMobileUI_HasDialog()
+		&& (gamingUpdate || gamingConfirm || gamingLoadScreen || ATMobileUI_HasDialog()
+			|| ATMobileUI_DialogScreenOwnsInput()
 			|| GameBrowser_IsVariantPickerOpen() || ATDisplayRecovery::Active()
 			|| ATDisplayAdvisor::Active()
 			|| g_mobileState.currentScreen != ATMobileUIScreen::None)));
@@ -2901,7 +2980,20 @@ void ATUIRenderFrame(ATSimulator &sim, VDVideoDisplaySDL3 &display,
 	}
 
 	if (programError && ATUIIsGamingMode()) {
+		SuspendMobilePopupScreens();
 		ATUIRenderEmuErrorDialog(sim);
+		submitUI();
+		return;
+	}
+
+	if (gamingLoadScreen) {
+		SuspendMobilePopupScreens();
+		ATMobileGamepad_SetUIOwning(true);
+		OpenPendingLoadDialogs(sim, state);
+		if (state.showCartridgeMapper)
+			ATUIRenderCartridgeMapper(state);
+		else
+			ATUIRenderCompatWarning(sim, state);
 		submitUI();
 		return;
 	}
@@ -3016,22 +3108,12 @@ void ATUIRenderFrame(ATSimulator &sim, VDVideoDisplaySDL3 &display,
 	}
 #endif
 
-	// Pick up pending cartridge mapper dialog from deferred actions
-	if (g_cartMapperPending) {
-		state.showCartridgeMapper = true;
-		g_cartMapperPending = false;
-	}
+	OpenPendingLoadDialogs(sim, state);
 
 	if (g_tapeEditorRequest.pending) {
 		state.showTapeEditor = true;
 		// Location is consumed by the tape editor on next render
 		g_tapeEditorRequest.pending = false;
-	}
-
-	// Pick up pending compatibility check from boot
-	if (g_compatCheckPending) {
-		g_compatCheckPending = false;
-		ATUICheckCompatibility(sim, state);
 	}
 
 	if (state.showSystemConfig)      ATUIRenderSystemConfig(sim, state);
@@ -3043,7 +3125,8 @@ void ATUIRenderFrame(ATSimulator &sim, VDVideoDisplaySDL3 &display,
 	if (state.showCassetteControl)   ATUIRenderCassetteControl(sim, state, window);
 	if (state.showAdjustColors)      ATUIRenderAdjustColors(sim, state);
 	if (state.showDisplaySettings)   ATUIRenderDisplaySettings(sim, state);
-	if (state.showCartridgeMapper)   ATUIRenderCartridgeMapper(state);
+	// Gaming Mode shows these two on their own screen above.
+	if (state.showCartridgeMapper && !ATUIIsGamingMode()) ATUIRenderCartridgeMapper(state);
 	if (state.showAudioOptions)      ATUIRenderAudioOptionsDialog(state);
 	if (state.showInputMappings)     ATUIRenderInputMappings(sim, state);
 	if (state.showInputSetup)        ATUIRenderInputSetup(sim, state);
@@ -3056,7 +3139,8 @@ void ATUIRenderFrame(ATSimulator &sim, VDVideoDisplaySDL3 &display,
 	if (state.showProfiles)          ATUIRenderProfiles(sim, state);
 	if (state.showCommandLineHelp)   ATUIRenderCommandLineHelpDialog(state);
 	if (state.showChangeLog)         ATUIRenderChangeLogDialog(state);
-	if (state.showCompatWarning)     ATUIRenderCompatWarning(sim, state);
+	if (state.showCompatWarning && !ATUIIsGamingMode())
+		ATUIRenderCompatWarning(sim, state);
 	if (ATUIHelpHasPendingTopic()) state.showHelpContents = true;
 	if (state.showHelpContents) ATUIRenderHelpContents(state);
 	ATDisplayRecovery::RenderUI(ATUIIsGamingMode());

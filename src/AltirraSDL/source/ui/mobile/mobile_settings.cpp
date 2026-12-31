@@ -187,7 +187,7 @@ void RenderSettings(ATSimulator &sim, ATUIState &uiState,
 		// The Metadata page's option pickers own Back while they are up.
 		// Scoped to that page as well as the flag, so a stale flag can
 		// never disable Back on an unrelated settings page.
-		if (!s_confirmActive && !s_infoModalOpen
+		if (!MobileDialogOwnsInput()
 			&& !(s_settingsPage == ATMobileSettingsPage::Metadata
 				&& ATMobileMetadataPickerOpen()))
 		{

@@ -64,6 +64,11 @@ extern int s_romScanResult;
 extern bool s_folderPickerMode;
 extern std::function<void(const VDStringW &)> s_folderPickerCallback;
 extern ATMobileUIScreen s_folderPickerReturnScreen;
+extern const char *s_folderPickerTitle;	// nullptr for the default title
+
+// Leave every special browser mode, so the next user starts with a plain
+// file browser.
+void ResetFileBrowserModes();
 
 // Archive-file-picker mode: when set, the file browser lets the user
 // navigate directories and tap a single archive file (.zip/.atz/.gz/.arc)

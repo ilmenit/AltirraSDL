@@ -47,6 +47,7 @@
 #include <at/ataudio/audiooutput.h>
 
 #include "mobile_internal.h"
+#include "app/ui_file_dialog_sdl3.h"
 #include "mobile_gamepad.h"
 #include "ui_virtual_keyboard.h"
 #include "../app/disk_state.h"
@@ -376,6 +377,7 @@ int s_romScanResult = -1;  // -1 = no scan yet, 0+ = number of ROMs found
 bool s_folderPickerMode = false;
 std::function<void(const VDStringW &)> s_folderPickerCallback;
 ATMobileUIScreen s_folderPickerReturnScreen = ATMobileUIScreen::Settings;
+const char *s_folderPickerTitle = nullptr;
 
 // Archive-file-picker mode — used by Game Library settings to select a
 // single archive file (ZIP/ATZ/GZ/ARC) as a game source.  Tapping a ZIP
@@ -394,6 +396,19 @@ VDStringW s_zipInternalDir;
 // mounts it into the specified drive index instead of booting.
 // -1 means normal Load Game mode.
 int s_diskMountTargetDrive = -1;
+
+void ResetFileBrowserModes() {
+	if (s_romFolderMode || s_folderPickerMode || s_archiveFilePickerMode)
+		s_fileBrowserNeedsRefresh = true;	// the modes filter the listing
+	s_romFolderMode = false;
+	s_folderPickerMode = false;
+	s_folderPickerCallback = nullptr;
+	s_folderPickerTitle = nullptr;
+	s_archiveFilePickerMode = false;
+	s_archiveFilePickerCallback = nullptr;
+	s_diskMountTargetDrive = -1;
+}
+
 bool s_mobileShowAllDrives = false;
 bool s_showAllFiles = false;
 
@@ -432,6 +447,7 @@ bool ATMobileUI_HasDialog() {
 
 bool MobileDialogOwnsInput() {
 	return ATMobileUI_HasDialog() || ATUIIsConfirmDialogActive()
+		|| g_uiState.showHelpContents
 		|| ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
 }
 
@@ -1059,11 +1075,17 @@ void ATMobileUI_Render(ATSimulator &sim, ATUIState &uiState,
 	if (ConsumeMenuTap() && mobileState.currentScreen == ATMobileUIScreen::None)
 		ATMobileUI_OpenMenu(sim, mobileState);
 
+	// Something other than the browser's own buttons can leave it, such as
+	// opening the library or a shortcut. Its mode must not outlive it.
+	if (mobileState.currentScreen != ATMobileUIScreen::FileBrowser)
+		ResetFileBrowserModes();
+
 	// Tell the joystick layer whether the gamepad belongs to the UI
 	// this frame.  Also factors in the modal sheet so dialogs that
 	// pop up over the emulator (e.g. confirm/error) capture the gamepad.
 	bool uiOwns = (mobileState.currentScreen != ATMobileUIScreen::None)
 		|| s_infoModalOpen || s_confirmActive || GameBrowser_IsVariantPickerOpen()
+		|| ATUIIsFileDialogPaused() || ATMobileUI_DialogScreenOwnsInput()
 		|| ATUIIsEmuErrorDialogOpen() || ATDisplayRecovery::Active() || ATDisplayAdvisor::Active();
 #ifdef ALTIRRA_NETPLAY_ENABLED
 	if (ATNetplayUI_IsActive()) uiOwns = true;
@@ -1358,7 +1380,7 @@ bool ATMobileUI_HandleEvent(const SDL_Event &ev, ATMobileUIState &mobileState) {
 }
 
 void ATMobileUI_OpenFileBrowser(ATMobileUIState &mobileState) {
-	s_romFolderMode = false;
+	ResetFileBrowserModes();
 	mobileState.currentScreen = ATMobileUIScreen::FileBrowser;
 	s_fileBrowserNeedsRefresh = true;
 #ifdef __ANDROID__

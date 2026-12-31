@@ -1792,7 +1792,8 @@ void RenderAddOffer() {
 	                ImVec2(Dp(1100), Dp(800))))
 		return;
 
-	if (ScreenHeader("Add Game to Host")) {
+	// The file picker above this sheet handles Back itself.
+	if (ScreenHeader("Add Game to Host") && !ATUIIsFileDialogPaused()) {
 		Back();
 	}
 

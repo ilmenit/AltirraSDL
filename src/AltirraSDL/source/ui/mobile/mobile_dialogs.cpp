@@ -5,12 +5,14 @@
 
 #include <stdafx.h>
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <SDL3/SDL.h>
 
 #include "ui_mobile.h"
 #include "mobile_internal.h"
 #include "touch_widgets.h"
 #include "ui_confirm_dialog.h"
+#include "ui_mode.h"
 #include <algorithm>
 #include <utility>
 
@@ -52,7 +54,9 @@ bool BeginMobileDialogScreen(const ATMobileUIState &state, const char *id,
 	ImGui::PopStyleVar(5);
 	ImGui::PopStyleColor(2);
 	if (visible) {
-		if (!ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows))
+		// Taking focus would close a popup that this screen opened.
+		if ((popup || !ImGui::GetTopMostPopupModal())
+			&& !ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows))
 			ImGui::SetWindowFocus();
 		s_dialogFrame = ImGui::GetFrameCount();
 		if (title) {
@@ -78,6 +82,11 @@ void ATMobileUI_RenderStartupStatus(const ATMobileUIState &state, const char *te
 
 bool MobileDialogRenderedThisFrame() {
 	return s_dialogFrame == ImGui::GetFrameCount();
+}
+
+bool ATMobileUI_DialogScreenOwnsInput() {
+	return ATUIIsGamingMode() && s_dialogFrame >= 0
+		&& s_dialogFrame + 1 >= ImGui::GetFrameCount();
 }
 
 bool MobileDialogBackPressed() {
