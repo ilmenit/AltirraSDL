@@ -55,6 +55,14 @@ public:
 	// Upload emulator frame pixels (XRGB8888) to the GPU texture.
 	virtual void UploadFrame(const void *pixels, int width, int height, int pitch) = 0;
 
+	// Reattach to the native window if the OS replaced it. Call before any
+	// swapchain operation; do not render while this returns false.
+	virtual bool PrepareWindowSurface() { return true; }
+
+	// Detach from the native window when the app enters the background.
+	// PrepareWindowSurface() attaches again. Do not render in between.
+	virtual void ReleaseWindowSurface() {}
+
 	// Clear the backbuffer to black, prepare for a new frame.
 	virtual void BeginFrame() = 0;
 

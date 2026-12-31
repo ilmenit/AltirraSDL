@@ -98,9 +98,13 @@
              the GL surface, lifecycle, and native library loading.
              Our AltirraActivity extends it for any Android-specific
              customization (permissions, file picker intents). -->
+        <!-- SDL cannot survive an activity restart: any configuration change
+             not listed here closes the app and the running game. This is
+             SDL's own list plus density (Display size, foldables),
+             colorMode (HDR displays) and touchscreen (docking). -->
         <activity
             android:name="org.altirra.app.AltirraActivity"
-            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|uiMode|locale|layoutDirection"
+            android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation|density|colorMode|touchscreen"
             android:screenOrientation="fullSensor"
             android:exported="true"
             android:launchMode="singleTask" />

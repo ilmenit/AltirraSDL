@@ -98,6 +98,10 @@ DisplayBackendSDLGPU::DisplayBackendSDLGPU(SDL_Window *window,
 	, mpShader(shader)
 	, mpRenderState(state)
 {
+#ifdef __ANDROID__
+	mpNativeWindow = SDL_GetPointerProperty(SDL_GetWindowProperties(window),
+		SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr);
+#endif
 }
 
 DisplayBackendSDLGPU *DisplayBackendSDLGPU::Create(SDL_Window *window,
@@ -263,6 +267,86 @@ void DisplayBackendSDLGPU::UploadFrame(const void *pixels, int width, int height
 		mTexH = 0;
 	}
 }
+
+bool DisplayBackendSDLGPU::PrepareWindowSurface() {
+#ifdef __ANDROID__
+	// Android replaces the native window when the app returns from the
+	// background. SDL recreates its VkSurface only after image acquisition
+	// reports SURFACE_LOST. If the size also changed (the device was rotated
+	// in another app), SDL 3.4 first tries to resize the swapchain on the dead
+	// surface, fails before acquisition, and repeats that on every frame.
+	// SDL_RenderPresent() still reports success, so the screen stays black.
+	//
+	// Compare windows instead of lifecycle events: SDL merges a pause and
+	// resume that are queued together. The old VkSurface holds a reference to
+	// its window, so the replacement cannot have the same address.
+	void *const nativeWindow = SDL_GetPointerProperty(
+		SDL_GetWindowProperties(mpWindow),
+		SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr);
+	if (!nativeWindow)
+		return false;
+	if (nativeWindow == mpNativeWindow)
+		return true;
+
+	mpNativeWindow = nullptr;
+	if (!ReclaimWindow()) {
+		if (!mbReclaimErrorLogged)
+			LOG_ERROR("SDL_GPU", "Cannot attach to the new window surface: %s",
+				SDL_GetError());
+		mbReclaimErrorLogged = true;
+		return false;
+	}
+	mpNativeWindow = nativeWindow;
+	mbReclaimErrorLogged = false;
+	LOG_INFO("SDL_GPU", "Attached to the new window surface");
+#endif
+	return true;
+}
+
+void DisplayBackendSDLGPU::ReleaseWindowSurface() {
+#ifdef __ANDROID__
+	// Release now rather than on return: Android sends resizes from its UI
+	// thread as the app comes back, and SDL's resize callback must not run
+	// while the release frees the data that it uses.
+	SDL_ReleaseWindowFromGPUDevice(mpDevice, mpWindow);
+	mpNativeWindow = nullptr;
+#endif
+}
+
+#ifdef __ANDROID__
+bool DisplayBackendSDLGPU::ReclaimWindow() {
+	// Normally a no-op: the window was released on entering the background,
+	// or an earlier attempt left it unclaimed.
+	SDL_ReleaseWindowFromGPUDevice(mpDevice, mpWindow);
+	if (!SDL_ClaimWindowForGPUDevice(mpDevice, mpWindow))
+		return false;
+	// SDL can report success without a claim while the surface size is zero.
+	if (SDL_GetGPUSwapchainTextureFormat(mpDevice, mpWindow)
+		== SDL_GPU_TEXTUREFORMAT_INVALID)
+		return false;
+
+	// A claim starts with SDR and VSync, but the renderer caches the values it
+	// set earlier. Restore them using the same choices as SDL_render_gpu.
+	int vsync = 0;
+	SDL_GetRenderVSync(mpRenderer, &vsync);
+	SDL_GPUPresentMode mode = SDL_GPU_PRESENTMODE_VSYNC;
+	if (!vsync) {
+		if (SDL_WindowSupportsGPUPresentMode(mpDevice, mpWindow,
+			SDL_GPU_PRESENTMODE_MAILBOX))
+			mode = SDL_GPU_PRESENTMODE_MAILBOX;
+		else if (SDL_WindowSupportsGPUPresentMode(mpDevice, mpWindow,
+			SDL_GPU_PRESENTMODE_IMMEDIATE))
+			mode = SDL_GPU_PRESENTMODE_IMMEDIATE;
+	}
+	const auto composition = SupportsHDR()
+		? SDL_GPU_SWAPCHAINCOMPOSITION_HDR_EXTENDED_LINEAR
+		: SDL_GPU_SWAPCHAINCOMPOSITION_SDR;
+	if (mode == SDL_GPU_PRESENTMODE_VSYNC
+		&& composition == SDL_GPU_SWAPCHAINCOMPOSITION_SDR)
+		return true;
+	return SDL_SetGPUSwapchainParameters(mpDevice, mpWindow, composition, mode);
+}
+#endif
 
 void DisplayBackendSDLGPU::BeginFrame() {
 	SDL_SetRenderTarget(mpRenderer, nullptr);

@@ -18,6 +18,8 @@ public:
 	DisplayBackendType GetType() const override { return DisplayBackendType::SDLGPU; }
 
 	void UploadFrame(const void *pixels, int width, int height, int pitch) override;
+	bool PrepareWindowSurface() override;
+	void ReleaseWindowSurface() override;
 	void BeginFrame() override;
 	void RenderFrame(float dstX, float dstY, float dstW, float dstH,
 		int srcW, int srcH) override;
@@ -105,6 +107,13 @@ private:
 		int srcW);
 	bool ApplyScreenMask(SDL_Texture *target);
 	void DestroyIntermediateTargets();
+
+#ifdef __ANDROID__
+	bool ReclaimWindow();
+	// ANativeWindow behind the current VkSurface; null while detached.
+	void *mpNativeWindow = nullptr;
+	bool mbReclaimErrorLogged = false;
+#endif
 
 	SDL_Window *mpWindow = nullptr;
 	SDL_Renderer *mpRenderer = nullptr;

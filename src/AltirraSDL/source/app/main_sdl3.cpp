@@ -1250,6 +1250,8 @@ static void HandleEvents() {
 			SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
 				"Altirra: DID_ENTER_BACKGROUND — suspending render/sim");
 			g_appSuspended = true;
+			if (g_pBackend)
+				g_pBackend->ReleaseWindowSurface();
 #ifdef __ANDROID__
 			if (IATAudioOutput *ao = g_sim.GetAudioOutput())
 				ao->SetMute(true);
@@ -1592,7 +1594,8 @@ static void RenderAndPresent(PresentTiming *timing = nullptr) {
 	// Must also be defensive if the window was never created (very early
 	// error paths).
 	if (g_appSuspended || !g_pWindow || !g_pBackend
-		|| ATDisplayRecovery::ContextLost())
+		|| ATDisplayRecovery::ContextLost()
+		|| !g_pBackend->PrepareWindowSurface())
 		return;
 	ATDisplayAdvisor::Update();
 	ATMacLeakDebugOnRender();
@@ -3421,6 +3424,14 @@ int main(int argc, char *argv[]) {
 		}
 
 #ifndef __EMSCRIPTEN__
+		// Android can replace the window surface while the app is in the
+		// background. Reattach before the queue limit or VSync recreates the
+		// swapchain, and do not run without a surface to present to.
+		if (!g_pBackend->PrepareWindowSurface()) {
+			SDL_Delay(16);
+			return;
+		}
+
 		// Update even when paused, before starting the next render pass.
 		if (g_pBackend->GetFramesInFlight() && !ATDisplayRecovery::ContextLost()
 			&& !ATTimingOnline())
