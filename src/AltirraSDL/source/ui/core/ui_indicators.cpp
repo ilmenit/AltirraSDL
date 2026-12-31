@@ -17,6 +17,10 @@
 #include "uirender.h"
 #include "uikeyboard.h"
 #include "ui_main.h"
+#include "ui_mode.h"
+#include "ui/mobile/ui_mobile.h"
+
+extern ATMobileUIState g_mobileState;
 
 // =========================================================================
 // ATUIRendererImGui — real implementation with HUD overlay rendering
@@ -214,6 +218,13 @@ private:
 void ATUIRendererImGui::RenderOverlay() {
 	ImDrawList *dl = ImGui::GetForegroundDrawList();
 	if (!dl) return;
+
+	// The foreground list draws above every window. Do not put in-game
+	// indicators over the Game Library, Settings and other Gaming Mode menus.
+	if (ATUIIsGamingMode() && g_mobileState.currentScreen != ATMobileUIScreen::None) {
+		mPulseFlags = 0;
+		return;
+	}
 
 	const ATHudSettings& hud = ATUIGetHudSettings();
 	const ImVec2 vp = ImGui::GetMainViewport()->Size;

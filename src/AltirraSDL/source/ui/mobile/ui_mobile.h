@@ -68,6 +68,9 @@ struct ATMobileUIState {
 	GameLaunch gameLaunch = GameLaunch::Ask;
 	bool saveStateOnExit = false;
 	bool autoRestoreOnStart = false;
+	// This start restores an activity that Android closed in the background.
+	// Not a preference: reopen the game whatever autoRestoreOnStart says.
+	bool recoverSession = false;
 
 	// --- Visual effects (CRT look) ---
 	// Scanlines work in SDL_GPU, OpenGL, and SDL_Renderer. Bloom and
@@ -187,7 +190,8 @@ void ATMobileUI_InvalidateFileBrowser();
 // RestoreSuspendState: at startup, loads the last recorded checkpoint
 //   and restores the emulator and explicit pause state. Returns true
 //   if a state was restored.  The file is kept so a subsequent
-//   crash can still recover.
+//   crash can still recover.  A game whose automatic restore crashed is
+//   not opened automatically on the next start.
 bool ATMobileUI_SaveSuspendState(class ATSimulator &sim,
 	const ATMobileUIState &mobileState, std::string *error = nullptr);
 // Save the outgoing game without changing which game is selected at startup.
@@ -198,6 +202,13 @@ bool ATMobileUI_RestoreSuspendState(class ATSimulator &sim,
 void ATMobileUI_PrepareStartupCheckpoint(const ATMobileUIState &mobileState, bool force);
 void ATMobileUI_DiscardStartupPreparation(bool wait);
 bool ATMobileUI_ClearSuspendState();
+// Accept an automatic restore after it has run for a few seconds, or now.
+void ATMobileUI_SettleStartupRestore(bool now);
+// Record whether a game is open when the app enters the background, so that
+// recovery does not open an older game over the library.
+void ATMobileUI_NoteBackgroundSession(const ATMobileUIState &mobileState);
+bool ATMobileUI_WasPlayingInBackground();
+bool ATMobileUI_UpdateWasInstalled();
 bool ATMobileUI_PrepareUpdateRecovery(class ATSimulator &sim,
 	const ATMobileUIState &mobileState);
 VDStringW ATMobileUI_GetSuspendStatePath();

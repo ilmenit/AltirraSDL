@@ -99,8 +99,9 @@ static void LoadMobileConfig(ATMobileUIState &mobileState) {
 	mobileState.gameLaunch = static_cast<ATMobileUIState::GameLaunch>(
 		key.getEnumInt("GameLaunch", 3, 0));
 	mobileState.saveStateOnExit     = key.getBool("SaveStateOnExit", false);
-	mobileState.autoRestoreOnStart  = key.getBool("AutoRestoreOnStart",
-		key.getBool("FirstRunComplete", false));
+	// Do not infer this from FirstRunComplete: first run sets that without
+	// saving a choice, so new installs would auto-load from the second start.
+	mobileState.autoRestoreOnStart  = key.getBool("AutoRestoreOnStart", false);
 	mobileState.fxScanlines         = key.getBool("FxScanlines", false);
 	mobileState.fxBloom             = key.getBool("FxBloom", false);
 	mobileState.fxDistortion        = key.getBool("FxDistortion", false);

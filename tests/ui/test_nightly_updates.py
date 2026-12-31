@@ -249,33 +249,71 @@ def test_gaming_download_and_install_stay_full_screen(start):
         assert not emu.find_item("##GameBrowser", "Boot Game")
 
 
-@pytest.mark.parametrize("dismiss_with_gamepad", [False, True])
-def test_gaming_manual_check_returns_to_settings(start, dismiss_with_gamepad):
+SETTINGS = "##MobileSettings"
+
+
+def open_app_updates(emu):
+    emu.send("mobile_screen settings")
+    wait_for_item(emu, "##cat", window=SETTINGS)
+    emu.wait_frames(3)
+    # Category cards draw their titles over unlabelled selectables.
+    # App Updates is followed by Advanced and About.
+    card = [item for item in emu.list_items(SETTINGS) if item["label"] == "##cat"][-3]
+    emu.send(f"click_at {card['x'] + card['w'] / 2} {card['y'] + card['h'] / 2}")
+    return wait_for_item(emu, "Check for updates now###checkUpdates", window=SETTINGS)
+
+
+def test_gaming_manual_check_reports_on_the_settings_page(start):
     launch, _ = start
-    with launch("gaming", COMMIT, epoch=1) as emu:
+    with launch("gaming", COMMIT, epoch=1, delay=500) as emu:
         emu.send("set_window_size 800 1600")
         wait_for_item(emu, "Boot Game", window="##GameBrowser")
-        if dismiss_with_gamepad:
-            emu.send("physical_focus gained")
-            controller = emu.send("virtual_controller attach gamepad")["index"]
-        emu.send("mobile_screen settings")
-        settings = "##MobileSettings"
-        wait_for_item(emu, "Nightly Updates", window=settings)
-        emu.click(settings, "Nightly Updates")
-        done = wait_for_item(emu, "Done", window=GAMING_UPDATE)
-        assert_gaming_update_surface(emu, 800, 1600)
-        assert not emu.find_item(settings, "Nightly Updates")
-        if dismiss_with_gamepad:
-            emu.wait_frames(3)
-            assert emu.query_state()["state"]["mobile"]["navFocusId"] == done["id"]
-            press_gamepad(emu, controller, 0)
-            emu.send(f"virtual_controller detach {controller}")
-        else:
-            emu.send("physical_key down AC Back")
-            emu.wait_frames(3)
-            emu.send("physical_key up AC Back")
-        wait_for_item(emu, "Nightly Updates", window=settings)
+        check = open_app_updates(emu)
+        emu.click(SETTINGS, check["label"])
+        checking = wait_for_item(emu, "Checking...###checkUpdates", window=SETTINGS)
+        assert checking["id"] == check["id"]  # Controller focus stays put.
+        wait_for_item(emu, check["label"], window=SETTINGS)
+        assert not emu.find_item(SETTINGS, "View update###viewUpdate")
         assert not emu.find_item(GAMING_UPDATE, "Done")
+        emu.send("physical_key down AC Back")
+        emu.wait_frames(3)
+        emu.send("physical_key up AC Back")
+        wait_for_item(emu, "##cat", window=SETTINGS)
+
+
+def test_gaming_manual_check_finds_a_skipped_update_when_disabled(start):
+    launch, config = start
+    with config.open("a") as settings:
+        settings.write('[User\\AltirraSDL\\Nightly Updates]\n"Preference" = 2\n'
+                       f'"Skipped commit" = "{COMMIT}"\n')
+    with launch("gaming", COMMIT) as emu:
+        emu.send("set_window_size 800 1600")
+        wait_for_item(emu, "Boot Game", window="##GameBrowser")
+        assert not emu.find_item(GAMING_UPDATE, "Later")
+        check = open_app_updates(emu)
+        emu.click(SETTINGS, check["label"])
+        wait_for_item(emu, "View update###viewUpdate", window=SETTINGS)
+        assert not emu.find_item(GAMING_UPDATE, "Later")
+        emu.click(SETTINGS, "View update###viewUpdate")
+        wait_for_item(emu, "Skip this version", window=GAMING_UPDATE)
+        assert_gaming_update_surface(emu, 800, 1600)
+        emu.click(GAMING_UPDATE, "Later")
+        wait_for_item(emu, "View update###viewUpdate", window=SETTINGS)
+    assert '"Preference" = 2' in config.read_text()
+
+
+def test_gaming_manual_check_shows_errors_on_the_settings_page(start):
+    launch, config = start
+    with config.open("a") as settings:
+        settings.write('[User\\AltirraSDL\\Nightly Updates]\n"Preference" = 2\n')
+    with launch("gaming", COMMIT, malformed=True) as emu:
+        emu.send("set_window_size 800 1600")
+        wait_for_item(emu, "Boot Game", window="##GameBrowser")
+        check = open_app_updates(emu)
+        emu.click(SETTINGS, check["label"])
+        wait_for_item(emu, "Open Nightly downloads", window=SETTINGS)
+        assert emu.find_item(SETTINGS, check["label"])
+        assert not emu.find_item(GAMING_UPDATE, "Close")
 
 
 def test_gaming_update_with_controller(start):

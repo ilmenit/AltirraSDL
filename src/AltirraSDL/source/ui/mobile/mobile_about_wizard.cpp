@@ -47,6 +47,8 @@ extern VDStringA ATGetConfigDir();
 extern void ATRegistryFlushToDisk();
 extern IDisplayBackend *ATUIGetDisplayBackend();
 
+ATMobileUIScreen s_aboutReturnScreen = ATMobileUIScreen::HamburgerMenu;
+
 void RenderMobileAbout(ATSimulator &sim, ATUIState &uiState,
 	ATMobileUIState &mobileState, SDL_Window *window)
 {
@@ -74,7 +76,7 @@ void RenderMobileAbout(ATSimulator &sim, ATUIState &uiState,
 		| ImGuiWindowFlags_NoBackground;
 
 	if (ImGui::Begin("##MobileAbout", nullptr, flags)) {
-		// ESC / B-button / Backspace: returns to the hamburger menu.
+		// ESC / B-button / Backspace: returns to the menu or Settings.
 		// The destructive "Reset Altirra (delete all data)" button
 		// that used to live here moved to Configure System >
 		// Settings to match Windows Altirra's settings-management
@@ -87,7 +89,7 @@ void RenderMobileAbout(ATSimulator &sim, ATUIState &uiState,
 					|| ImGui::IsKeyPressed(ImGuiKey_Backspace, false);
 			}
 			if (back)
-				mobileState.currentScreen = ATMobileUIScreen::HamburgerMenu;
+				mobileState.currentScreen = s_aboutReturnScreen;
 		}
 
 		float w = ImGui::GetContentRegionAvail().x;
@@ -230,7 +232,7 @@ void RenderMobileAbout(ATSimulator &sim, ATUIState &uiState,
 		if (ATTouchButton("Close", ImVec2(-1, closeH),
 			ATTouchButtonStyle::Accent, ICON_MD_CHECK))
 		{
-			mobileState.currentScreen = ATMobileUIScreen::HamburgerMenu;
+			mobileState.currentScreen = s_aboutReturnScreen;
 		}
 
 	}

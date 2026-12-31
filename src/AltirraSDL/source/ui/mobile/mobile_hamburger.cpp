@@ -359,6 +359,7 @@ void RenderHamburgerMenu(ATSimulator &sim, ATUIState &uiState,
 		// About — mobile-friendly full-screen panel
 		if (ATTouchButton("About", btnSize,
 				ATTouchButtonStyle::Neutral, ICON_MD_INFO)) {
+			s_aboutReturnScreen = ATMobileUIScreen::HamburgerMenu;
 			mobileState.currentScreen = ATMobileUIScreen::About;
 		}
 		ImGui::Spacing();

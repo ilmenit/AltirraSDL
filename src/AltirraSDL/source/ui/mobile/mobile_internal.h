@@ -150,10 +150,15 @@ enum class ATMobileSettingsPage {
 	GameLibrary,
 	Metadata,
 	OnlinePlay,
+	AppUpdates,
 	Advanced,    // Settings storage + Reset Altirra (destructive)
 };
 extern ATMobileSettingsPage s_settingsPage;
 extern ATMobileUIScreen s_settingsReturnScreen;
+
+// About opens from the menu and from Settings. Return to whichever it was.
+extern ATMobileUIScreen s_aboutReturnScreen;
+
 // Set by the Online Play hub when the user taps the Preferences
 // shortcut, so that pressing Back on the Settings home page not only
 // restores `s_settingsReturnScreen` but also reopens the Online Play

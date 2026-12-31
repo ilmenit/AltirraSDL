@@ -1244,6 +1244,8 @@ static void HandleEvents() {
 			// process without ever returning to the clean-exit path.
 			ATPersistAllForSuspend();
 #endif
+			ATMobileUI_NoteBackgroundSession(g_mobileState);
+			ATMobileUI_SettleStartupRestore(true);
 			break;
 
 		case SDL_EVENT_DID_ENTER_BACKGROUND:
@@ -1298,6 +1300,7 @@ static void HandleEvents() {
 #ifdef __ANDROID__
 			if (g_mobileState.autoSaveOnSuspend && !g_uiState.exitConfirmed)
 				ATMobileUI_SaveSuspendState(g_sim, g_mobileState);
+			ATMobileUI_NoteBackgroundSession(g_mobileState);
 #endif
 			ATPersistAllForSuspend();
 			g_running = false;
@@ -3009,10 +3012,19 @@ int main(int argc, char *argv[]) {
 #ifdef __ANDROID__
 	const bool androidLaunchMedia = ATAndroid_TakeMediaIntent();
 	const bool androidLaunchShortcut = ATAndroid_HasGameShortcut();
+	const bool resumeAfterUpdate = nightlyRestart || ATMobileUI_UpdateWasInstalled();
+	const bool activityRestored = ATAndroid_WasActivityRestored();
 #else
 	constexpr bool androidLaunchMedia = false;
 	constexpr bool androidLaunchShortcut = false;
+	const bool resumeAfterUpdate = nightlyRestart;
+	// Only Android closes a background app that the user expects to find
+	// as they left it. UI tests can simulate that.
+	const bool activityRestored = g_testModeEnabled
+		&& SDL_getenv("ALTIRRA_TEST_ACTIVITY_RESTORED") != nullptr;
 #endif
+	g_mobileState.recoverSession = activityRestored
+		&& ATMobileUI_WasPlayingInBackground();
 	const bool explicitLaunch = cmdLineHadBootImage || androidLaunchMedia || androidLaunchShortcut;
 #ifdef __EMSCRIPTEN__
 	constexpr bool gateNightlyStartup = false;
@@ -3099,7 +3111,7 @@ int main(int argc, char *argv[]) {
 		ATMobileUI_ApplyPerformancePreset(g_mobileState);
 	}
 
-	const auto finishStartup = [explicitLaunch, nightlyRestart, gateNightlyStartup] {
+	const auto finishStartup = [explicitLaunch, resumeAfterUpdate, gateNightlyStartup] {
 		bool launchRequested = explicitLaunch;
 #ifdef __ANDROID__
 		launchRequested |= ATAndroid_HasGameShortcut();
@@ -3111,7 +3123,7 @@ int main(int argc, char *argv[]) {
 			g_sim.Resume();
 		ATUIFujiNetLaunchStartup(launchRequested);
 		if (gaming && !launchRequested
-			&& ATMobileUI_RestoreSuspendState(g_sim, g_mobileState, nightlyRestart)) {
+			&& ATMobileUI_RestoreSuspendState(g_sim, g_mobileState, resumeAfterUpdate)) {
 			// Restoring the profile can change video standard and vsync.
 			// Select the new timing before submitting the first frame.
 			UpdatePacerRate();
@@ -3123,13 +3135,14 @@ int main(int argc, char *argv[]) {
 			SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
 				"Altirra: restored previous session from checkpoint");
 		}
+		g_mobileState.recoverSession = false;
 	};
 	ATNightlyStart(g_testModeEnabled, gateNightlyStartup, androidLaunchShortcut);
 	g_waitForStartup = ATNightlyStartupPending();
 	if (!g_waitForStartup)
 		finishStartup();
 	else if (ATUIIsGamingMode() && !explicitLaunch)
-		ATMobileUI_PrepareStartupCheckpoint(g_mobileState, nightlyRestart);
+		ATMobileUI_PrepareStartupCheckpoint(g_mobileState, resumeAfterUpdate);
 
 #ifdef __ANDROID__
 	if (androidLaunchShortcut) {
@@ -3301,6 +3314,7 @@ int main(int argc, char *argv[]) {
 			finishStartup();
 		}
 		ATMobileUI_DiscardStartupPreparation(false);
+		ATMobileUI_SettleStartupRestore(false);
 
 #ifdef ALTIRRA_BRIDGE_ENABLED
 		// Process AltirraBridge commands from external scripting clients
@@ -3968,6 +3982,7 @@ int main(int argc, char *argv[]) {
 #endif
 
 	ATMobileUI_DiscardStartupPreparation(true);
+	ATMobileUI_SettleStartupRestore(true);
 	g_sim.GetGTIA().SetVideoOutput(nullptr);
 
 	// Release mouse capture before shutdown

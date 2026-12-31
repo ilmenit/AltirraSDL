@@ -25,7 +25,9 @@ def suspend_environment(request, monkeypatch, tmp_path):
     application_config.mkdir()
     (application_config / "settings.ini").write_text(
         '[User\\AltirraSDL]\n"ShownSetupWizard" = 1\n'
+        # Most tests restart the app to check what it restores.
         '[User\\AltirraSDL\\Mobile]\n"FirstRunComplete" = 1\n'
+        '"AutoRestoreOnStart" = 1\n'
     )
     monkeypatch.setenv("XDG_CONFIG_HOME", str(config))
     # Write a game marker at $4000, then increment a counter at $4001-$4003
@@ -731,6 +733,77 @@ def test_resume_on_startup_restores_checkpoint_without_manual_action(suspend_env
         assert second.send("mem_read 4000")["bytes"] == [0x5A]
     finally:
         second.stop()
+
+
+@pytest.mark.parametrize("playing", [True, False])
+def test_android_recovery_ignores_library_startup(suspend_environment, monkeypatch, playing):
+    executable, image = suspend_environment
+    ini = Path(os.environ["XDG_CONFIG_HOME"]) / "altirra" / "settings.ini"
+    # No saved choice, as after a first run: the library is the default.
+    ini.write_text(ini.read_text().replace('"AutoRestoreOnStart" = 1\n', "")
+                   + '[User\\AltirraSDL\\UI]\n"Mode" = 1\n')
+
+    def background_and_kill(emu):
+        assert emu.send("app_lifecycle background")["ok"]
+        time.sleep(0.5)
+        emu._proc.kill()
+        emu._proc.wait(timeout=5)
+
+    first = launch(executable)
+    try:
+        boot_game(first, image)
+        assert first.send("suspend_state save")["ok"]
+        background_and_kill(first)
+    finally:
+        first.stop()
+
+    # A start by the user follows the setting.
+    second = launch(executable)
+    try:
+        assert not second.query_state()["state"]["mobile"]["gameLoaded"]
+        if not playing:
+            background_and_kill(second)
+    finally:
+        second.stop()
+
+    # Recovery reopens a game only if one was open in the background.
+    monkeypatch.setenv("ALTIRRA_TEST_ACTIVITY_RESTORED", "1")
+    third = launch(executable)
+    try:
+        assert third.query_state()["state"]["mobile"]["gameLoaded"] is playing
+        if playing:
+            assert third.send("mem_read 4000")["bytes"] == [0x5A]
+    finally:
+        third.stop()
+
+
+def test_crash_during_startup_restore_opens_library_once(suspend_environment):
+    executable, image = suspend_environment
+    ini = Path(os.environ["XDG_CONFIG_HOME"]) / "altirra" / "settings.ini"
+    ini.write_text(ini.read_text() + '"AutoRestoreOnStart" = 1\n'
+                   '[User\\AltirraSDL\\UI]\n"Mode" = 1\n')
+    first = launch(executable)
+    try:
+        boot_game(first, image)
+        assert first.send("suspend_state save")["ok"]
+        first._proc.kill()
+        first._proc.wait(timeout=5)
+    finally:
+        first.stop()
+
+    # Record an interrupted restore. Killing a restore in time would be a race.
+    marker = '"Startup game" ='
+    text = ini.read_text()
+    line = next(line for line in text.splitlines() if line.startswith(marker))
+    ini.write_text(text.replace(
+        line, line + "\n" + line.replace("Startup game", "Opening game")))
+
+    for loaded in (False, True):
+        emu = launch(executable)
+        try:
+            assert emu.query_state()["state"]["mobile"]["gameLoaded"] is loaded
+        finally:
+            emu.stop()
 
 
 @pytest.mark.parametrize("policy", [1, 2])

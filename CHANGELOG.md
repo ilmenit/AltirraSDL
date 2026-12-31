@@ -5,6 +5,22 @@
 - MaxFlash 8Mbit cartridges (CAR types 42 and 75) switch banks on reads of
   `$D5xx` as well as writes again, matching Windows Altirra. This fixes
   software that selects banks with `LDA $D5xx`. (#142)
+- Android: fixed a black screen after switching to another app, rotating the
+  phone and returning.
+- Android: folding the device, entering split screen, changing the system
+  font or display size, or connecting some controllers no longer closes the
+  emulator.
+- Gaming Mode: choose whether Altirra starts in the Game Library or continues
+  the last game, under **Settings → Saves & Startup**. On Android, a game that
+  was open when the system closed the app continues with either choice.
+  The library is now the default. Previously, a new install started opening
+  the last game from its second launch.
+- Gaming Mode: the PAUSED label and other in-game indicators no longer appear
+  over menus.
+- Android: returning to a game first opened from a file or shortcut, after the
+  system closed the app, no longer restarts it from the beginning.
+- Gaming Mode: updates have their own **Settings → App Updates** page with the
+  installed version, update status and **Check for updates now**.
 
 ## Nightly — 2026-12-27
 

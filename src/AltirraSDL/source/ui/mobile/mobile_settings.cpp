@@ -254,11 +254,12 @@ void RenderSettings(ATSimulator &sim, ATUIState &uiState,
 		case ATMobileSettingsPage::Audio:       pageTitle = "Audio"; break;
 		case ATMobileSettingsPage::Performance: pageTitle = "Performance"; break;
 		case ATMobileSettingsPage::Controls:    pageTitle = "Controls"; break;
-		case ATMobileSettingsPage::SaveState:   pageTitle = "Save State"; break;
+		case ATMobileSettingsPage::SaveState:   pageTitle = "Saves & Startup"; break;
 		case ATMobileSettingsPage::Firmware:    pageTitle = "Firmware"; break;
 		case ATMobileSettingsPage::GameLibrary: pageTitle = "Game Library"; break;
 		case ATMobileSettingsPage::Metadata:    pageTitle = "Metadata"; break;
 		case ATMobileSettingsPage::OnlinePlay:  pageTitle = "Online Play"; break;
+		case ATMobileSettingsPage::AppUpdates:  pageTitle = "App Updates"; break;
 		case ATMobileSettingsPage::Advanced:    pageTitle = "Advanced"; break;
 		}
 		ImGui::Text("%s", pageTitle);
@@ -301,8 +302,10 @@ void RenderSettings(ATSimulator &sim, ATUIState &uiState,
 				VDStringA subtitle;
 				ATMobileSettingsPage target;
 				const char *icon; // Material Icons codepoint (UTF-8)
+				bool about = false; // Opens the About screen, not a page.
 			};
-			CatRow cats[11];
+			CatRow cats[12];
+			static bool s_returnFromAbout = false;
 			int n = 0;
 
 			cats[n++] = { "Machine",
@@ -348,8 +351,8 @@ void RenderSettings(ATSimulator &sim, ATUIState &uiState,
 				ATMobileSettingsPage::Controls,
 				ICON_MD_VIDEOGAME_ASSET };
 
-			cats[n++] = { "Save State",
-				VDStringA("Continue checkpoints and quick saves"),
+			cats[n++] = { "Saves & Startup",
+				VDStringA("Startup choice, checkpoints, quick saves"),
 				ATMobileSettingsPage::SaveState,
 				ICON_MD_SAVE };
 
@@ -398,8 +401,8 @@ void RenderSettings(ATSimulator &sim, ATUIState &uiState,
 				int sourceCount = lib ? (int)lib->GetSources().size() : 0;
 				cats[n++] = { "Game Library",
 					sourceCount > 0
-						? VDStringA().sprintf("%d games  \xC2\xB7  %d source%s",
-							gameCount, sourceCount,
+						? VDStringA().sprintf("%d game%s  \xC2\xB7  %d source%s",
+							gameCount, gameCount == 1 ? "" : "s", sourceCount,
 							sourceCount == 1 ? "" : "s")
 						: VDStringA("(no sources)"),
 					ATMobileSettingsPage::GameLibrary,
@@ -428,11 +431,15 @@ void RenderSettings(ATSimulator &sim, ATUIState &uiState,
 			}
 #endif
 
+			cats[n++] = { "App Updates",
+				VDStringA(ATNightlyGetSettingsSummary().c_str()),
+				ATMobileSettingsPage::AppUpdates,
+				ICON_MD_CLOUD_DOWNLOAD };
+
 			// Advanced — Debug Log viewer, settings management,
 			// and the destructive "Reset Altirra (delete all data)"
-			// action.  Placed last so destructive content sits
-			// visually at the bottom of the list, away from the
-			// day-to-day toggles above.
+			// action.  Placed below the day-to-day pages; only the
+			// read-only About row follows it.
 			{
 				VDStringA sub;
 				if (ATSettingsIsResetPending())
@@ -444,6 +451,10 @@ void RenderSettings(ATSimulator &sim, ATUIState &uiState,
 					ICON_MD_TROUBLESHOOT };
 			}
 
+			cats[n++] = { "About",
+				VDStringA("Credits, licenses, current configuration"),
+				ATMobileSettingsPage::Home,
+				ICON_MD_INFO, true };
 
 			float rowH = dp(76.0f);
 			float rowGap = dp(10.0f);
@@ -457,14 +468,23 @@ void RenderSettings(ATSimulator &sim, ATUIState &uiState,
 				ImGui::PushStyleColor(ImGuiCol_Header,        ImVec4(0, 0, 0, 0));
 				ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0, 0, 0, 0));
 				ImGui::PushStyleColor(ImGuiCol_HeaderActive,  ImVec4(0, 0, 0, 0));
-				if (cats[i].target == previousPage)
+				if (cats[i].about ? s_returnFromAbout
+					: cats[i].target == previousPage)
 					ImGui::SetKeyboardFocusHere();
 				if (ImGui::Selectable("##cat",  false,
 					ImGuiSelectableFlags_None,
 					ImVec2(availW, rowH)))
 				{
-					s_settingsPage = cats[i].target;
+					if (cats[i].about) {
+						s_aboutReturnScreen = ATMobileUIScreen::Settings;
+						mobileState.currentScreen = ATMobileUIScreen::About;
+					} else {
+						s_settingsPage = cats[i].target;
+					}
 				}
+				if (cats[i].about)
+					s_returnFromAbout = mobileState.currentScreen
+						== ATMobileUIScreen::About;
 				ImGui::PopStyleColor(3);
 
 				bool itemHovered = ImGui::IsItemHovered();
@@ -522,17 +542,6 @@ void RenderSettings(ATSimulator &sim, ATUIState &uiState,
 				ImGui::PopID();
 			}
 
-			ImGui::Dummy(ImVec2(0, dp(16.0f)));
-			ATTouchSection("Nightly updates");
-			ATNightlyRenderSettings();
-			if (ATTouchButton("Nightly Updates", ImVec2(-1, dp(56.0f)),
-				ATTouchButtonStyle::Neutral, ICON_MD_CLOUD_DOWNLOAD))
-				ATNightlyShow();
-			if (ATTouchButton("About", ImVec2(-1, dp(56.0f)),
-					ATTouchButtonStyle::Neutral, ICON_MD_INFO)) {
-				mobileState.currentScreen = ATMobileUIScreen::About;
-			}
-
 			ImGui::Dummy(ImVec2(0, dp(32.0f)));
 			ATTouchEndDragScroll();
 			ImGui::EndChild();
@@ -540,6 +549,9 @@ void RenderSettings(ATSimulator &sim, ATUIState &uiState,
 			ImGui::End();
 			return;
 		}
+
+		if (s_settingsPage == ATMobileSettingsPage::AppUpdates)
+			ATNightlyRenderSettings();
 
 		// --- Sub-page: Machine ---
 		if (s_settingsPage == ATMobileSettingsPage::Machine) {
@@ -936,6 +948,24 @@ void RenderSettings(ATSimulator &sim, ATUIState &uiState,
 
 		// --- Sub-page: Save State ---
 		if (s_settingsPage == ATMobileSettingsPage::SaveState) {
+		ATTouchSection("Startup");
+		const char *startupOptions[] = {"Game Library", "Last game"};
+		int startup = mobileState.autoRestoreOnStart ? 1 : 0;
+		if (ATTouchSegmented("When Altirra starts, open", &startup, startupOptions, 2)) {
+			mobileState.autoRestoreOnStart = startup == 1;
+			SaveMobileConfig(mobileState);
+		}
+		ATTouchMutedText(
+			"Last game continues from its latest checkpoint. If you exited "
+			"without saving one, the library opens instead.");
+#ifdef __ANDROID__
+		ATTouchMutedText(mobileState.autoSaveOnSuspend
+			? "If Android closes Altirra in the background while a game is open, "
+				"returning from recent apps continues that game with either choice."
+			: "Auto-save on background is off. If Android closes Altirra in the "
+				"background, you can only return to the last checkpoint you saved.");
+#endif
+
 		ATTouchSection("Continue checkpoints");
 		const char *launchOptions[] = {"Ask", "Start fresh", "Continue"};
 		int launch = static_cast<int>(mobileState.gameLaunch);
@@ -959,6 +989,8 @@ void RenderSettings(ATSimulator &sim, ATUIState &uiState,
 			"Save the current game before opening a different game. "
 			"Resume current session returns to your live progress from the library.");
 
+#ifdef __ANDROID__
+		// Other platforms keep running in the background.
 		if (ATTouchToggle("Auto-save on background",
 			&mobileState.autoSaveOnSuspend))
 		{
@@ -966,6 +998,7 @@ void RenderSettings(ATSimulator &sim, ATUIState &uiState,
 		}
 		ATTouchMutedText(
 			"Save a checkpoint for the current game when the app goes to the background.");
+#endif
 
 		if (ATTouchToggle("Save on quick exit",
 			&mobileState.saveStateOnExit))
@@ -975,15 +1008,6 @@ void RenderSettings(ATSimulator &sim, ATUIState &uiState,
 		ATTouchMutedText(
 			"Save a checkpoint when exiting with the exit confirmation disabled. "
 			"With confirmation enabled, choose Save & exit.");
-
-		if (ATTouchToggle("Resume last game on startup",
-			&mobileState.autoRestoreOnStart))
-		{
-			SaveMobileConfig(mobileState);
-		}
-		ATTouchMutedText(
-			"Open the last played game if it has a startup checkpoint. "
-			"If you started a new game and left before saving, open the library.");
 
 		ImGui::BeginDisabled(!mobileState.gameLoaded
 			|| ATGetLastBootMediaPathSDL3().empty());

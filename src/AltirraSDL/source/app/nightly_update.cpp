@@ -35,6 +35,7 @@
 #include "ui_confirm_dialog.h"
 #include "ui/mobile/ui_mobile.h"
 #include "touch_widgets.h"
+#include "altirra_icons.h"
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
@@ -119,6 +120,7 @@ std::atomic<uint64_t> g_received;
 bool g_open = false;
 bool g_requested = false;
 bool g_show = false;
+bool g_inline = false; // The settings page shows the result of this check.
 bool g_interacted = false;
 bool g_dispatched = false;
 bool g_testMode = false;
@@ -139,6 +141,17 @@ void SetPreference(Preference preference) {
 	ATRegistryFlushToDisk();
 }
 
+bool IsNewer(const Manifest& manifest) {
+	return manifest.commit != ALTIRRA_BUILD_COMMIT_FULL
+		&& manifest.epoch > ALTIRRA_BUILD_COMMIT_EPOCH;
+}
+
+// Skipping, or a startup check that finds a skipped version, ends in Current.
+bool IsSkippedUpdate() {
+	return g_state == State::Current && !g_skipped.empty()
+		&& g_manifest.commit == g_skipped && IsNewer(g_manifest);
+}
+
 bool CanInstall() {
 	if (g_testMode)
 		return g_testInstall;
@@ -152,7 +165,7 @@ bool CanInstall() {
 void Fail(std::string error, bool show = true) {
 	g_error = std::move(error);
 	g_state = State::Error;
-	if (show && !g_later) {
+	if (show && !g_later && !g_inline) {
 		g_requested = true;
 		if (g_startup)
 			g_show = true;
@@ -315,14 +328,12 @@ void FinishCheck(Result result) {
 		Fail(std::move(result.error), g_show || g_startupCheckFailed);
 		return;
 	}
-	const bool newer = g_manifest.commit != ALTIRRA_BUILD_COMMIT_FULL
-		&& g_manifest.epoch > ALTIRRA_BUILD_COMMIT_EPOCH;
-	if (!newer || (!g_show && g_manifest.commit == g_skipped)) {
+	if (!IsNewer(g_manifest) || (!g_show && g_manifest.commit == g_skipped)) {
 		g_state = State::Current;
 		return;
 	}
 	g_state = State::Available;
-	if (g_later)
+	if (g_later || g_inline)
 		return;
 	if (g_show || g_startup || g_preference == Preference::Ask)
 		g_requested = true;
@@ -330,12 +341,13 @@ void FinishCheck(Result result) {
 		g_requested = true;
 }
 
-void Check(bool show) {
+void Check(bool show, bool inlineResult = false) {
 	if (g_state == State::Checking || g_state == State::Downloading)
 		return;
 	g_show = show;
+	g_inline = inlineResult;
 	g_later = false;
-	g_requested = show;
+	g_requested = show && !inlineResult;
 	g_startupCheckFailed = false;
 	if (g_startup && ATUIIsGamingMode())
 		g_startupCheckDeadline = SDL_GetTicks() + kStartupCheckTimeoutMs;
@@ -833,14 +845,124 @@ void ATNightlyDeferStartup() {
 	}
 }
 
+std::string ATNightlyGetSettingsSummary() {
+	const char *preference = g_preference == Preference::Ask ? "Ask on launch"
+		: g_preference == Preference::Automatic ? "Automatic" : "Manual checks only";
+	const char *status = nullptr;
+	switch (g_state) {
+		case State::Checking: status = "Checking..."; break;
+		case State::Current: status = IsSkippedUpdate() ? "Update skipped" : "Up to date"; break;
+		case State::Available: status = "Update available"; break;
+		case State::Downloading: status = "Downloading..."; break;
+		case State::Ready: status = "Ready to install"; break;
+		case State::Installing: status = "Installing..."; break;
+		case State::Error: status = "Check failed"; break;
+		case State::Idle: break;
+	}
+	return status ? std::string(status) + "  \xC2\xB7  " + preference : preference;
+}
+
 void ATNightlyRenderSettings() {
+	const float buttonH = ATTouchDp(56.0f);
+
+	ATTouchSection("Installed version");
+	ImGui::TextWrapped("AltirraSDL %s", ALTIRRA_BUILD_VERSION);
+	ATTouchMutedText("Build " ALTIRRA_BUILD_COMMIT ", " ALTIRRA_BUILD_DATETIME);
+
+	ATTouchSection("Updates");
+	const char *open = nullptr;
+	switch (g_state) {
+		case State::Idle:
+			ImGui::TextWrapped("Not checked since Altirra started.");
+			break;
+		case State::Checking:
+			ImGui::TextWrapped("Checking for updates...");
+			break;
+		case State::Current:
+			if (IsSkippedUpdate())
+				ImGui::TextWrapped("You skipped version %s (%s). Check now to see it again.",
+					g_manifest.version.c_str(), g_manifest.commit.substr(0, 8).c_str());
+			else
+				ImGui::TextWrapped("You're up to date.");
+			break;
+		case State::Available:
+			ImGui::TextWrapped("Version %s (%s) is available.",
+				g_manifest.version.c_str(), g_manifest.commit.substr(0, 8).c_str());
+			open = "View update";
+			break;
+		case State::Downloading:
+			ImGui::TextWrapped("Downloading version %s...", g_manifest.version.c_str());
+			open = "View download";
+			break;
+		case State::Ready:
+			ImGui::TextWrapped("Version %s is ready to install.", g_manifest.version.c_str());
+			open = "Install update";
+			break;
+		case State::Installing:
+			ImGui::TextWrapped("Installing the update...");
+			open = "View update";
+			break;
+		case State::Error:
+			ImGui::TextWrapped("%s", g_error.c_str());
+			break;
+	}
+	ImGui::Dummy(ImVec2(0, ATTouchDp(8.0f)));
+
+	// The update screen owns download, install and skip.
+	if (open) {
+		if (ATTouchButton((std::string(open) + "###viewUpdate").c_str(), ImVec2(-1, buttonH),
+			ATTouchButtonStyle::Accent, ICON_MD_CLOUD_DOWNLOAD))
+			ATNightlyShow();
+		ImGui::Dummy(ImVec2(0, ATTouchDp(8.0f)));
+	}
+	// A new check would discard a download or installation in progress.
+	if (g_state != State::Downloading && g_state != State::Ready
+		&& g_state != State::Installing) {
+		// Keep one enabled item while checking so controller focus stays here.
+		// Check() ignores presses until the current check finishes.
+		if (ATTouchButton(g_state == State::Checking
+				? "Checking...###checkUpdates" : "Check for updates now###checkUpdates",
+			ImVec2(-1, buttonH), open ? ATTouchButtonStyle::Neutral : ATTouchButtonStyle::Accent,
+			ICON_MD_REFRESH))
+			Check(true, true);
+	}
+	if (g_state == State::Error) {
+		ImGui::Dummy(ImVec2(0, ATTouchDp(8.0f)));
+		if (ATTouchButton("Open Nightly downloads", ImVec2(-1, buttonH)))
+			SDL_OpenURL(kRelease);
+	}
+
+	ATTouchSection("When Altirra starts");
 	const char *options[] = {"Ask", "Automatic", "Never"};
 	int preference = static_cast<int>(g_preference);
-	if (ATTouchSegmented("On app launch", &preference, options, 3))
+	if (ATTouchSegmented("Check for updates", &preference, options, 3))
 		SetPreference(static_cast<Preference>(preference));
+	switch (g_preference) {
+		case Preference::Ask:
+			ATTouchMutedText("Look for a new version and ask before downloading it.");
+			break;
+		case Preference::Automatic:
+			if (!CanInstall())
+				ATTouchMutedText("Look for a new version. This installation cannot "
+					"update itself, so Altirra shows the download page.");
+			else
+#ifdef __ANDROID__
+				ATTouchMutedText("Download new versions, then open the Android installer "
+					"for you to confirm. This waits while a game is loaded.");
+#else
+				ATTouchMutedText("Download and install new versions. "
+					"This waits while a game is loaded.");
+#endif
+			break;
+		case Preference::Never:
+			ATTouchMutedText("Do not look for new versions. You can still check here.");
+			break;
+	}
+	ATTouchMutedText("Updates come from the AltirraSDL Nightly builds.");
 }
 
 void ATNightlyShow() {
+	g_inline = false;
 	g_later = false;
 	g_requested = true;
 	g_show = true;

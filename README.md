@@ -98,7 +98,7 @@ AltirraSDL checks GitHub Nightly at startup. Choose **Ask always** (the
 default), **Always auto-update**, or **Never auto-update**. **Skip this
 version** suppresses one build. You can check manually or change the
 startup preference under **Help → Check For Updates** in Desktop Mode
-or **Settings → Nightly Updates** in Gaming Mode.
+or **Settings → App Updates** in Gaming Mode.
 
 AltirraSDL verifies desktop and Android downloads before installing.
 Automatic restarts wait when a game is loaded, emulator input has
@@ -205,8 +205,10 @@ toggled on desktop.
   picker and the built-in AltirraOS. Choose **More options** for the full
   wizard. Opening a game directly bypasses setup.
 - **Automatic suspend / resume on Android** — the emulator snapshots
-  its state when the app goes to background and can restore it on next
-  launch after process termination. An explicit boot image takes precedence.
+  its state when the app goes to background and continues the game if
+  Android closed the app meanwhile. For a normal start, choose the Game
+  Library or the last game in Gaming Mode settings. An explicit boot image
+  takes precedence.
   See the [background-recovery notes](docs/android-background-recovery.md)
   for tested behavior and remaining device checks.
 

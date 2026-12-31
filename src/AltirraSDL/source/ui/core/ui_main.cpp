@@ -2289,6 +2289,11 @@ static void CopyFrameToClipboard(ATSimulator& sim, bool trueAspect) {
 // =========================================================================
 
 static void RenderStatusOverlay(ATSimulator &sim) {
+	// Gaming Mode menus fill the screen. Status belongs to the running game.
+	extern ATMobileUIState g_mobileState;
+	if (ATUIIsGamingMode() && g_mobileState.currentScreen != ATMobileUIScreen::None)
+		return;
+
 	bool showFPS = ATUIGetShowFPS();
 	bool showIndicators = ATUIGetDisplayIndicators();
 	bool paused = sim.IsPaused() || ATUIIsFileDialogPaused();

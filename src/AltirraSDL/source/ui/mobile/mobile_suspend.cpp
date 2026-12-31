@@ -30,6 +30,7 @@
 #include "ui/dialogs/ui_profile_services.h"
 #include "ui/gamelibrary/game_library.h"
 #include "mobile_internal.h"
+#include "buildinfo.h"
 
 extern ATUIState g_uiState;
 extern bool ATRegistryFlushToDiskChecked();
@@ -39,6 +40,23 @@ namespace {
 constexpr char kResumeKey[] = "Mobile\\Game Checkpoints";
 constexpr char kStartupGame[] = "Startup game";
 constexpr char kUpdateGame[] = "Update game";
+constexpr char kUpdateCommit[] = "Update from commit";
+// Game that was open when the app last entered the background.
+constexpr char kBackgroundGame[] = "Background game";
+// Set while startup opens a game, so a checkpoint that crashes the app is
+// not opened automatically again.
+constexpr char kOpeningGame[] = "Opening game";
+
+constexpr Uint64 kStartupRestoreSettleMs = 3000;
+bool s_startupRestorePending = false;
+Uint64 s_startupRestoreDeadline = 0;
+
+bool IsUpdateGame(const VDStringW &game) {
+	VDRegistryAppKey root(kResumeKey, false);
+	VDStringW updateGame;
+	return !game.empty() && root.getString(kUpdateGame, updateGame)
+		&& updateGame == game;
+}
 
 #ifndef __EMSCRIPTEN__
 ATMobileCheckpointInfo s_preparedCheckpoint;
@@ -230,16 +248,13 @@ bool ATMobileUI_HasCheckpoint(const VDStringW &game,
 
 void ATMobileUI_PrepareStartupCheckpoint(const ATMobileUIState &mobileState, bool force) {
 #ifndef __EMSCRIPTEN__
-	if ((!force && !mobileState.autoRestoreOnStart) || s_checkpointJob.valid())
+	if (s_checkpointJob.valid())
 		return;
 
 	const auto game = ATMobileUI_GetStartupGame();
-	if (force) {
-		VDRegistryAppKey root(kResumeKey, false);
-		VDStringW updateGame;
-		if (!root.getString(kUpdateGame, updateGame) || updateGame != game)
-			return;
-	}
+	if (!mobileState.autoRestoreOnStart && !mobileState.recoverSession
+		&& !(force && IsUpdateGame(game)))
+		return;
 	if (!ATMobileUI_HasCheckpoint(game, &s_preparedCheckpoint))
 		return;
 
@@ -460,12 +475,13 @@ bool ATMobileUI_PrepareUpdateRecovery(ATSimulator &sim,
 {
 	VDRegistryAppKey root(kResumeKey, true);
 	root.removeValue(kUpdateGame);
+	root.setString(kUpdateCommit, ALTIRRA_BUILD_COMMIT_FULL);
 	const VDStringW game = ATGetLastBootMediaPathSDL3();
 	if (mobileState.gameLoaded && !game.empty()) {
 		if (!ATMobileUI_SaveSuspendState(sim, mobileState))
 			return false;
 		root.setString(kUpdateGame, game.c_str());
-	} else if (mobileState.autoRestoreOnStart) {
+	} else if (mobileState.autoRestoreOnStart || mobileState.recoverSession) {
 		const auto startupGame = ATMobileUI_GetStartupGame();
 		if (ATMobileUI_HasCheckpoint(startupGame))
 			root.setString(kUpdateGame, startupGame.c_str());
@@ -477,21 +493,91 @@ bool ATMobileUI_RestoreSuspendState(ATSimulator &sim,
 	ATMobileUIState &mobileState, bool force)
 {
 	const VDStringW game = ATMobileUI_GetStartupGame();
-	if (force) {
-		VDRegistryAppKey root(kResumeKey, true);
-		VDStringW updateGame;
-		root.getString(kUpdateGame, updateGame);
-		if (root.removeValue(kUpdateGame))
+	const bool open = mobileState.autoRestoreOnStart || mobileState.recoverSession
+		|| (force && IsUpdateGame(game));
+	VDRegistryAppKey root(kResumeKey, true);
+	bool changed = root.removeValue(kUpdateGame);
+	VDStringW interrupted;
+	if (!s_startupRestorePending) {
+		root.getString(kOpeningGame, interrupted);
+		changed |= root.removeValue(kOpeningGame);
+	}
+	if (!open || game.empty()) {
+		if (changed)
 			ATRegistryFlushToDiskChecked();
-		if (updateGame.empty() || updateGame != game)
-			return false;
-	} else if (!mobileState.autoRestoreOnStart || game.empty()) {
 		return false;
 	}
+	if (interrupted == game) {
+		ATRegistryFlushToDiskChecked();
+		ATMobileUI_ShowInfoModal("Last game not opened",
+			"Altirra closed unexpectedly while opening it. "
+			"Choose Continue last game to try again, or start it fresh.");
+		return false;
+	}
+#ifndef __EMSCRIPTEN__
+	// Publish this before loading. It stays behind if the load or the first
+	// seconds of play crash. Browser storage is flushed later, so there it
+	// could not record a crash.
+	root.setString(kOpeningGame, game.c_str());
+	s_startupRestorePending = true;
+	s_startupRestoreDeadline = 0;
+#endif
+	ATRegistryFlushToDiskChecked();
+
 	std::string error;
-	if (ATMobileUI_ContinueGame(sim, mobileState, game, true, error))
+	if (ATMobileUI_ContinueGame(sim, mobileState, game, true, error)) {
+		s_startupRestoreDeadline = SDL_GetTicks() + kStartupRestoreSettleMs;
 		return true;
+	}
+	ATMobileUI_SettleStartupRestore(true);
 	if (!ATUIConfirmUnavailableGame(game))
 		ATMobileUI_ShowInfoModal("Could not continue", error.c_str());
 	return false;
+}
+
+void ATMobileUI_SettleStartupRestore(bool now) {
+	if (!s_startupRestorePending || (!now
+		&& (!s_startupRestoreDeadline || SDL_GetTicks() < s_startupRestoreDeadline)))
+		return;
+	s_startupRestorePending = false;
+	VDRegistryAppKey root(kResumeKey, true);
+	if (root.removeValue(kOpeningGame))
+		ATRegistryFlushToDiskChecked();
+}
+
+void ATMobileUI_NoteBackgroundSession(const ATMobileUIState &mobileState) {
+	// Leaving again before startup has reopened the game must not cancel it.
+	if (mobileState.recoverSession)
+		return;
+	VDRegistryAppKey root(kResumeKey, true);
+	const VDStringW game = mobileState.gameLoaded
+		? ATGetLastBootMediaPathSDL3() : VDStringW();
+	VDStringW previous;
+	root.getString(kBackgroundGame, previous);
+	if (previous == game)
+		return;
+	if (game.empty())
+		root.removeValue(kBackgroundGame);
+	else
+		root.setString(kBackgroundGame, game.c_str());
+	ATRegistryFlushToDiskChecked();
+}
+
+bool ATMobileUI_WasPlayingInBackground() {
+	const VDStringW game = ATMobileUI_GetStartupGame();
+	VDRegistryAppKey root(kResumeKey, false);
+	VDStringW background;
+	return !game.empty() && root.getString(kBackgroundGame, background)
+		&& background == game;
+}
+
+bool ATMobileUI_UpdateWasInstalled() {
+	// Android starts an updated app without arguments. The build that asked
+	// for the update is no longer running once the update is installed.
+	VDRegistryAppKey root(kResumeKey, false);
+	VDStringA commit;
+	VDStringW game;
+	return root.getString(kUpdateGame, game) && !game.empty()
+		&& root.getString(kUpdateCommit, commit) && !commit.empty()
+		&& commit != ALTIRRA_BUILD_COMMIT_FULL;
 }

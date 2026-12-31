@@ -56,6 +56,7 @@ public class AltirraActivity extends SDLActivity {
 
     private SecondaryKeyboard secondaryKeyboard;
     private boolean hasLaunchMedia;
+    private boolean activityRestored;
     private GameShortcut launchShortcut;
     private static final String ACTION_GAME_SHORTCUT = "org.altirra.app.GAME_SHORTCUT";
     private static final String EXTRA_SHORTCUT_ID = "shortcut_id";
@@ -78,6 +79,7 @@ public class AltirraActivity extends SDLActivity {
 
     private static native void nativeNightlyInstallerClosed(boolean failed);
     private static native void nativeNoteMediaIntent();
+    private static native void nativeNoteActivityRestored();
     private static native boolean nativeDetectOpenedMedia(byte[] name, byte[] header, int length);
     private static native void nativeQueueOpenedMedia(byte[] path);
     private static native void nativeQueueGameShortcut(byte[] path, boolean resume);
@@ -86,9 +88,15 @@ public class AltirraActivity extends SDLActivity {
     protected void onCreate(Bundle state) {
         AltirraLauncherActivity.installCrashHandler(getApplicationContext());
         Intent launch = getIntent();
-        launchShortcut = getGameShortcut(launch);
-        boolean missingShortcut = isGameShortcutIntent(launch) && launchShortcut == null;
-        Uri media = getMediaUri(launch);
+        // Android passes saved state when it closed the app in the background
+        // and the user returns to it. A start by the user has none.
+        activityRestored = state != null;
+        // A restored activity still has its original intent. That game was
+        // opened already, so repeating the intent would discard its progress.
+        launchShortcut = activityRestored ? null : getGameShortcut(launch);
+        boolean missingShortcut = !activityRestored && isGameShortcutIntent(launch)
+                && launchShortcut == null;
+        Uri media = activityRestored ? null : getMediaUri(launch);
         hasLaunchMedia = media != null;
         if (launch != null && launch.getData() != null) {
             // SDLActivity would otherwise send a second load using getPath(),
@@ -320,6 +328,7 @@ public class AltirraActivity extends SDLActivity {
         try {
             super.loadLibraries();
             // The SDL thread can start as soon as the surface is ready.
+            if (activityRestored) nativeNoteActivityRestored();
             if (hasLaunchMedia) nativeNoteMediaIntent();
             if (launchShortcut != null) {
                 launchShortcut.queue();

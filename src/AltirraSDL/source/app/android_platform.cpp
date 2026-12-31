@@ -29,6 +29,7 @@
 namespace {
 
 std::atomic<bool> g_mediaIntentPending = false;
+std::atomic<bool> g_activityRestored = false;
 std::atomic<int> g_nightlyInstallerResult = 0;
 std::mutex g_openedMediaMutex;
 std::deque<std::string> g_openedMedia;
@@ -532,6 +533,15 @@ void ATAndroid_RequestQuitAndRemoveTask() {
 extern "C" JNIEXPORT void JNICALL
 Java_org_altirra_app_AltirraActivity_nativeNoteMediaIntent(JNIEnv *, jclass) {
 	g_mediaIntentPending.store(true);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_altirra_app_AltirraActivity_nativeNoteActivityRestored(JNIEnv *, jclass) {
+	g_activityRestored.store(true);
+}
+
+bool ATAndroid_WasActivityRestored() {
+	return g_activityRestored.load();
 }
 
 static std::string ReadUTF8(JNIEnv *env, jbyteArray bytes) {

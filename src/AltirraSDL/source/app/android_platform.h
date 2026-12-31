@@ -29,6 +29,10 @@ struct ATSafeInsets {
 // The activity received an Open With intent before the media was imported.
 bool ATAndroid_TakeMediaIntent();
 
+// Android closed the app in the background and is restoring its activity.
+// False when the user starts the app.
+bool ATAndroid_WasActivityRestored();
+
 // Hand a verified APK to the system package installer.
 bool ATAndroid_InstallNightly(const char* path);
 int ATAndroid_TakeNightlyInstallerResult();
