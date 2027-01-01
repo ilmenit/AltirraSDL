@@ -228,6 +228,9 @@ const ATUIDialogDeviceNew::CategoryEntry ATUIDialogDeviceNew::kCategories[]={
 				L"Adds an enhanced video display adapter with 512K of video RAM, 640x horizontal resolution, 8-bit overlays, attribute map, and blitter.\n"
 				L"VBXE requires special software to use enhanced features. This software is not included with the emulator."
 			},
+			{ "gtia2rgb", L"GTIA2RGB 1.2",
+				L"Provides an RGB video output and four COL80 display modes."
+			},
 			{ "xelcf", L"XEL-CF CompactFlash Adapter",
 				L"CompactFlash adapter attached to internal port, using the $D1xx address range. Includes reset strobe."
 			},

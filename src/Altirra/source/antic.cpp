@@ -746,6 +746,16 @@ void ATAnticEmulator::AdvanceScanline() {
 	SyncWithGTIA(0);
 	mpGTIA->EndScanline(mDLControl, mbPFRendered);
 
+	if (!mModeFLine.IsEmpty() && mY >= 8 && mY < 248) {
+		static constexpr uint8 visibleBytes[] = { 0, 32, 40, 44 };
+		const uint32 mode = mDLControl & 15;
+		const uint32 count = mode == 15 && mbPFDMAActive
+			? visibleBytes[mPFWidth] : 0;
+		mModeFLine.NotifyAll([&](const ModeFLineFn *fn) {
+			(*fn)(mY, mode, mPFDisplayStart * 2, mPFDataBuffer, count);
+		});
+	}
+
 	mX = 0;
 
 	if (mbWSYNCActive) {

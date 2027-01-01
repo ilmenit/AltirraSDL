@@ -120,6 +120,7 @@ static const DeviceCatalogEntry kInternalDevices[] = {
 	{ "soundboard",     "SoundBoard", "Multi-channel wavetable sound with 512K internal memory." },
 	{ "myide-d1xx",     "MyIDE (internal)", "IDE adapter attached to internal port, using the $D1xx address range." },
 	{ "vbxe",           "VideoBoard XE (VBXE)", "Enhanced video with 512K VRAM, 640x resolution, overlays, and blitter." },
+	{ "gtia2rgb",       "GTIA2RGB 1.2", "RGB video output, PAL blending, and the COL80 text and color modes." },
 	{ "xelcf",          "XEL-CF CompactFlash Adapter", "CompactFlash at $D1xx with reset strobe." },
 	{ "xelcf3",         "XEL-CF3 CompactFlash Adapter", "CompactFlash at $D1xx with reset strobe and swap button." },
 };

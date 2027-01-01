@@ -93,6 +93,7 @@ extern const ATDeviceDefinition g_ATDeviceDefDiskDriveAMDC;
 extern const ATDeviceDefinition g_ATDeviceDefDiskDrive815;
 extern const ATDeviceDefinition g_ATDeviceDefBrowser;
 extern const ATDeviceDefinition g_ATDeviceDefVBXE;
+extern const ATDeviceDefinition g_ATDeviceDefGTIA2RGB;
 extern const ATDeviceDefinition g_ATDeviceDefXELCF;
 extern const ATDeviceDefinition g_ATDeviceDefXELCF3;
 extern const ATDeviceDefinition g_ATDeviceDefRapidus;
@@ -207,6 +208,7 @@ void ATRegisterDevices(ATDeviceManager& dm) {
 		&g_ATDeviceDefDiskDrive815,
 		&g_ATDeviceDefBrowser,
 		&g_ATDeviceDefVBXE,
+		&g_ATDeviceDefGTIA2RGB,
 		&g_ATDeviceDefXELCF,
 		&g_ATDeviceDefXELCF3,
 		&g_ATDeviceDefRapidus,

@@ -295,6 +295,7 @@ static bool DispatchDeviceDialog(const char *tag, ATPropertySet& props, ATDevice
 
 	// Video/display
 	if (!strcmp(tag, "vbxe")) return RenderVBXEConfig(props, st);
+	if (!strcmp(tag, "gtia2rgb")) return RenderGTIA2RGBConfig(props, st);
 	if (!strcmp(tag, "xep80")) return RenderXEP80Config(props, st);
 	if (!strcmp(tag, "computereyes")) return RenderComputerEyesConfig(props, st);
 	if (!strcmp(tag, "videostillimage")) return RenderVideoStillImageConfig(props, st);

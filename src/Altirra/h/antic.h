@@ -23,6 +23,8 @@
 #endif
 
 #include <vd2/system/vdtypes.h>
+#include <vd2/system/function.h>
+#include <at/atcore/notifylist.h>
 #include <at/atcore/scheduler.h>
 
 class ATGTIAEmulator;
@@ -112,6 +114,14 @@ public:
 
 	// Number of scanlines per frame (262 for NTSC/PAL60, 312 for PAL/SECAM/NTSC50).
 	uint32	GetScanlineCount() const { return mScanlineLimit; }
+
+	static constexpr auto kTypeID = "ATAnticEmulator"_vdtypeid;
+
+	// The DMA bytes are valid for the duration of the callback.
+	// Blank or non-mode-F lines have a byte count of zero.
+	using ModeFLineFn = vdfunction<void(uint32 line, uint32 mode,
+		uint32 leftClock, const uint8 *bytes, uint32 byteCount)>;
+	ATNotifyList<const ModeFLineFn *>& OnModeFLine() { return mModeFLine; }
 
 	uint32	GetBeamX() const { return mX; }
 	uint32	GetBeamY() const { return mY; }
@@ -248,6 +258,7 @@ private:
 	uint32	mPresentedFrame = 0;
 	uint32	mRawFrame = 0;
 	uint32	mRawFrameStart = 0;
+	ATNotifyList<const ModeFLineFn *> mModeFLine;
 	uint32	mScanlineLimit = 0;
 	uint32	mScanlineMax = 0;
 	uint32	mVSyncStart = 0;

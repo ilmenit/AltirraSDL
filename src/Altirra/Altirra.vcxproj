@@ -277,6 +277,7 @@
     <ClCompile Include="source\firmwaredetect.cpp" />
     <ClCompile Include="source\firmwaremanager.cpp" />
     <ClCompile Include="source\gtia.cpp" />
+    <ClCompile Include="source\gtia2rgb.cpp" />
     <ClCompile Include="source\gtiarenderer.cpp" />
     <ClCompile Include="source\gtiatables.cpp" />
     <ClCompile Include="source\gtiatypes.cpp" />

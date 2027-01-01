@@ -305,6 +305,15 @@ public:
 	ATVBXEEmulator *GetVBXE() const { return mpVBXE; }
 	void SetVBXE(ATVBXEEmulator *);
 	void SetUIRenderer(IATUIRenderer *);
+
+	static constexpr auto kTypeID = "ATGTIAEmulator"_vdtypeid;
+
+	// Available at the end of the scanline, before any frame-wide effects.
+	const uint8 *GetIndexedScanline() const {
+		return mRawFrame.format == nsVDPixmap::kPixFormat_Pal8 ? mpDst : nullptr;
+	}
+	const uint8 *GetScanlineMergeBuffer() const { return mMergeBuffer; }
+	const uint8 *GetScanlineHiresData() const { return mAnticData; }
 	
 	enum AnalysisMode {
 		kAnalyzeNone,
