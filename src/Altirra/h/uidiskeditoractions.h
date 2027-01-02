@@ -46,6 +46,7 @@ public:
 		uint32 mVirtIndex = 0;
 		uint32 mPhysIndex = 0;
 		ATDiskPhysicalSectorInfo mPhysInfo {};
+		ATDiskPhysicalSectorInfo mExpectedInfo {};
 	};
 
 	vdfastvector<SectorEdit> mSectorEdits;

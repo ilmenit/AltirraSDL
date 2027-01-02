@@ -486,8 +486,8 @@ void ATDiskImage::Load(const wchar_t *origPath, const wchar_t *imagePath, bool h
 	sint64 fileSize = stream.Length();
 	const wchar_t *ext = VDFileSplitExt(imagePath ? imagePath : origPath);
 
-	mImageFileCRC.reset();
-	mImageFileSHA256.reset();
+	std::optional<uint32> imageFileCRC;
+	std::optional<ATChecksumSHA256> imageFileSHA256;
 
 	if (!vdwcsicmp(ext, L".arc")) {
 		LoadARC(stream, origPath);
@@ -511,14 +511,14 @@ void ATDiskImage::Load(const wchar_t *origPath, const wchar_t *imagePath, bool h
 			VDCRCChecker crcChecker(VDCRCTable::CRC32);
 			crcChecker.Process(header, 16);
 			crcChecker.Process(mImage.data(), len);
-			mImageFileCRC = crcChecker.CRC();
+			imageFileCRC = crcChecker.CRC();
 		}
 
 		if (len <= 32*1024*1024 + 256) {
 			ATChecksumEngineSHA256 sha256;
 			sha256.Process(header, 16);
 			sha256.Process(mImage.data(), len);
-			mImageFileSHA256 = sha256.Finalize();
+			imageFileSHA256 = sha256.Finalize();
 		}
 
 		mTimingMode = kATDiskTimingMode_Any;
@@ -552,6 +552,8 @@ void ATDiskImage::Load(const wchar_t *origPath, const wchar_t *imagePath, bool h
 	else
 		mPath.clear();
 
+	mImageFileCRC = imageFileCRC;
+	mImageFileSHA256 = imageFileSHA256;
 	mbDirty = false;
 	mbDiskFormatDirty = false;
 	mbHasDiskSource = hasWritableSourceType;
@@ -1870,6 +1872,9 @@ void ATDiskImage::Save(const wchar_t *s, ATDiskImageFormat format) {
 	}
 
 	for(const PhysSectorInfo& psi : mPhysSectors) {
+		if (psi.mVirtIndex == UINT32_MAX)
+			continue;
+
 		if (!supportErrors) {
 			if (psi.mFDCStatus != 0xFF)
 				throw MyError("Cannot save disk image: disk contains sector errors.");
@@ -1976,7 +1981,8 @@ void ATDiskImage::ReadPhysicalSector(uint32 index, void *data, uint32 len) {
 		len = psec.mPhysicalSize;
 
 	const uint32 copyLen = std::min<uint32>(len, psec.mImageSize);
-	memcpy(data, mImage.data() + psec.mImageOffset, copyLen);
+	if (copyLen)
+		memcpy(data, mImage.data() + psec.mImageOffset, copyLen);
 
 	if (copyLen < len)
 		memset((char *)data + copyLen, 0, len - copyLen);
@@ -1998,11 +2004,11 @@ void ATDiskImage::WritePhysicalSector(uint32 index, const void *data, uint32 len
 		psi.mImageOffset = mImageFreeList.Allocate(psi.mImageSize, mImage);
 	}
 
-	uint8 *dst = mImage.data() + psi.mImageOffset;
-	memcpy(dst, data, len);
+	if (len)
+		memcpy(mImage.data() + psi.mImageOffset, data, len);
 
 	if (len < psi.mImageSize)
-		memset(dst + len, 0, psi.mImageSize - len);
+		memset(mImage.data() + psi.mImageOffset + len, 0, psi.mImageSize - len);
 
 	psi.mbDirty = true;
 	if (psi.mFDCStatus != fdcStatus)
@@ -2030,7 +2036,8 @@ uint32 ATDiskImage::ReadVirtualSector(uint32 index, void *data, uint32 len) {
 
 	if (len) {
 		const uint32 copyLen = std::min<uint32>(len, psi.mImageSize);
-		memcpy(data, mImage.data() + psi.mImageOffset, copyLen);
+		if (copyLen)
+			memcpy(data, mImage.data() + psi.mImageOffset, copyLen);
 
 		if (copyLen < len)
 			memset((char *)data + copyLen, 0, len - copyLen);
@@ -2050,12 +2057,12 @@ bool ATDiskImage::WriteVirtualSector(uint32 index, const void *data, uint32 len)
 
 	PhysSectorInfo& psi = mPhysSectors[vsi.mFirstPhysSector];
 
-	if (len < psi.mImageSize) {
-		memcpy(mImage.data() + psi.mImageOffset, data, len);
-		memset(mImage.data() + psi.mImageOffset + len, 0, psi.mImageSize - len);
-	} else {
-		memcpy(mImage.data() + psi.mImageOffset, data, std::min<uint32>(len, psi.mImageSize));
-	}
+	const uint32 copyLen = std::min<uint32>(len, psi.mImageSize);
+	if (copyLen)
+		memcpy(mImage.data() + psi.mImageOffset, data, copyLen);
+	if (copyLen < psi.mImageSize)
+		memset(mImage.data() + psi.mImageOffset + copyLen, 0, psi.mImageSize - copyLen);
+
 	psi.mbDirty = true;
 	mbDirty = true;
 	mImageFileCRC.reset();
@@ -2119,6 +2126,8 @@ uint32 ATDiskImage::AddPhysicalSector(uint32 virtIndex, const ATDiskPhysicalSect
 
 	mbDirty = true;
 	mbDiskFormatDirty = true;
+	mImageFileCRC.reset();
+	mImageFileSHA256.reset();
 
 	NotifyDiskEdit(ATDiskEditEvent::PhysSectorAdded, virtIndex, physIndex);
 
@@ -2174,6 +2183,8 @@ void ATDiskImage::RemovePhysicalSector(uint32 physIndex) {
 
 	mbDirty = true;
 	mbDiskFormatDirty = true;
+	mImageFileCRC.reset();
+	mImageFileSHA256.reset();
 }
 
 void ATDiskImage::RemoveAllPhysicalSectorsForVirtualSector(uint32 virtIndex) {

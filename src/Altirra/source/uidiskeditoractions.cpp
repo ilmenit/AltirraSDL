@@ -35,8 +35,13 @@ void ATUIDiskEditorActionUpdatePSecInfos::Execute(IATEditableDiskImage& image, A
 		ATDiskPhysicalSectorInfo psi;
 		image.GetPhysicalSectorInfo(edit.mPhysIndex, psi);
 
-		// the image size and physical size must not change
-		if (psi.mImageSize != edit.mPhysInfo.mImageSize || psi.mPhysicalSize != edit.mPhysInfo.mPhysicalSize)
+		// Disk offsets and the dirty bit can change on save. Only compare
+		// geometry and metadata that are relevant to the edit.
+		const auto& expected = edit.mExpectedInfo;
+		if (psi.mImageSize != edit.mPhysInfo.mImageSize || psi.mPhysicalSize != edit.mPhysInfo.mPhysicalSize ||
+			psi.mImageSize != expected.mImageSize || psi.mPhysicalSize != expected.mPhysicalSize ||
+			psi.mbMFM != expected.mbMFM || psi.mRotPos != expected.mRotPos ||
+			psi.mFDCStatus != expected.mFDCStatus || psi.mWeakDataOffset != expected.mWeakDataOffset)
 			throw ATUIDiskEditorActionConflictException();
 	}
 
@@ -48,6 +53,7 @@ void ATUIDiskEditorActionUpdatePSecInfos::Execute(IATEditableDiskImage& image, A
 		image.UpdatePhysicalSector(edit.mPhysIndex, edit.mPhysInfo);
 
 		edit.mPhysInfo = psi;
+		image.GetPhysicalSectorInfo(edit.mPhysIndex, edit.mExpectedInfo);
 	}
 }
 

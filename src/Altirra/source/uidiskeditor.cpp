@@ -596,6 +596,9 @@ void ATUIDiskEditorDialog::OnCmdSaveAs() {
 	if (!mpEditableDiskImage)
 		return;
 
+	const auto image = mpEditableDiskImage;
+	const sint32 diskInterfaceNo = mDiskInterfaceNo;
+
 	VDFileDialogOption opts[]={
 		{ VDFileDialogOption::kSelectedFilter, 0 },
 		{ VDFileDialogOption::kEnd }
@@ -614,6 +617,9 @@ void ATUIDiskEditorDialog::OnCmdSaveAs() {
 
 	if (path.empty())
 		return;
+
+	if (mpEditableDiskImage.get() != image.get() || mDiskInterfaceNo != diskInterfaceNo)
+		throw VDException("The disk image changed while Save As was open.");
 
 	const ATDiskImageFormat format = ATUIGetSaveDiskImageFormatFromFilterIndex(optVals[0]);
 
@@ -685,8 +691,11 @@ void ATUIDiskEditorDialog::OnCmdDelete() {
 		mpDiskView->ClearSelection();
 
 		mpEditableDiskImage->RemovePhysicalSector(psec);
+		if (mpDiskInterface)
+			mpDiskInterface->OnDiskChanged(false);
 
 		mpDiskView->Refresh();
+		UpdateCaption();
 	}
 }
 
@@ -714,9 +723,12 @@ void ATUIDiskEditorDialog::OnCmdDuplicate() {
 		psi.mRotPos -= floorf(psi.mRotPos);
 
 		const uint32 newPsec = mpEditableDiskImage->AddPhysicalSector(vsec, psi, true, sectorBuf.data(), sectorBuf.size());
+		if (mpDiskInterface)
+			mpDiskInterface->OnDiskChanged(false);
 
 		mpDiskView->Refresh();
 		mpDiskView->SetSelectedPhysIndex(newPsec);
+		UpdateCaption();
 	}
 }
 
@@ -775,6 +787,10 @@ void ATUIDiskEditorDialog::SetDiskImage(IATDiskImage *image, const wchar_t *path
 
 	if (mpDiskImage == image)
 		return;
+
+	ClearUndoRedo();
+	mPropertyViewVSecIndex = -1;
+	mPropertyViewPSecIndex = -1;
 
 	// unmount existing image
 	if (mpTabularView)
@@ -918,11 +934,19 @@ void ATUIDiskEditorDialog::UpdateSectorModeLabel() {
 }
 
 void ATUIDiskEditorDialog::OnDiskImageEdited(ATDiskEditEvent event, uint32 vsecIndex, uint32 psecIndex) {
-	if (mInhibitDiskEditHandler || !mpEditableDiskImage || !mpPropertyView)
+	if (mInhibitDiskEditHandler || !mpEditableDiskImage)
 		return;
 
-	if (mPropertyViewPSecIndex != (sint32)psecIndex)
+	if (event != ATDiskEditEvent::PhysSectorChanged)
+		ClearUndoRedo();
+
+	if (!mpPropertyView || mPropertyViewPSecIndex != (sint32)psecIndex)
 		return;
+	if (event == ATDiskEditEvent::PhysSectorRemoving) {
+		mPropertyViewVSecIndex = -1;
+		mPropertyViewPSecIndex = -1;
+		return;
+	}
 
 	ATDiskPhysicalSectorInfo psi;
 	mpDiskImage->GetPhysicalSectorInfo(psecIndex, psi);
@@ -931,18 +955,19 @@ void ATUIDiskEditorDialog::OnDiskImageEdited(ATDiskEditEvent event, uint32 vsecI
 }
 
 void ATUIDiskEditorDialog::OnSelectedSectorChanged(sint32 vsecIndex, sint32 psecIndex) {
+	mPropertyViewVSecIndex = vsecIndex;
+	mPropertyViewPSecIndex = psecIndex;
 	if (mpPropertyView && vsecIndex >= 0 && psecIndex >= 0) {
 		ATDiskPhysicalSectorInfo psi;
 		mpDiskImage->GetPhysicalSectorInfo((uint32)psecIndex, psi);
 
-		mPropertyViewVSecIndex = vsecIndex;
-		mPropertyViewPSecIndex = psecIndex;
 		mpPropertyView->SetSector(vsecIndex, psecIndex, psi, mpDiskImage->GetGeometry());
 	}
 }
 
 void ATUIDiskEditorDialog::OnSectorPropertyChanged(uint32 vsecIndex, uint32 psecIndex, const ATDiskPhysicalSectorInfo& psi, ATUIDiskEditorSectorProperty prop) {
-	if (!mpEditableDiskImage || !mpEditableDiskImage->IsValidPhysicalSector(psecIndex))
+	if (!mpEditableDiskImage || mPropertyViewPSecIndex != (sint32)psecIndex ||
+		mPropertyViewVSecIndex != (sint32)vsecIndex || !mpEditableDiskImage->IsValidPhysicalSector(psecIndex))
 		return;
 
 	ATDiskPhysicalSectorInfo psiOld;
@@ -971,6 +996,7 @@ void ATUIDiskEditorDialog::OnSectorPropertyChanged(uint32 vsecIndex, uint32 psec
 		sectorEdit.mVirtIndex = vsecIndex;
 		sectorEdit.mPhysIndex = psecIndex;
 		sectorEdit.mPhysInfo = psiOld;
+		mpEditableDiskImage->GetPhysicalSectorInfo(psecIndex, sectorEdit.mExpectedInfo);
 
 		OnPushUndo(std::move(action));
 	}
@@ -1011,8 +1037,11 @@ void ATUIDiskEditorDialog::OnEditSector(uint32 vsecIndex, uint32 psecIndex) {
 			vdfastvector<uint8> buf(psi.mPhysicalSize, 0);
 			mpEditableDiskImage->ReadPhysicalSector(psecIndex, buf.data(), psi.mPhysicalSize);
 
+			const auto image = mpEditableDiskImage;
 			ATUIDiskEditorSectorDataDialog dlg(buf, label.c_str());
 			if (dlg.ShowDialog((VDGUIHandle)GetWindowHandle())) {
+				if (mpEditableDiskImage.get() != image.get())
+					throw VDException("The disk image changed while the sector editor was open.");
 				const auto newSectorData = dlg.GetSectorData();
 
 				auto updateAction = vdmakerefcounted<ATUIDiskEditorActionUpdatePSecData>();

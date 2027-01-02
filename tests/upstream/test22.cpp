@@ -15,6 +15,7 @@
 #include <at/atio/diskfs.h>
 #include "directorywatcher.h"
 #include "diskvirtimage.h"
+#include "uidiskeditoractions.h"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -257,6 +258,71 @@ int main() {
 		atx->GetPhysicalSectorInfo(virtualSector.mFirstPhysSector, physicalSector);
 		Check(physicalSector.mFDCStatus == 0xF7 && std::abs(physicalSector.mRotPos - 0.25f) < 0.001f,
 			"ATX metadata edit did not survive flush and reload");
+		// A deleted phantom leaves a free physical slot. Its old error status
+		// must not restrict the formats available for the remaining sectors.
+		const auto cleanPath = VDMakePath(VDStringSpanW(path), VDStringSpanW(L"disk.atr"));
+		ATLoadDiskImage(cleanPath.c_str(), ~atx);
+		Check(atx->GetImageFileCRC().has_value() && atx->GetImageFileSHA256().has_value(),
+			"Loaded disk was missing its source fingerprints");
+		editable = vdpoly_cast<IATEditableDiskImage *>(atx.get());
+		atx->GetVirtualSectorInfo(3, virtualSector);
+		atx->GetPhysicalSectorInfo(virtualSector.mFirstPhysSector, physicalSector);
+		physicalSector.mFDCStatus = 0xF7;
+		editable->AddPhysicalSector(3, physicalSector, true, nullptr, 0);
+		const bool invalidatedOnAdd = !atx->GetImageFileCRC() && !atx->GetImageFileSHA256();
+		atx->Save(atxPath.c_str(), kATDiskImageFormat_ATX);
+		atx = nullptr;
+		ATLoadDiskImage(atxPath.c_str(), ~atx);
+		Check(atx->GetImageFileCRC().has_value() && atx->GetImageFileSHA256().has_value(),
+			"Loaded ATX was missing its source fingerprints");
+		editable = vdpoly_cast<IATEditableDiskImage *>(atx.get());
+		atx->GetVirtualSectorInfo(3, virtualSector);
+		Check(virtualSector.mNumPhysSectors == 2, "Phantom sector did not survive ATX save");
+		// The ATX writer orders sectors by angle. Equal-angle sectors can
+		// reload in either order, so identify the damaged copy by status.
+		uint32 damagedIndex = UINT32_MAX;
+		bool foundCleanSector = false;
+		for (const auto& physical : atx->GetPhysicalSectorsForVirtualSector(3)) {
+			if (physical.mPhysInfo.mFDCStatus == 0xF7)
+				damagedIndex = physical.mPhysIndex;
+			if (physical.mPhysInfo.mFDCStatus == 0xFF)
+				foundCleanSector = true;
+		}
+		Check(damagedIndex != UINT32_MAX && foundCleanSector, "ATX phantom or normal sector lost its FDC status");
+		editable->RemovePhysicalSector(damagedIndex);
+		const bool invalidatedOnRemove = !atx->GetImageFileCRC() && !atx->GetImageFileSHA256();
+		const auto outputPath = VDMakePath(VDStringSpanW(path), VDStringSpanW(L"without-phantom.atr"));
+		atx->Save(outputPath.c_str(), kATDiskImageFormat_ATR);
+		Check(invalidatedOnAdd && invalidatedOnRemove, "Editing the sector layout retained stale source fingerprints");
+
+		// Validate all sectors before applying a grouped rotation. A drive
+		// update to a later sector must not leave the earlier edits applied.
+		auto action = vdmakerefcounted<ATUIDiskEditorActionUpdatePSecInfos>();
+		for (uint32 vsec : {3u, 4u}) {
+			atx->GetVirtualSectorInfo(vsec, virtualSector);
+			atx->GetPhysicalSectorInfo(virtualSector.mFirstPhysSector, physicalSector);
+			auto next = physicalSector;
+			next.mRotPos = 0.75f;
+			action->mSectorEdits.push_back({vsec, virtualSector.mFirstPhysSector, next, physicalSector});
+		}
+		physicalSector.mFDCStatus = 0xF7;
+		editable->UpdatePhysicalSector(virtualSector.mFirstPhysSector, physicalSector);
+		vdrefptr<ATUIDiskEditorAction> actionRef = action;
+		bool conflict = false;
+		try {
+			action->Execute(*editable, actionRef);
+		} catch (const ATUIDiskEditorActionConflictException&) {
+			conflict = true;
+		}
+		Check(conflict, "Disk editor overwrote intervening sector metadata");
+		const auto& first = action->mSectorEdits.front();
+		atx->GetPhysicalSectorInfo(first.mPhysIndex, physicalSector);
+		Check(physicalSector.mRotPos == first.mExpectedInfo.mRotPos,
+			"Conflicting grouped edit changed a sector before validating the full group");
+		atx->ReadPhysicalSector(first.mPhysIndex, nullptr, 0);
+		Check(atx->ReadVirtualSector(first.mVirtIndex, nullptr, 0) == 0,
+			"Zero-length sector read reported data");
+
 		puts("Passed test22 Unicode, URL, persistence and geometry regressions");
 		return 0;
 	} catch (const VDException& e) {

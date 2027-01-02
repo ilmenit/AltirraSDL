@@ -8,6 +8,9 @@
 - Added **Tools → Disk Editor** for physical sector data, FDC status and
   rotational position. It can open files and mounted images, display disk,
   linear, grid and table views, and edit unusual ATX and PRO layouts.
+- Disk Editor now checks that the same disk is still mounted when Save As
+  completes. Deleted phantom sectors no longer block a standard ATR export,
+  and undo detects intervening sector changes.
 - Imported the 4.50 final fixes for VBXE overlay collisions and 5200 MEMAC
   access, cartridge bank switching and flash, and 65C816 I/O mirroring.
 
