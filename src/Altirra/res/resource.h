@@ -174,6 +174,7 @@
 #define IDR_PERFANALYZER_TAPE_MENU      268
 #define IDD_ADJUST_SCREENFX_HDR         269
 #define IDR_FIRMWARE_CONTEXT_MENU       270
+#define IDR_DISKEDITOR_MENU             271
 #define IDB_PNG1                        272
 #define IDB_FIRMWARE_ICONS              272
 #define IDD_FIRMWARE_KNOWN              273
@@ -187,6 +188,12 @@
 #define IDR_PRINTER_1020_PENUP          282
 #define IDR_DBGBREAKPOINTS_ACCEL        283
 #define IDD_COMPATDB_EDITTAG            284
+#define IDD_DISKEDITOR_SELIMAGE         285
+#define IDD_DISKEDITOR_TABULARVIEW      286
+#define IDD_DISKSECTORPROPS             287
+#define IDR_DISKEDITOR_ACCEL            288
+#define IDD_DISKEDITOR_SECTORDATA       289
+#define IDD_DISKEDITOR_PROPEDIT         290
 #define IDI_DISK                        500
 #define IDI_TAPE                        501
 #define IDI_XEX                         502
@@ -988,6 +995,7 @@
 #define IDC_REFERENCE_IMAGE             1318
 #define IDC_HSCROLLBAR2                 1318
 #define IDC_VSCROLLBAR                  1318
+#define IDC_HEXVIEW                     1318
 #define IDC_RADIO1                      1319
 #define IDC_SIOACCEL_SIOV               1319
 #define IDC_ENHTEXT_NONE                1319
@@ -1130,6 +1138,9 @@
 #define IDC_AUDIOBITRATE_VALUE          1365
 #define IDC_STATIC_VIDEOBITRATE         1366
 #define IDC_STATIC_AUDIOBITRATE         1367
+#define IDD_DISKEDITOR                  1368
+#define IDD_DISKEDITOR_PROPCOMBO        1369
+#define IDD_DISKEDITOR_PROPMENU         1370
 #define IDC_CHECK4                      1371
 #define IDC_USESYSTEMSDR                1371
 #define IDC_REWIND                      1371
@@ -1182,6 +1193,7 @@
 #define IDC_LIST1                       1417
 #define IDC_TYPES                       1417
 #define IDC_SPLIT1                      1421
+#define IDC_BUTTON                      1421
 #define IDC_STATIC_CHEATS               1422
 #define IDC_STATIC_COLOR                1423
 #define IDC_DISPLAY_NAME                1424
@@ -1543,6 +1555,11 @@
 #define ID_PAPERTYPE_CONTINOUS12        40834
 #define ID_PAPERTYPE_CONT12             40835
 #define ID_CONTEXT_MOUNTFOLDER          40842
+#define ID_FILE_OPENMOUNTEDIMAGE        40843
+#define ID_EDIT_DUPLICATE               40844
+#define ID_VIEW_SHOWSECTORORDERCOLORS   40845
+#define ID_VIEW_SHOWSECTORERRORCOLORS   40846
+#define ID_EDIT_EXPLORE                 40847
 #define ID_INPUT_PORT1_NONE             45000
 #define ID_INPUT_PORT2_NONE             45100
 #define ID_INPUT_PORT3_NONE             45200
@@ -1556,9 +1573,9 @@
 #ifdef APSTUDIO_INVOKED
 #ifndef APSTUDIO_READONLY_SYMBOLS
 #define _APS_NO_MFC                     1
-#define _APS_NEXT_RESOURCE_VALUE        285
-#define _APS_NEXT_COMMAND_VALUE         40843
-#define _APS_NEXT_CONTROL_VALUE         1432
+#define _APS_NEXT_RESOURCE_VALUE        293
+#define _APS_NEXT_COMMAND_VALUE         40852
+#define _APS_NEXT_CONTROL_VALUE         1429
 #define _APS_NEXT_SYMED_VALUE           113
 #endif
 #endif

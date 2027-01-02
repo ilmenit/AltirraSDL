@@ -3618,7 +3618,7 @@ int CALLBACK WinMain(HINSTANCE, HINSTANCE, LPSTR, int nCmdShow) {
 				ATStartupLog("Loading options");
 				ATOptionsLoad();
 
-				ATStartupLog("Loading settings");
+				ATStartupLog("Loading early settings");
 				LoadSettingsEarly();
 
 				ATInitDisplayOptions();
@@ -3700,6 +3700,9 @@ public:
 private:
 	HMODULE mhmod = nullptr;
 };
+
+void ATRunAsDiskEditor();
+int ATRunAsMainProgram(int nCmdShow, ATSettingsCategory categoriesToIgnore);
 
 int RunInstance(int nCmdShow, ATSettingsCategory categoriesToIgnore) {
 	ATStartupLog("Preloading DLLs");
@@ -3826,6 +3829,34 @@ int RunInstance(int nCmdShow, ATSettingsCategory categoriesToIgnore) {
 	ATUIInitVirtualKeyMap(g_kbdOpts);
 	ATUILoadAccelTables();
 
+	int returnCode = 0;
+
+	if (g_ATCmdLine.FindAndRemoveSwitch(L"diskeditor"))
+		ATRunAsDiskEditor();
+	else
+		returnCode = ATRunAsMainProgram(nCmdShow, categoriesToIgnore);
+
+	ATShutdownUIPanes();
+	ATShutdownUIFrameSystem();
+	ATUIShutdownThemes();
+
+	ATStartupLog("Shutting down UI accessibility");
+	ATUIAccShutdown();
+
+#ifdef ATNRELEASE
+	ATStartupLog("Shutting down logging");
+	ATShutdownOSTracing();
+#endif
+
+	return returnCode;
+}
+
+void ATRunAsDiskEditor() {
+	void ATUIShowDialogDiskEditorStandalone(const wchar_t *pathOpt);
+	ATUIShowDialogDiskEditorStandalone(nullptr);
+}
+
+int ATRunAsMainProgram(int nCmdShow, ATSettingsCategory categoriesToIgnore) {
 	ATStartupLog("Creating main window");
 	WNDCLASS wc = {};
 	wc.lpszClassName = _T("AltirraMainWindow");
@@ -3995,7 +4026,7 @@ int RunInstance(int nCmdShow, ATSettingsCategory categoriesToIgnore) {
 	}
 
 	ATStartupLog("Running main loop");
-	int returnCode = RunMainLoop(hwnd);
+	const auto returnCode = RunMainLoop(hwnd);
 
 	ATStartupLog("Beginning exit");
 
@@ -4061,18 +4092,6 @@ int RunInstance(int nCmdShow, ATSettingsCategory categoriesToIgnore) {
 	g_winCaptionUpdater = nullptr;
 
 	ATShutdownPortMenus();
-
-	ATShutdownUIPanes();
-	ATShutdownUIFrameSystem();
-	ATUIShutdownThemes();
-
-	ATStartupLog("Shutting down UI accessibility");
-	ATUIAccShutdown();
-
-#ifdef ATNRELEASE
-	ATStartupLog("Shutting down logging");
-	ATShutdownOSTracing();
-#endif
 
 	ATStartupLog("Shutting down WinSock");
 	ATSocketShutdown();

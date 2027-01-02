@@ -379,9 +379,28 @@ const VDDisplayRendererCaps& VDDisplayRenderer3D::GetCaps() {
 	return mCaps;
 }
 
+vdfloat2 VDDisplayRenderer3D::GetViewportOffsetF() const {
+	return vdfloat2 { (float)mOffsetX, (float)mOffsetY };
+}
+
+vdfloat2 VDDisplayRenderer3D::GetTargetSizeF() const {
+	return vdfloat2 { (float)mClipRect.width(), (float)mClipRect.height() };
+}
+
 void VDDisplayRenderer3D::SetColorRGB(uint32 color) {
 	mColor = color;
 	mNativeColor = (VDSwizzleU32(color) >> 8) | 0xFF000000;
+}
+
+void VDDisplayRenderer3D::Clear() {
+	FillVertex v[4] = {
+		{ 0.0f, 0.0f, mNativeColor },
+		{ 0.0f, (float)mHeight, mNativeColor },
+		{ (float)mWidth, 0.0f, mNativeColor },
+		{ (float)mWidth, (float)mHeight, mNativeColor },
+	};
+
+	AddQuads(v, 1, false);
 }
 
 void VDDisplayRenderer3D::FillRect(sint32 x, sint32 y, sint32 w, sint32 h) {
@@ -396,6 +415,23 @@ void VDDisplayRenderer3D::FillRect(sint32 x, sint32 y, sint32 w, sint32 h) {
 		{ (float)x, (float)(y + h), mNativeColor },
 		{ (float)(x + w), (float)y, mNativeColor },
 		{ (float)(x + w), (float)(y + h), mNativeColor },
+	};
+
+	AddQuads(v, 1, false);
+}
+
+void VDDisplayRenderer3D::FillRectF(const vdfloat2& pos, const vdfloat2& size) {
+	if (size.x <= 0.0f || size.y <= 0.0f)
+		return;
+
+	vdfloat2 pt1 = pos + vdfloat2 { (float)mOffsetX, (float)mOffsetY };
+	vdfloat2 pt2 = pt1 + size;
+
+	FillVertex v[4] = {
+		{ pt1.x, pt1.y, mNativeColor },
+		{ pt1.x, pt2.y, mNativeColor },
+		{ pt2.x, pt1.y, mNativeColor },
+		{ pt2.x, pt2.y, mNativeColor },
 	};
 
 	AddQuads(v, 1, false);
@@ -916,6 +952,11 @@ void VDDisplayRenderer3D::PopViewport() {
 	mpContext->SetScissorRect(mClipRect);
 
 	mViewportStack.pop_back();
+}
+
+void VDDisplayRenderer3D::AddOffset(sint32 dx, sint32 dy) {
+	mOffsetX += dx;
+	mOffsetY += dy;
 }
 
 IVDDisplayRenderer *VDDisplayRenderer3D::BeginSubRender(const vdrect32& r, VDDisplaySubRenderCache& cache) {

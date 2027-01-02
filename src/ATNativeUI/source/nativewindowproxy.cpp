@@ -19,6 +19,7 @@
 #include <windows.h>
 #include <vd2/system/w32assist.h>
 #include <at/atnativeui/nativewindowproxy.h>
+#include <at/atnativeui/uiframe.h>
 
 void ATUINativeWindowProxy::SetVisible(bool visible) {
 	if (mhwnd)
@@ -202,6 +203,10 @@ void ATUINativeWindowProxy::SetArea(const vdrect32& r) {
 		SetWindowPos(mhwnd, NULL, r.left, r.top, std::max<sint32>(0, r.width()), std::max<sint32>(0, r.height()), SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE);
 }
 
+sint32 ATUINativeWindowProxy::GetWindowDpi() const {
+	return mhwnd ? ATUIGetWindowDpiW32(mhwnd) : 96;
+}
+
 void ATUINativeWindowProxy::BringToFront() {
 	if (!mhwnd)
 		return;
@@ -309,6 +314,11 @@ void ATUINativeWindowProxy::InvalidateArea(const vdrect32& r) {
 
 		InvalidateRect(mhwnd, &r2, TRUE);
 	}
+}
+
+void ATUINativeWindowProxy::ScrollArea(sint32 dx, sint32 dy) {
+	if (mhwnd && (dx || dy))
+		::ScrollWindowEx(mhwnd, dx, dy, nullptr, nullptr, nullptr, nullptr, SW_ERASE | SW_INVALIDATE);
 }
 
 void ATUINativeWindowProxy::SetCapture() {

@@ -387,6 +387,12 @@ void ATDiskInterface::OnDiskModified() {
 void ATDiskInterface::OnDiskChanging() {
 	NotifyStateSuspend();
 
+	mDiskChangingHandlers.NotifyAllDirect(
+		[](auto v) {
+			(*v)(true);
+		}
+	);
+
 	for(auto *client : mClients)
 		client->OnDiskChanging();
 
@@ -397,6 +403,12 @@ void ATDiskInterface::OnDiskChanged(bool mediaRemoved) {
 	NotifyStateSuspend();
 
 	OnDiskModified();
+
+	mDiskChangingHandlers.NotifyAllDirect(
+		[](auto v) {
+			(*v)(false);
+		}
+	);
 
 	for(auto *client : mClients)
 		client->OnDiskChanged(mediaRemoved);
@@ -469,6 +481,14 @@ void ATDiskInterface::AddStateChangeHandler(const vdfunction<void()> *fn) {
 
 void ATDiskInterface::RemoveStateChangeHandler(const vdfunction<void()> *fn) {
 	mStateChangeHandlers.Remove(fn);
+}
+
+void ATDiskInterface::AddDiskChangingHandler(const vdfunction<void(bool)> *fn) {
+	mDiskChangingHandlers.Add(fn);
+}
+
+void ATDiskInterface::RemoveDiskChangingHandler(const vdfunction<void(bool)> *fn) {
+	mDiskChangingHandlers.Remove(fn);
 }
 
 bool ATDiskInterface::IsImageSupported(const IATDiskImage& image) const {

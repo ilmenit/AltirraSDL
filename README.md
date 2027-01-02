@@ -38,7 +38,7 @@ AltirraSDL provides an SDL3 frontend for graphics, input, and audio,
 and Dear ImGui for the user interface. It uses upstream Altirra’s
 emulation engine, with cross-platform adaptations
 and targeted fixes maintained in this fork. The current upstream baseline is
-**Altirra 4.50 test32** (project/package version **4.50.32**).
+**Altirra 4.60 test1** (project/package version **4.60.1**).
 
 ### Goals
 

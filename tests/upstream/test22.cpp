@@ -7,6 +7,7 @@
 #include <vd2/vdjson/jsonvalue.h>
 #include <at/attest/test.h>
 #include <at/atcore/vfs.h>
+#include <at/atcore/decmath.h>
 #include <at/atio/image.h>
 #include <at/atio/vdiskimage.h>
 #include <at/atio/diskimage.h>
@@ -14,6 +15,7 @@
 #include <at/atio/diskfs.h>
 #include "directorywatcher.h"
 #include "diskvirtimage.h"
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -223,6 +225,38 @@ int main() {
 			Check(reloaded->ReadVirtualSector(3, actual, sizeof actual) == sizeof actual &&
 				!memcmp(actual, written, sizeof actual), "Disk flush did not reach the image file");
 		}
+		const auto fp = [](double x) { return ATDecFloatOpt(ATDecFloat::FromDouble(x)); };
+		Check(fp(0) * fp(1e90) == fp(0) && fp(-1e90) * fp(0) == fp(0),
+			"Fast multiply assigned a nonzero exponent to zero");
+		Check(fp(1e49) * fp(1e49) == ATDecFloatOpt() && fp(1e48) / fp(1e-50) == ATDecFloatOpt(),
+			"Fast math accepted results at the overflow boundary");
+		Check(fp(1e49) * fp(-1e48) == fp(-1e97) && fp(1e48) / fp(2e-50) == fp(5e97),
+			"Fast math rejected a normalized result near overflow");
+		Check(fp(1e-49) * fp(1e-49) == fp(1e-98) && fp(1e-98) / fp(1.01) == fp(0),
+			"Fast math mishandled the normalization boundary near underflow");
+
+		// Metadata-only edits must become dirty and survive a real ATX rewrite.
+		const auto atxPath = VDMakePath(VDStringSpanW(path), VDStringSpanW(L"metadata.atx"));
+		vdrefptr<IATDiskImage> atx;
+		ATCreateDiskImage(720, 3, 128, ~atx);
+		atx->Save(atxPath.c_str(), kATDiskImageFormat_ATX);
+		auto *editable = vdpoly_cast<IATEditableDiskImage *>(atx.get());
+		Check(editable != nullptr, "ATX did not expose the editable image interface");
+		ATDiskVirtualSectorInfo virtualSector;
+		atx->GetVirtualSectorInfo(3, virtualSector);
+		ATDiskPhysicalSectorInfo physicalSector;
+		atx->GetPhysicalSectorInfo(virtualSector.mFirstPhysSector, physicalSector);
+		physicalSector.mRotPos = 0.25f;
+		physicalSector.mFDCStatus = 0xF7;
+		editable->UpdatePhysicalSector(virtualSector.mFirstPhysSector, physicalSector);
+		Check(atx->IsDirty(), "Metadata-only disk edit was not marked dirty");
+		atx->Flush();
+		atx = nullptr;
+		ATLoadDiskImage(atxPath.c_str(), ~atx);
+		atx->GetVirtualSectorInfo(3, virtualSector);
+		atx->GetPhysicalSectorInfo(virtualSector.mFirstPhysSector, physicalSector);
+		Check(physicalSector.mFDCStatus == 0xF7 && std::abs(physicalSector.mRotPos - 0.25f) < 0.001f,
+			"ATX metadata edit did not survive flush and reload");
 		puts("Passed test22 Unicode, URL, persistence and geometry regressions");
 		return 0;
 	} catch (const VDException& e) {

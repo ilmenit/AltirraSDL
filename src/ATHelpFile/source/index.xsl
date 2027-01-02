@@ -1,6 +1,6 @@
 <?xml version='1.0' standalone='yes'?>
 <xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:html="http://www.w3.org/1999/xhtml">
-  <xsl:output method="html"/>
+  <xsl:output method="html" encoding="utf-8"/>
 
   <xsl:template match="/topic">
     <html>

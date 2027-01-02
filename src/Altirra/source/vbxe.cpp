@@ -444,9 +444,7 @@ sint32 ATVBXEEmulator::TryMapCPUAddressToLocal(uint16 addr) const {
 	const bool memacAEnabled = (mMemAcBankA & 0x80) && (mMemAcControl & 0x08);
 
 	if (mb5200Mode) {
-		// MERGE NOTE: match the always-enabled 5200 hardware window and
-		// its actual 4K bank selection, including the 512K wrap.
-		if (addr >= 0xD800 && addr < 0xE800) {
+		if (memacAEnabled && addr >= 0xD800 && addr < 0xE800) {
 			return (uint32)((mMemAcBankA & 0x7F) << 12) + (addr - 0xD800);
 		}
 
@@ -527,7 +525,8 @@ void ATVBXEEmulator::DumpStatus() {
 	};
 
 	if (mb5200Mode) {
-		ATConsolePrintf("MEMAC Window A:    $%02X | $D800-$E7FF -> $%05X\n", mMemAcBankA, (uint32)(mMemAcBankA & 0xF8) << 12);
+		ATConsolePrintf("MEMAC Window A:    $%02X | $D800-$E7FF -> $%05X - %s\n", mMemAcBankA, (uint32)(mMemAcBankA & 0x7F) << 12,
+			kBankModes[mMemAcBankA & 0x80 ? (mMemAcControl >> 2) & 3 : 0]);
 	} else {
 		ATConsolePrintf("MEMAC Window A:    $%02X | $%04X-$%04X -> $%05X - %s\n", mMemAcBankA, winABase, winALimit - 1, (uint32)(mMemAcBankA & kBankAMask[mMemAcControl & 3]) << 12,
 			kBankModes[mMemAcBankA & 0x80 ? (mMemAcControl >> 2) & 3 : 0]);
@@ -1840,15 +1839,24 @@ void ATVBXEEmulator::ShutdownMemoryMaps() {
 void ATVBXEEmulator::UpdateMemoryMaps() {
 	if (mb5200Mode) {
 		// Window A ($D800-E7FF)
-		// MERGE NOTE: retain the old mapping's 512K wrap for debugger
-		// addresses as well as the callback's actual memory accesses.
-		const uint32 baseA = ((uint32)mMemAcBankA << 12) & 0x7F000;
-		mMemAcBankAOffset = baseA - 0xD800;
+		if (mMemAcBankA & 0x80) {
+			const uint32 baseA = (uint32)(mMemAcBankA & 0x7F) << 12;
+			mMemAcBankAOffset = baseA - 0xD800;
 
-		// MERGE NOTE: only A/2's mask includes $D800-E7FF. A/1 ends at
-		// $CFFF, so enabling it here silently disables the 5200 window.
-		mpMemMan->SetLayerAddressSpace(mpMemLayerMEMACA2, kATAddressSpace_VBXE + baseA);
-		mpMemMan->EnableLayer(mpMemLayerMEMACA2, true);
+			// MEMAC-A access - CPU/ANTIC
+			ATMemoryAccessMode accessMode = kATMemoryAccessMode_0;
+
+			if ((mMemAcControl & 0x08) != 0)
+				accessMode |= kATMemoryAccessMode_RW;
+
+			if ((mMemAcControl & 0x04) != 0)
+				accessMode |= kATMemoryAccessMode_A;
+
+			mpMemMan->SetLayerAddressSpace(mpMemLayerMEMACA2, kATAddressSpace_VBXE + baseA);
+			mpMemMan->SetLayerModes(mpMemLayerMEMACA2, accessMode);
+		} else {
+			mpMemMan->EnableLayer(mpMemLayerMEMACA2, false);
+		}
 	} else {
 		// Window B ($4000-7FFF)
 		if (mMemAcBankB & 0xC0) {
@@ -1989,23 +1997,23 @@ void ATVBXEEmulator::BeginScanline(uint32 y, uint32 *dst, const uint8 *mergeBuff
 	mDMACyclesOverlayStart = 0;
 	mBlitterEndScanTime = ATSCHEDULER_GETTIME(mpScheduler) + 114;
 
-	if (dst) {
-		// clear color cycles $00-$21 (V1.26-)			(188 cc visible)
-		// clear color cycles $00-$25 (V1.27+ CLIP=0)	(180 cc visible)
-		// clear color cycles $00-$2B (V1.27+ CLIP=1)	(168 cc visible)
-		size_t leftBorderWidthHRPixels = 34 * 4;
+	// clear color cycles $00-$21 (V1.26-)			(188 cc visible)
+	// clear color cycles $00-$25 (V1.27+ CLIP=0)	(180 cc visible)
+	// clear color cycles $00-$2B (V1.27+ CLIP=1)	(168 cc visible)
+	size_t leftBorderWidthHRPixels = 34 * 4;
 
-		if (mbVersion127OrHigher) {
-			if (mFeatureControl & 0x20)
-				leftBorderWidthHRPixels = 44 * 4;
-			else
-				leftBorderWidthHRPixels = 38 * 4;
-		}
+	if (mbVersion127OrHigher) {
+		if (mFeatureControl & 0x20)
+			leftBorderWidthHRPixels = 44 * 4;
+		else
+			leftBorderWidthHRPixels = 38 * 4;
+	}
 
+	if (dst)
 		VDMemset32(dst, mpPfPalette[mpColorTable[kColorBAK]], leftBorderWidthHRPixels);
 
-		mX = leftBorderWidthHRPixels >> 2;
-	}
+	// we need to set this even if output is disabled, as render can occur for collision
+	mX = leftBorderWidthHRPixels >> 2;
 
 	bool reloadAttrMap = false;
 
@@ -2227,6 +2235,14 @@ void ATVBXEEmulator::RenderScanline(int xend, bool pfpmrendered) {
 	if (x1 >= xend)
 		return;
 
+	// We can skip rendering if we don't have either overlay collisions or color output.
+	// Note that we also check if we have ANTIC input; if we don't, it means that we're in
+	// a partial scanline post-load and should ignore the render.
+	if (!mpDst && (!mOvCollMask || !mpAnticBuffer)) {
+		mX = xend;
+		return;
+	}
+
 	// render spans and process register changes
 	do {
 		int x2 = xend;
@@ -2339,50 +2355,63 @@ void ATVBXEEmulator::RenderScanline(int xend, bool pfpmrendered) {
 			if (x1h & 1) {
 				--x1h;
 
-				saveColor0 = mpDst[x1h*2 + 0];
-				saveColor1 = mpDst[x1h*2 + 1];
+				if (mpDst) {
+					saveColor0 = mpDst[x1h*2 + 0];
+					saveColor1 = mpDst[x1h*2 + 1];
+				}
+
 				savePri0 = mOvPriDecode[x1h*2 + 0];
 				savePri1 = mOvPriDecode[x1h*2 + 1];
 
 				oddRestore = true;
 			}
 
-			switch(mPRIOR & 0xc0) {
-				case 0x00:
-					if (hiresMode) {
-						if (mbExtendedColor1) {
-							if (mbExtendedColor0)
-								Render<false, RenderMode::HiresXcolorPF0>(x1h, xth, mbAttrMapEnabled);
-							else
-								Render<false, RenderMode::HiresXcolor>(x1h, xth, mbAttrMapEnabled);
-						} else {
-							if (mbExtendedColor0)
-								Render<false, RenderMode::HiresXcolorForcedPF1>(x1h, xth, mbAttrMapEnabled);
-							else
-								Render<false, RenderMode::Hires>(x1h, xth, mbAttrMapEnabled);
-						}
-					} else if (pfpmrendered)
-						Render<false, RenderMode::Lores>(x1h, xth, mbAttrMapEnabled);
-					else
-						Render<true, RenderMode::Lores>(x1h, xth, mbAttrMapEnabled);
-					break;
+			auto doRender = [=, this](auto colorOutputEnabled) {
+				switch(mPRIOR & 0xc0) {
+					case 0x00:
+						if (hiresMode) {
+							if (mbExtendedColor1) {
+								if (mbExtendedColor0)
+									Render<colorOutputEnabled, false, RenderMode::HiresXcolorPF0>(x1h, xth, mbAttrMapEnabled);
+								else
+									Render<colorOutputEnabled, false, RenderMode::HiresXcolor>(x1h, xth, mbAttrMapEnabled);
+							} else {
+								if (mbExtendedColor0)
+									Render<colorOutputEnabled, false, RenderMode::HiresXcolorForcedPF1>(x1h, xth, mbAttrMapEnabled);
+								else
+									Render<colorOutputEnabled, false, RenderMode::Hires>(x1h, xth, mbAttrMapEnabled);
+							}
+						} else if (pfpmrendered)
+							Render<colorOutputEnabled, false, RenderMode::Lores>(x1h, xth, mbAttrMapEnabled);
+						else
+							Render<colorOutputEnabled, true, RenderMode::Lores>(x1h, xth, mbAttrMapEnabled);
+						break;
 
-				case 0x40:
-					Render<false, RenderMode::Mode9>(x1h, xth, mbAttrMapEnabled);
-					break;
+					case 0x40:
+						Render<colorOutputEnabled, false, RenderMode::Mode9>(x1h, xth, mbAttrMapEnabled);
+						break;
 
-				case 0x80:
-					Render<false, RenderMode::Mode10>(x1h, xth, mbAttrMapEnabled);
-					break;
+					case 0x80:
+						Render<colorOutputEnabled, false, RenderMode::Mode10>(x1h, xth, mbAttrMapEnabled);
+						break;
 
-				case 0xC0:
-					Render<false, RenderMode::Mode11>(x1h, xth, mbAttrMapEnabled);
-					break;
-			}
+					case 0xC0:
+						Render<colorOutputEnabled, false, RenderMode::Mode11>(x1h, xth, mbAttrMapEnabled);
+						break;
+				}
+			};
+
+			if (mpDst)
+				doRender(std::true_type());
+			else
+				doRender(std::false_type());
 
 			if (oddRestore) {
-				mpDst[x1h*2 + 0] = saveColor0;
-				mpDst[x1h*2 + 1] = saveColor1;
+				if (mpDst) {
+					mpDst[x1h*2 + 0] = saveColor0;
+					mpDst[x1h*2 + 1] = saveColor1;
+				}
+
 				mOvPriDecode[x1h*2 + 0] = savePri0;
 				mOvPriDecode[x1h*2 + 1] = savePri1;
 			}
@@ -2395,10 +2424,15 @@ void ATVBXEEmulator::RenderScanline(int xend, bool pfpmrendered) {
 			x1h = xth;
 		}
 
-		if (mOvCollMask)
-			RenderOverlay<true>(x1, x2);
-		else
-			RenderOverlay<false>(x1, x2);
+		if (mpDst) {
+			if (mOvCollMask)
+				RenderOverlay<true, true>(x1, x2);
+			else
+				RenderOverlay<true, false>(x1, x2);
+		} else {
+			// mOvCollMask=true guaranteed by entry check
+			RenderOverlay<false, true>(x1, x2);
+		}
 
 		x1 = x2;
 	} while(x1 < xend);
@@ -2432,6 +2466,10 @@ uint32 ATVBXEEmulator::SenseScanline(int hpx1, int hpx2, const uint8 *weights) c
 	}
 
 	return sum;
+}
+
+void ATVBXEEmulator::CancelScanlineOutput() {
+	mpDst = nullptr;
 }
 
 void ATVBXEEmulator::EndScanline() {
@@ -2474,6 +2512,11 @@ void ATVBXEEmulator::EndScanline() {
 			mAttrAddr += mAttrStep;
 		}
 	}
+
+	mpAnticBuffer = nullptr;
+	mpAnticBuffer0 = nullptr;
+	mpMergeBuffer = nullptr;
+	mpMergeBuffer0 = nullptr;
 }
 
 void ATVBXEEmulator::AddRegisterChange(uint8 pos, uint8 addr, uint8 value) {
@@ -2768,7 +2811,7 @@ void ATVBXEEmulator::RenderAttrDefaultPixels(int x1h, int x2h) {
 
 ////////////////////////////////////////////////////////////////////////////////
 
-template<bool T_Blank, ATVBXEEmulator::RenderMode T_Mode>
+template<bool T_ColorOutputEnable, bool T_Blank, ATVBXEEmulator::RenderMode T_Mode>
 void ATVBXEEmulator::Render(int _x1h, int _x2h, bool _attrMapEnabled) {
 	// MERGE NOTE: use the portable attribute spelling for GCC/Clang.
 	auto run = [this](uint32 *VDRESTRICT dst, int x1h, int x2h, auto v126, auto attrMapEnabledConst) VDNOINLINE {
@@ -2908,8 +2951,10 @@ void ATVBXEEmulator::Render(int _x1h, int _x2h, bool _attrMapEnabled) {
 					// switch PF2 to PF3 based on hires mask
 					ic0 += (ic0 & PF2) & apx[0].mHiresFlag;
 					ic1 += (ic1 & PF2) & apx[1].mHiresFlag;
-					// Plain hires changes color selection only; collision and
-					// priority retain the original PF2 layer (test24).
+
+					// also use PF2/PF3 for collision/priority, but not PF1
+					i0 = ic0;
+					i1 = ic1;
 				}
 			}
 
@@ -2993,8 +3038,10 @@ void ATVBXEEmulator::Render(int _x1h, int _x2h, bool _attrMapEnabled) {
 				d1 = (d1 | (l0 & colorInfo[0])) & colorInfo[1];
 			}
 
-			dst[0] = dst[1] = palette[apx[0].mCtrl >> 6][d0];
-			dst[2] = dst[3] = palette[apx[1].mCtrl >> 6][d1];
+			if (T_ColorOutputEnable) {
+				dst[0] = dst[1] = palette[apx[0].mCtrl >> 6][d0];
+				dst[2] = dst[3] = palette[apx[1].mCtrl >> 6][d1];
+			}
 
 			priDst[0] = apx[0].mPriority & priTable[i0].mOvPri;
 			priDst[2] = apx[1].mPriority & priTable[i1].mOvPri;
@@ -3023,12 +3070,18 @@ void ATVBXEEmulator::Render(int _x1h, int _x2h, bool _attrMapEnabled) {
 				apx += 2;
 			}
 
-			dst += 4;
+			// MERGE NOTE: collision-only scanlines have no color buffer.
+			if constexpr (T_ColorOutputEnable)
+				dst += 4;
 			priDst += 4;
 		} while(--w);
 	};
 
-	uint32 *dst = mpDst + _x1h*2;
+	uint32 *dst = mpDst;
+
+	if constexpr (T_ColorOutputEnable) {
+		dst += _x1h*2;
+	}
 
 	if (mbVersion126OrHigher) {
 		if (_attrMapEnabled)
@@ -3043,7 +3096,7 @@ void ATVBXEEmulator::Render(int _x1h, int _x2h, bool _attrMapEnabled) {
 	}
 }
 
-template<bool T_EnableCollisions>
+template<bool T_ColorOutputEnable, bool T_EnableCollisions>
 void ATVBXEEmulator::RenderOverlay(int x1, int x2) {
 	// x1 and x2 are measured in color clocks.
 	static const int kBounds[3][2]={
@@ -3104,7 +3157,7 @@ void ATVBXEEmulator::RenderOverlay(int x1, int x2) {
 				break;
 
 			case ATVBXEOverlayMode::Text:
-				RenderOverlay80Text(mOverlayDecode + x1f*4, xl, x1f - xl, x2f - x1f);
+				RenderOverlay80Text(mOverlayDecode + x1f*4, x1f, x1f - xl, x2f - x1f);
 				break;
 		}
 	}
@@ -3124,8 +3177,13 @@ void ATVBXEEmulator::RenderOverlay(int x1, int x2) {
 	const uint8 collMask = mOvCollMask;
 	uint8 collState = mOvCollState;
 
-	const uint8 *VDRESTRICT dec = &mOverlayDecode[x1h*2 + hscroll];
-	uint32 *VDRESTRICT dst = mpDst + x1h * 2;
+	[[maybe_unused]] const uint8 *VDRESTRICT dec = &mOverlayDecode[x1h*2 + hscroll];
+	[[maybe_unused]] uint32 *VDRESTRICT dst = nullptr;
+
+	if constexpr (T_ColorOutputEnable) {
+		dst = mpDst + x1h * 2;
+	}
+
 	const AttrPixel *VDRESTRICT apx = &mAttrPixels[x1h];
 	const uint8 *VDRESTRICT prisrc = &mOvPriDecode[x1h * 2];
 	if (mbOvTrans) {
@@ -3141,7 +3199,9 @@ void ATVBXEEmulator::RenderOverlay(int x1, int x2) {
 						uint8 v1 = dec[1];
 
 						if (ovpri[0] && (v0 & 15) != 15) {
-							dst[0] = mPalette[(apx[0].mCtrl >> 4) & 3][v0];
+							if constexpr (T_ColorOutputEnable) {
+								dst[0] = mPalette[(apx[0].mCtrl >> 4) & 3][v0];
+							}
 
 							if constexpr (T_EnableCollisions) {
 								if (collMask & (1 << (v0 >> 5)))
@@ -3150,7 +3210,9 @@ void ATVBXEEmulator::RenderOverlay(int x1, int x2) {
 						}
 
 						if (ovpri[1] && (v1 & 15) != 15) {
-							dst[1] = mPalette[(apx[0].mCtrl >> 4) & 3][v1];
+							if constexpr (T_ColorOutputEnable) {
+								dst[1] = mPalette[(apx[0].mCtrl >> 4) & 3][v1];
+							}
 
 							if constexpr (T_EnableCollisions) {
 								if (collMask & (1 << (v1 >> 5)))
@@ -3162,7 +3224,11 @@ void ATVBXEEmulator::RenderOverlay(int x1, int x2) {
 					prisrc += 2;
 					dec += 2;
 					++apx;
-					dst += 2;
+
+					if constexpr (T_ColorOutputEnable) {
+						dst += 2;
+					}
+
 					ovpri += 2;
 				}
 			} else {
@@ -3174,7 +3240,9 @@ void ATVBXEEmulator::RenderOverlay(int x1, int x2) {
 						uint8 v1 = dec[1];
 
 						if (ovpri[0]) {
-							dst[0] = mPalette[(apx[0].mCtrl >> 4) & 3][v0];
+							if constexpr (T_ColorOutputEnable) {
+								dst[0] = mPalette[(apx[0].mCtrl >> 4) & 3][v0];
+							}
 
 							if constexpr (T_EnableCollisions) {
 								if (collMask & (1 << (v0 >> 5)))
@@ -3183,7 +3251,9 @@ void ATVBXEEmulator::RenderOverlay(int x1, int x2) {
 						}
 
 						if (ovpri[1]) {
-							dst[1] = mPalette[(apx[0].mCtrl >> 4) & 3][v1];
+							if constexpr (T_ColorOutputEnable) {
+								dst[1] = mPalette[(apx[0].mCtrl >> 4) & 3][v1];
+							}
 
 							if constexpr (T_EnableCollisions) {
 								if (collMask & (1 << (v1 >> 5)))
@@ -3195,7 +3265,11 @@ void ATVBXEEmulator::RenderOverlay(int x1, int x2) {
 					prisrc += 2;
 					dec += 2;
 					++apx;
-					dst += 2;
+
+					if constexpr (T_ColorOutputEnable) {
+						dst += 2;
+					}
+
 					ovpri += 2;
 				}
 			}
@@ -3209,7 +3283,9 @@ void ATVBXEEmulator::RenderOverlay(int x1, int x2) {
 						uint8 v1 = dec[1];
 
 						if (v0 && (v0 & 15) != 15) {
-							dst[0] = mPalette[(apx[0].mCtrl >> 4) & 3][v0];
+							if constexpr (T_ColorOutputEnable) {
+								dst[0] = mPalette[(apx[0].mCtrl >> 4) & 3][v0];
+							}
 
 							if constexpr (T_EnableCollisions) {
 								if (collMask & (1 << (v0 >> 5)))
@@ -3218,7 +3294,9 @@ void ATVBXEEmulator::RenderOverlay(int x1, int x2) {
 						}
 
 						if (v1 && (v1 & 15) != 15) {
-							dst[1] = mPalette[(apx[0].mCtrl >> 4) & 3][v1];
+							if constexpr (T_ColorOutputEnable) {
+								dst[1] = mPalette[(apx[0].mCtrl >> 4) & 3][v1];
+							}
 
 							if constexpr (T_EnableCollisions) {
 								if (collMask & (1 << (v1 >> 5)))
@@ -3230,7 +3308,10 @@ void ATVBXEEmulator::RenderOverlay(int x1, int x2) {
 					prisrc += 2;
 					dec += 2;
 					++apx;
-					dst += 2;
+
+					if constexpr (T_ColorOutputEnable) {
+						dst += 2;
+					}
 				}
 			} else {
 				for(int xh = x1h; xh < x2h; ++xh) {
@@ -3241,7 +3322,9 @@ void ATVBXEEmulator::RenderOverlay(int x1, int x2) {
 						uint8 v1 = dec[1];
 
 						if (v0) {
-							dst[0] = mPalette[(apx[0].mCtrl >> 4) & 3][v0];
+							if constexpr (T_ColorOutputEnable) {
+								dst[0] = mPalette[(apx[0].mCtrl >> 4) & 3][v0];
+							}
 
 							if constexpr (T_EnableCollisions) {
 								if (collMask & (1 << (v0 >> 5)))
@@ -3250,7 +3333,9 @@ void ATVBXEEmulator::RenderOverlay(int x1, int x2) {
 						}
 
 						if (v1) {
-							dst[1] = mPalette[(apx[0].mCtrl >> 4) & 3][v1];
+							if constexpr (T_ColorOutputEnable) {
+								dst[1] = mPalette[(apx[0].mCtrl >> 4) & 3][v1];
+							}
 
 							if constexpr (T_EnableCollisions) {
 								if (collMask & (1 << (v1 >> 5)))
@@ -3262,7 +3347,10 @@ void ATVBXEEmulator::RenderOverlay(int x1, int x2) {
 					prisrc += 2;
 					dec += 2;
 					++apx;
-					dst += 2;
+
+					if constexpr (T_ColorOutputEnable) {
+						dst += 2;
+					}
 				}
 			}
 		}
@@ -3279,17 +3367,20 @@ void ATVBXEEmulator::RenderOverlay(int x1, int x2) {
 					collState |= prisrc[1];
 			}
 
-			if (!pri) {
-				uint8 v0 = dec[0];
-				uint8 v1 = dec[1];
+			if constexpr (T_ColorOutputEnable) {
+				if (!pri) {
+					uint8 v0 = dec[0];
+					uint8 v1 = dec[1];
 
-				dst[0] = mPalette[(apx[0].mCtrl >> 4) & 3][v0];
-				dst[1] = mPalette[(apx[0].mCtrl >> 4) & 3][v1];
+					dst[0] = mPalette[(apx[0].mCtrl >> 4) & 3][v0];
+					dst[1] = mPalette[(apx[0].mCtrl >> 4) & 3][v1];
+				}
+
+				dst += 2;
+				++apx;
 			}
 
 			dec += 2;
-			++apx;
-			dst += 2;
 		}
 	}
 

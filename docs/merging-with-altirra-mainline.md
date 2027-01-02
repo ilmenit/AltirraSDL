@@ -707,3 +707,24 @@ The three-way report is `syncing-with-upstream/reports/4.50-test29__to__4.50-tes
 No added constexpr locals require P2647. The new `emplace_back` calls use
 default construction, an already-built object or a non-aggregate type.
 The imported standalone string fixture includes `stdafx.h` first.
+
+## 4.60-test1 merge notes
+
+The source comparison starts at 4.50-test32. The 4.50 final archive
+identifies the hardware changes carried into 4.60-test1. In the direct
+comparison, 71 upstream paths under `src/` changed, 19 were added and two
+were removed. The sync omits the two Visual Studio workspace layout files.
+
+- Import the 4.50 final cartridge, hardware memory mirror and VBXE fixes.
+  VBXE renders collisions on skipped frames, and 5200 MEMAC A honors its
+  global, CPU and ANTIC enables. Keep the fork's MEMAC debugger mapping,
+  snapshot and rollback state, partial-span fixes and named priority masks.
+- Keep the 4.60-test1 ROM and HLE fast math changes together. The embedded
+  MADS builds include the 800, XL/XE and 65C816 AltirraOS 3.51 variants.
+- Share disk image operations and editor undo actions with Windows. SDL
+  uses its main-thread file-dialog dispatch and disk interface for mounted
+  images. Metadata edits mark the disk format dirty because the sector-data
+  update path cannot rewrite timing and error metadata.
+- Preserve the fork's file-backed write checks. An archive or borrowed
+  stream still requires Save As. Mounted image edits are disabled while a
+  netplay connection is active.

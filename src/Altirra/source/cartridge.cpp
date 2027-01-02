@@ -616,13 +616,15 @@ constexpr ATCartridgeModeTable::ATCartridgeModeTable() {
 		;
 
 	m[kATCartridgeMode_MegaCart_512K_3]
+		// 512K FLASH MEGACART by BigBen (https://abbuc.de/~bernd/neue-module---new-cartridge/index.html).
 		// 32 banks of 16K mapped to $8000-BFFF switched by write to CCTL.
-		// Writing $FF disables. Read from CCTL returns current bank.
+		// Writing D7=1 disables. Read from CCTL returns current bank.
 		.InitBank(0, -1, 254)
 		;
 
 	m[kATCartridgeMode_MegaCart_4M_3]
-		// 255 banks of 16K mapped to $8000-BFFF switched by write to CCTL.
+		// 4MB FLASH MEGACART by BigBen (https://abbuc.de/~bernd/4mb-flash-megacart/index.html).
+		// 255 banks of 16K mapped to $8000-BFFF switched by write to CCTL in $D500-D51F only.
 		// Writing $FF disables. Read from CCTL returns current bank.
 		.InitBank(0xFE, -1, 254)
 		;
@@ -785,7 +787,7 @@ constexpr ATCartridgeModeTable::ATCartridgeModeTable() {
 	m[kATCartridgeMode_JAtariCart_1024K].InitBank(0, -1, 127).MapBank1_CCTLReadWrite(0xA0, 0x20, CE::ReadByte_Unmapped, CE::ReadByte_CCTL_AddressToBank_Switchable<0x7F>, CE::WriteByte_CCTL_AddressToBank_Switchable<0x7F>);
 
 	// 512K is special-cased as it has 1 flash chip + 1 empty socket
-	m[kATCartridgeMode_JAtariCart_512K ].InitBank(0, -1,  63).MapBank1_CCTLReadWrite(0xA0, 0x20, CE::ReadByte_Unmapped, CE::ReadByte_CCTL_AddressToBank_Switchable<0x3F>, CE::WriteByte_CCTL_AddressToBank_Switchable<0x7F>);
+	m[kATCartridgeMode_JAtariCart_512K ].InitBank(0, -1, 127).MapBank1_CCTLReadWrite(0xA0, 0x20, CE::ReadByte_Unmapped, CE::ReadByte_CCTL_AddressToBank_Switchable<0x7F>, CE::WriteByte_CCTL_AddressToBank_Switchable<0x7F>);
 
 	// CART types 94-103. Register/address encodings are specified in
 	// Atari800 DOC/cart.txt, types 94-103 (and cartridge.c). Keep SRAM in
@@ -1509,11 +1511,10 @@ sint32 ATCartridgeEmulator::DebugReadByte_JAtariCart_512K(void *thisptr0, uint32
 	if (thisptr->mCartBank >= 64)
 		return thisptr->mpMemMan->ReadFloatingDataBus();
 
-	const uint32 fullAddr = (thisptr->mCartBank*0x2000 + (address & 0x1fff)) & ((uint32)thisptr->mCartSize - 1);
-	ATFlashEmulator& flashEmu = (fullAddr >= 0x40000 ? thisptr->mFlashEmu2 : thisptr->mFlashEmu);
+	const uint32 fullAddr = thisptr->mCartBank*0x2000 + (address & 0x1fff);
 
 	uint8 value;
-	if (flashEmu.DebugReadByte(fullAddr & 0x3FFFF, value)) {
+	if (thisptr->mFlashEmu.DebugReadByte(fullAddr & 0x7FFFF, value)) {
 		thisptr->mpMemMan->EnableLayer(thisptr->mpMemLayerSpec1, kATMemoryAccessMode_AnticRead, false);
 		thisptr->mpMemMan->EnableLayer(thisptr->mpMemLayerSpec1, kATMemoryAccessMode_CPURead, false);
 	}
@@ -1533,7 +1534,7 @@ sint32 ATCartridgeEmulator::ReadByte_JAtariCart_512K(void *thisptr0, uint32 addr
 	const uint32 fullAddr = thisptr->mCartBank*0x2000 + (address & 0x1fff);
 
 	uint8 value;
-	if (thisptr->mFlashEmu.ReadByte(fullAddr, value)) {
+	if (thisptr->mFlashEmu.ReadByte(fullAddr & 0x7FFFF, value)) {
 		thisptr->mpMemMan->EnableLayer(thisptr->mpMemLayerSpec1, kATMemoryAccessMode_AnticRead, false);
 		thisptr->mpMemMan->EnableLayer(thisptr->mpMemLayerSpec1, kATMemoryAccessMode_CPURead, false);
 	}
@@ -1552,7 +1553,7 @@ bool ATCartridgeEmulator::WriteByte_JAtariCart_512K(void *thisptr0, uint32 addre
 
 	const uint32 fullAddr = thisptr->mCartBank*0x2000 + (address & 0x1fff);
 
-	if (thisptr->mFlashEmu.WriteByte(fullAddr & 0x3FFFF, value)) {
+	if (thisptr->mFlashEmu.WriteByte(fullAddr & 0x7FFFF, value)) {
 		if (thisptr->mFlashEmu.CheckForWriteActivity()) {
 			thisptr->mpUIRenderer->SetFlashWriteActivity();
 
@@ -1792,6 +1793,29 @@ bool ATCartridgeEmulator::WriteByte_CCTL_SDX64(void *thisptr0, uint32 address, u
 	}
 
 	return false;
+}
+
+template<bool T_PassThrough>
+sint32 ATCartridgeEmulator::DebugReadByte_CCTL_SDX128(void *thisptr0, uint32 address) {
+	if (((uint8)address & 0xE0) == 0xE0) {
+		return 0xFF;
+	}
+
+	return -1;
+}
+
+template<bool T_PassThrough>
+sint32 ATCartridgeEmulator::ReadByte_CCTL_SDX128(void *thisptr0, uint32 address) {
+	if (((uint8)address & 0xE0) == 0xE0) {
+		((ATCartridgeEmulator *)thisptr0)->SetCartBank(
+			address & 8
+				? (address & 4) || !T_PassThrough ? -1 : 16
+				: (~address & 7) + (address & 0x10 ? 0 : 8)
+		);
+		return 0xFF;
+	}
+
+	return -1;
 }
 
 template<bool T_PassThrough>
@@ -2417,10 +2441,19 @@ bool ATCartridgeEmulator::WriteByte_CCTL_MicroCalc(void *thisptr0, uint32 addres
 	return true;
 }
 
-sint32 ATCartridgeEmulator::ReadByte_CCTL_MegaCart3(void *thisptr0, uint32 address) {
+sint32 ATCartridgeEmulator::ReadByte_CCTL_MegaCart3_512K(void *thisptr0, uint32 address) {
 	ATCartridgeEmulator *const thisptr = (ATCartridgeEmulator *)thisptr0;
 
 	return (uint8)thisptr->mCartBank;
+}
+
+sint32 ATCartridgeEmulator::ReadByte_CCTL_MegaCart3_4M(void *thisptr0, uint32 address) {
+	ATCartridgeEmulator *const thisptr = (ATCartridgeEmulator *)thisptr0;
+
+	if (address < 0xD520)
+		return (uint8)thisptr->mCartBank;
+
+	return -1;
 }
 
 bool ATCartridgeEmulator::WriteByte_CCTL_MegaCart3_512K(void *thisptr0, uint32 address, uint8 value) {
@@ -2434,9 +2467,12 @@ bool ATCartridgeEmulator::WriteByte_CCTL_MegaCart3_512K(void *thisptr0, uint32 a
 bool ATCartridgeEmulator::WriteByte_CCTL_MegaCart3_4M(void *thisptr0, uint32 address, uint8 value) {
 	ATCartridgeEmulator *const thisptr = (ATCartridgeEmulator *)thisptr0;
 
-	thisptr->SetCartBank(value == 0xFF ? -1 : value);
+	if (address < 0xD520) {
+		thisptr->SetCartBank(value == 0xFF ? -1 : value);
+		return true;
+	}
 
-	return true;
+	return false;
 }
 
 sint32 ATCartridgeEmulator::ReadByte_CCTL_aDawliah_32K(void *thisptr0, uint32 address) {
@@ -3237,8 +3273,10 @@ void ATCartridgeEmulator::InitMemoryLayers() {
 			bank1Base	= 0xA0;
 			bank1Size	= 0x20;
 			usecctl = true;
-			usecctlread = false;
+			usecctlread = true;
 			usecctlwrite = true;
+			cctlhd.mpDebugReadHandler = DebugReadByte_CCTL_SDX128<true>;
+			cctlhd.mpReadHandler = ReadByte_CCTL_SDX128<true>;
 			cctlhd.mpWriteHandler = WriteByte_CCTL_SDX128<true>;
 			break;
 
@@ -3246,8 +3284,10 @@ void ATCartridgeEmulator::InitMemoryLayers() {
 			bank1Base	= 0xA0;
 			bank1Size	= 0x20;
 			usecctl = true;
-			usecctlread = false;
+			usecctlread = true;
 			usecctlwrite = true;
+			cctlhd.mpDebugReadHandler = DebugReadByte_CCTL_SDX128<false>;
+			cctlhd.mpReadHandler = ReadByte_CCTL_SDX128<false>;
 			cctlhd.mpWriteHandler = WriteByte_CCTL_SDX128<false>;
 			break;
 
@@ -3266,8 +3306,10 @@ void ATCartridgeEmulator::InitMemoryLayers() {
 			bank1Base	= 0xA0;
 			bank1Size	= 0x20;
 			usecctl = true;
-			usecctlread = false;
+			usecctlread = true;
 			usecctlwrite = true;
+			cctlhd.mpDebugReadHandler = DebugReadByte_CCTL_SDX64<0xE0, false>;
+			cctlhd.mpReadHandler = ReadByte_CCTL_SDX64<0xE0, false>;
 			cctlhd.mpWriteHandler = WriteByte_CCTL_SDX64<0xE0, false>;
 			break;
 
@@ -3671,8 +3713,8 @@ void ATCartridgeEmulator::InitMemoryLayers() {
 			usecctl = true;
 			usecctlread = true;
 			usecctlwrite = true;
-			cctlhd.mpDebugReadHandler = ReadByte_CCTL_MegaCart3;
-			cctlhd.mpReadHandler = ReadByte_CCTL_MegaCart3;
+			cctlhd.mpDebugReadHandler = ReadByte_CCTL_MegaCart3_512K;
+			cctlhd.mpReadHandler = ReadByte_CCTL_MegaCart3_512K;
 			cctlhd.mpWriteHandler = WriteByte_CCTL_MegaCart3_512K;
 			mFlashEmu.Init(mpROM, kATFlashType_Am29F040B, mpScheduler);
 			break;
@@ -3689,8 +3731,8 @@ void ATCartridgeEmulator::InitMemoryLayers() {
 			usecctl = true;
 			usecctlread = true;
 			usecctlwrite = true;
-			cctlhd.mpDebugReadHandler = ReadByte_CCTL_MegaCart3;
-			cctlhd.mpReadHandler = ReadByte_CCTL_MegaCart3;
+			cctlhd.mpDebugReadHandler = ReadByte_CCTL_MegaCart3_4M;
+			cctlhd.mpReadHandler = ReadByte_CCTL_MegaCart3_4M;
 			cctlhd.mpWriteHandler = WriteByte_CCTL_MegaCart3_4M;
 			mFlashEmu.Init(mpROM, kATFlashType_Am29F032B, mpScheduler);
 			break;
@@ -4178,6 +4220,7 @@ void ATCartridgeEmulator::UpdateCartBank() {
 			case kATCartridgeMode_MaxFlash_128K_MyIDE:
 			case kATCartridgeMode_MaxFlash_1024K:
 			case kATCartridgeMode_MaxFlash_1024K_Bank0:
+			case kATCartridgeMode_MegaCart_4M_3:
 				mpMemMan->EnableLayer(mpMemLayerSpec1, false);
 				break;
 
@@ -4285,7 +4328,7 @@ void ATCartridgeEmulator::UpdateCartBank() {
 			break;
 
 		case kATCartridgeMode_MegaCart_512K_3:
-			// 8K banks, masked to 512K
+			// 16K banks, masked to 512K
 			mpMemMan->SetLayerMemory(mpMemLayerVarBank1, cartbase + ((mCartBank & 0x1f) << 14));
 			break;
 
@@ -4308,11 +4351,18 @@ void ATCartridgeEmulator::UpdateCartBank() {
 		case kATCartridgeMode_MegaCart_512K:
 		case kATCartridgeMode_MegaCart_1M:
 		case kATCartridgeMode_MegaCart_2M:
-		case kATCartridgeMode_MegaCart_4M_3:
 		case kATCartridgeMode_MegaMax_2M:
 		case kATCartridgeMode_COS32K:
 			// 16K banks
 			mpMemMan->SetLayerMemory(mpMemLayerVarBank1, cartbase + (mCartBank << 14));
+			break;
+
+		case kATCartridgeMode_MegaCart_4M_3:
+			// 16K banks
+			mpMemMan->SetLayerMemory(mpMemLayerVarBank1, cartbase + (mCartBank << 14));
+			mpMemMan->SetLayerModes(mpMemLayerSpec1,
+				mFlashEmu.IsControlReadEnabled() ? kATMemoryAccessMode_ARW : kATMemoryAccessMode_W
+			);
 			break;
 
 		case kATCartridgeMode_5200_64K_32KBanks:

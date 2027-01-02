@@ -17,58 +17,61 @@
 #include <stdafx.h>
 #include <windows.h>
 #include <windowsx.h>
+#include <vd2/VDDisplay/renderer.h>
+#include <vd2/VDDisplay/renderergdi.h>
 #include <at/atnativeui/nativeevents.h>
 #include <at/atnativeui/uiframe.h>
 #include <at/atnativeui/uinativecontrol.h>
-#include <at/atnativeui/uinativedraw.h>
 
 ////////////////////////////////////////////////////////////////////////////////
 
-ATUINativeControlDrawHandler::ATUINativeControlDrawHandler(ATUINativeWindowProxy& parent) {}
+ATUINativeControlDisplayRenderHandler::ATUINativeControlDisplayRenderHandler(ATUINativeWindowProxy& parent) {}
 
-ATUINativeControlDrawHandler::~ATUINativeControlDrawHandler() = default;
-
-vdfloat2 ATUINativeControlDrawHandler::ClientToViewport(const vdpoint32& pt) const {
-	const float dpi = mpNativeDraw->GetDpi();
-
-	return vdfloat2 { (float)pt.x, (float)pt.y } * (96.0f / dpi);
+ATUINativeControlDisplayRenderHandler::~ATUINativeControlDisplayRenderHandler() {
 }
 
-vdpoint32 ATUINativeControlDrawHandler::ViewportToClient(const vdfloat2& pt) const {
-	const float dpi = mpNativeDraw->GetDpi();
-	const vdfloat2 cpt = pt * (dpi / 96.0f);
+vdfloat2 ATUINativeControlDisplayRenderHandler::ClientToViewport(const vdpoint32& pt) const {
+	return vdfloat2 {
+		(float)pt.x,
+		(float)pt.y
+	};
+}
 
+vdpoint32 ATUINativeControlDisplayRenderHandler::ViewportToClient(const vdfloat2& pt) const {
 	return vdpoint32(
-		VDRoundToInt32(cpt.x),
-		VDRoundToInt32(cpt.y)
+		VDRoundToInt32(pt.x),
+		VDRoundToInt32(pt.y)
 	);
 }
 
-bool ATUINativeControlDrawHandler::HandleMessage(ATUINativeControlMessage& msg) {
+bool ATUINativeControlDisplayRenderHandler::HandleMessage(ATUINativeControlMessage& msg) {
 	if (msg.mMsg == WM_CREATE) {
-		mpNativeDraw.reset(new ATUINativeDraw);
-		mpNativeDraw->Init(msg.mParent);
+		mpDisplayRenderer = VDDisplayCreateRendererGDI();
 		return false;
 	} else if (msg.mMsg == WM_DESTROY) {
-		mpNativeDraw = nullptr;
+		if (mpDisplayRenderer) {
+			delete static_cast<IVDDisplayRendererGDI *>(mpDisplayRenderer);
+			mpDisplayRenderer = nullptr;
+		}
 		return false;
 	} else if (msg.mMsg == WM_ERASEBKGND) {
+		msg.mResult = FALSE;
 		return true;
 	} else if (msg.mMsg == WM_PAINT) {
-		if (PAINTSTRUCT ps; BeginPaint(msg.mhwnd, &ps)) {
-			if (mbRTResizePending) {
-				vdsize32 sz = msg.mParent.GetClientSize();
-				mpNativeDraw->Resize(sz.w, sz.h);
+		PAINTSTRUCT ps {};
+		HDC hdc = BeginPaint(msg.mhwnd, &ps);
 
-				mbRTResizePending = false;
-				mRTWidth = sz.w;
-				mRTHeight = sz.h;
-			}
+		if (hdc) {
+			auto *rdr = static_cast<IVDDisplayRendererGDI *>(mpDisplayRenderer);
 
-			if (mpNativeDraw->Begin()) {
-				OnPaint(*mpNativeDraw);
+			if (rdr) {
+				auto sz = msg.mParent.GetClientSize();
 
-				mpNativeDraw->End();
+				if (rdr->Begin(hdc, sz.w, sz.h)) {
+					OnPaint(*rdr);
+
+					rdr->End();
+				}
 			}
 
 			EndPaint(msg.mhwnd, &ps);
@@ -76,14 +79,8 @@ bool ATUINativeControlDrawHandler::HandleMessage(ATUINativeControlMessage& msg) 
 
 		return true;
 	} else if (msg.mMsg == WM_SIZE) {
-		mpNativeDraw->SetDpi(ATUIGetWindowDpiW32(msg.mhwnd));
-
 		if (ShouldRedrawOnResize())
 			msg.mParent.Invalidate();
-
-		if (!mbRTResizePending && (LOWORD(msg.mLParam) != mRTWidth || HIWORD(msg.mLParam) != mRTHeight)) {
-			mbRTResizePending = true;
-		}
 
 		return false;
 	}
@@ -253,7 +250,23 @@ bool ATUINativeControlMouseInputHandler::HandleMessage(ATUINativeControlMessage&
 
 		case WM_XBUTTONDOWN:
 			RegisterForMouseLeave(msg);
-			return OnMouseDown(vdpoint32(GET_X_LPARAM(msg.mLParam), GET_Y_LPARAM(msg.mLParam)), 3);
+			return OnMouseDown(vdpoint32(GET_X_LPARAM(msg.mLParam), GET_Y_LPARAM(msg.mLParam)), msg.mWParam & MK_XBUTTON2 ? 4 : 3);
+
+		case WM_LBUTTONDBLCLK:
+			RegisterForMouseLeave(msg);
+			return OnMouseDblClk(vdpoint32(GET_X_LPARAM(msg.mLParam), GET_Y_LPARAM(msg.mLParam)), 0);
+
+		case WM_RBUTTONDBLCLK:
+			RegisterForMouseLeave(msg);
+			return OnMouseDblClk(vdpoint32(GET_X_LPARAM(msg.mLParam), GET_Y_LPARAM(msg.mLParam)), 1);
+
+		case WM_MBUTTONDBLCLK:
+			RegisterForMouseLeave(msg);
+			return OnMouseDblClk(vdpoint32(GET_X_LPARAM(msg.mLParam), GET_Y_LPARAM(msg.mLParam)), 2);
+
+		case WM_XBUTTONDBLCLK:
+			RegisterForMouseLeave(msg);
+			return OnMouseDblClk(vdpoint32(GET_X_LPARAM(msg.mLParam), GET_Y_LPARAM(msg.mLParam)), msg.mWParam & MK_XBUTTON2 ? 4 : 3);
 
 		case WM_LBUTTONUP:
 			RegisterForMouseLeave(msg);
@@ -269,11 +282,15 @@ bool ATUINativeControlMouseInputHandler::HandleMessage(ATUINativeControlMessage&
 
 		case WM_XBUTTONUP:
 			RegisterForMouseLeave(msg);
-			return OnMouseUp(vdpoint32(GET_X_LPARAM(msg.mLParam), GET_Y_LPARAM(msg.mLParam)), 3);
+			return OnMouseUp(vdpoint32(GET_X_LPARAM(msg.mLParam), GET_Y_LPARAM(msg.mLParam)), msg.mWParam & MK_XBUTTON2 ? 4 : 3);
 
 		case WM_MOUSEMOVE:
 			RegisterForMouseLeave(msg);
 			OnMouseMove(vdpoint32(GET_X_LPARAM(msg.mLParam), GET_Y_LPARAM(msg.mLParam)));
+			return true;
+
+		case WM_MOUSEWHEEL:
+			HandleMouseWheel(msg);
 			return true;
 
 		case WM_MOUSELEAVE:
@@ -294,6 +311,10 @@ bool ATUINativeControlMouseInputHandler::OnMouseDown(const vdpoint32& pt, int bu
 	return false;
 }
 
+bool ATUINativeControlMouseInputHandler::OnMouseDblClk(const vdpoint32& pt, int button) {
+	return OnMouseDown(pt, button);
+}
+
 bool ATUINativeControlMouseInputHandler::OnMouseUp(const vdpoint32& pt, int button) {
 	return false;
 }
@@ -301,11 +322,38 @@ bool ATUINativeControlMouseInputHandler::OnMouseUp(const vdpoint32& pt, int butt
 void ATUINativeControlMouseInputHandler::OnMouseMove(const vdpoint32& pt) {
 }
 
+void ATUINativeControlMouseInputHandler::OnMouseWheel(const ATUIMouseWheelEvent& event) {
+}
+
 void ATUINativeControlMouseInputHandler::OnMouseLeave() {
 	mbLeaveRegistered = true;
 }
 
 void ATUINativeControlMouseInputHandler::OnCaptureLost() {
+}
+
+void ATUINativeControlMouseInputHandler::HandleMouseWheel(const ATUINativeControlMessage& msg) {
+	ATUIMouseWheelEvent event;
+
+	const vdpoint32 spt(GET_X_LPARAM(msg.mLParam), GET_Y_LPARAM(msg.mLParam));
+	event.mClientPt = msg.mParent.TransformScreenToClient(spt);
+	event.mRawDelta = (float)(short)HIWORD(msg.mWParam) * (1.0f / WHEEL_DELTA);
+
+	mMouseWheelAccum += event.mRawDelta;
+
+	event.mClickDelta = (sint32)(mMouseWheelAccum < 0 ? mMouseWheelAccum - 0.05f : mMouseWheelAccum + 0.05f);
+	mMouseWheelAccum -= (float)event.mClickDelta;
+
+	UINT linesPerAction = 0;
+	if (!SystemParametersInfo(SPI_GETWHEELSCROLLLINES, 0, &linesPerAction, FALSE))
+		linesPerAction = 3;
+
+	if (linesPerAction == WHEEL_PAGESCROLL)
+		event.mPageDelta = event.mClickDelta;
+	else
+		event.mLineDelta = event.mRawDelta * (float)linesPerAction;
+
+	OnMouseWheel(event);
 }
 
 void ATUINativeControlMouseInputHandler::RegisterForMouseLeave(const ATUINativeControlMessage& msg) {
@@ -366,7 +414,7 @@ VDZLRESULT ATUINativeControlBase::WndProc(VDZUINT msg, VDZWPARAM wParam, VDZLPAR
 
 	switch(msg) {
 		case WM_CREATE:
-			OnCreate();
+			HandleCreate();
 			break;
 
 		case WM_DESTROY:
@@ -374,7 +422,7 @@ VDZLRESULT ATUINativeControlBase::WndProc(VDZUINT msg, VDZWPARAM wParam, VDZLPAR
 			break;
 
 		case WM_SIZE:
-			OnSize();
+			HandleSize();
 			break;
 
 		case WM_GETDLGCODE:
@@ -385,6 +433,22 @@ VDZLRESULT ATUINativeControlBase::WndProc(VDZUINT msg, VDZWPARAM wParam, VDZLPAR
 	}
 
 	return ATUINativeWindow::WndProc(msg, wParam, lParam);
+}
+
+void ATUINativeControlBase::HandleCreate() {
+	const auto& sz = GetClientSize();
+	mWidth = sz.w;
+	mHeight = sz.h;
+
+	OnCreate();
+}
+
+void ATUINativeControlBase::HandleSize() {
+	const auto& sz = GetClientSize();
+	mWidth = sz.w;
+	mHeight = sz.h;
+
+	OnSize();
 }
 
 bool ATUINativeControlBase::OnMessage(ATUINativeControlMessage& msg) {

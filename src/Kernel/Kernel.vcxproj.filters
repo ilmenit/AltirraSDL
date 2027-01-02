@@ -67,6 +67,9 @@
     <Filter Include="Source Files\VGMPlayer">
       <UniqueIdentifier>{53dacfcb-bd0e-4b25-9db1-8304c6559a21}</UniqueIdentifier>
     </Filter>
+    <Filter Include="Source Files\CartTest">
+      <UniqueIdentifier>{625ebdf5-08b5-4444-8948-7f317c29c069}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <None Include="source\loader.xasm">
@@ -345,6 +348,12 @@
     </None>
     <None Include="source\Shared\utils.inc">
       <Filter>Source Files\Shared</Filter>
+    </None>
+    <None Include="source\CartTest\carttest.s">
+      <Filter>Source Files\CartTest</Filter>
+    </None>
+    <None Include="source\CartTest\makecarttests.py">
+      <Filter>Source Files\CartTest</Filter>
     </None>
   </ItemGroup>
   <ItemGroup>

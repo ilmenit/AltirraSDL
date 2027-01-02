@@ -20,7 +20,7 @@
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">true</ExcludedFromBuild>
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='ProfileClang|ARM64'">true</ExcludedFromBuild>
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='NoBuild|Win32'">true</ExcludedFromBuild>
-      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Analysis|x64'">false</ExcludedFromBuild>
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Analysis|x64'">true</ExcludedFromBuild>
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">true</ExcludedFromBuild>
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Profile|Win32'">true</ExcludedFromBuild>
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|ARM64'">true</ExcludedFromBuild>
@@ -32,7 +32,38 @@
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='NoBuild|x64'">false</ExcludedFromBuild>
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Release|x64'">false</ExcludedFromBuild>
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Profile|x64'">false</ExcludedFromBuild>
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='DebugClang|ARM64'">true</ExcludedFromBuild>
     </MASM>
+    <MARMASM Include="source\outputdebugstringpatch_arm64.asm">
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">true</ExcludedFromBuild>
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='NoBuild|Win32'">true</ExcludedFromBuild>
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">true</ExcludedFromBuild>
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Profile|Win32'">true</ExcludedFromBuild>
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">true</ExcludedFromBuild>
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='DebugClang|x64'">true</ExcludedFromBuild>
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='ProfileClang|x64'">true</ExcludedFromBuild>
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='NoBuild|x64'">true</ExcludedFromBuild>
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Release|x64'">true</ExcludedFromBuild>
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Profile|x64'">true</ExcludedFromBuild>
+      <FileType>Document</FileType>
+      <PreprocessWithCl Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">false</PreprocessWithCl>
+      <PreprocessWithCl Condition="'$(Configuration)|$(Platform)'=='DebugClang|ARM64'">false</PreprocessWithCl>
+      <PreprocessWithCl Condition="'$(Configuration)|$(Platform)'=='ProfileClang|ARM64'">false</PreprocessWithCl>
+      <PreprocessWithCl Condition="'$(Configuration)|$(Platform)'=='NoBuild|Win32'">false</PreprocessWithCl>
+      <PreprocessWithCl Condition="'$(Configuration)|$(Platform)'=='Analysis|x64'">false</PreprocessWithCl>
+      <PreprocessWithCl Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">false</PreprocessWithCl>
+      <PreprocessWithCl Condition="'$(Configuration)|$(Platform)'=='Profile|Win32'">false</PreprocessWithCl>
+      <PreprocessWithCl Condition="'$(Configuration)|$(Platform)'=='Debug|ARM64'">false</PreprocessWithCl>
+      <PreprocessWithCl Condition="'$(Configuration)|$(Platform)'=='NoBuild|ARM64'">false</PreprocessWithCl>
+      <PreprocessWithCl Condition="'$(Configuration)|$(Platform)'=='Release|ARM64'">false</PreprocessWithCl>
+      <PreprocessWithCl Condition="'$(Configuration)|$(Platform)'=='Profile|ARM64'">false</PreprocessWithCl>
+      <PreprocessWithCl Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">false</PreprocessWithCl>
+      <PreprocessWithCl Condition="'$(Configuration)|$(Platform)'=='DebugClang|x64'">false</PreprocessWithCl>
+      <PreprocessWithCl Condition="'$(Configuration)|$(Platform)'=='ProfileClang|x64'">false</PreprocessWithCl>
+      <PreprocessWithCl Condition="'$(Configuration)|$(Platform)'=='NoBuild|x64'">false</PreprocessWithCl>
+      <PreprocessWithCl Condition="'$(Configuration)|$(Platform)'=='Release|x64'">false</PreprocessWithCl>
+      <PreprocessWithCl Condition="'$(Configuration)|$(Platform)'=='Profile|x64'">false</PreprocessWithCl>
+    </MARMASM>
   </ItemGroup>
   <PropertyGroup Label="Globals">
     <ProjectGuid>{7200F2EA-4AB4-4EEC-959C-17B64E313638}</ProjectGuid>
@@ -47,6 +78,7 @@
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <ImportGroup Label="ExtensionSettings">
     <Import Project="$(VCTargetsPath)\BuildCustomizations\masm.props" />
+    <Import Project="$(VCTargetsPath)\BuildCustomizations\marmasm.props" />
   </ImportGroup>
   <ImportGroup Label="PropertySheets">
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
@@ -62,5 +94,6 @@
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
     <Import Project="$(VCTargetsPath)\BuildCustomizations\masm.targets" />
+    <Import Project="$(VCTargetsPath)\BuildCustomizations\marmasm.targets" />
   </ImportGroup>
 </Project>

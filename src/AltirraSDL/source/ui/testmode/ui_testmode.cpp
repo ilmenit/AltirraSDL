@@ -2351,6 +2351,7 @@ static std::string DispatchCommand(std::string cmd, ATSimulator &sim, ATUIState 
 	// --- Dialog control ---
 	if (verb == "open_dialog") {
 		std::string name = NextToken(cmd);
+		if (name == "DiskEditor") { ATUIRequestDiskEditor(); return JsonOk(); }
 		if (name == "DiskExplorer") { ATUIRequestDiskExplorer(g_pWindow); return JsonOk(); }
 		if (name == "CartridgeExplorer") { ATUIRequestCartridgeExplorer(g_pWindow); return JsonOk(); }
 		if (name == "XEXExplorer") { ATUIRequestXEXExplorer(g_pWindow); return JsonOk(); }

@@ -1647,6 +1647,10 @@ static void BuildToolsMenu(NSMenu *menu) {
 		ATUIRequestXEXExplorer(window);
 	});
 
+	AddItem(menu, @"Disk Editor...", false, true, []{
+		ATUIRequestDiskEditor();
+	});
+
 	AddItem(menu, @"Convert SAP to EXE...", false, true, [=]{
 		static const SDL_DialogFileFilter kSAPFilters[] = {
 			{ "SAP Music Files", "sap" }, { "All Files", "*" },

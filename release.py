@@ -29,8 +29,8 @@ import itertools
 import platform
 import signal
 
-EXPECTED_MSVC_VERSION = '19.44.35222'
-EXPECTED_MSVC_VERSION_DESC = 'Visual Studio 2022 v17.14.23'
+EXPECTED_MSVC_VERSION = '19.44.35230'
+EXPECTED_MSVC_VERSION_DESC = 'Visual Studio 2022 v17.14.47'
 
 DIAGNOSTIC_PATTERN = re.compile(r'(?:[0-9]+\>|)(?:[a-zA-Z0-9:\\/.]* *\([0-9,]+\).*(?:warning|error)|.*fatal error LNK[0-9]+:).*', re.I)
 
@@ -506,7 +506,7 @@ def banner() -> None:
     if opts.enable_banner:
         opts.enable_banner = False
 
-        print("Altirra Build Release Utility Version 4.40")
+        print("Altirra Build Release Utility Version 4.50")
         print("Copyright (C) Avery Lee 2014-2025. Licensed under GNU General Public License, v2 or later")
         print()
 

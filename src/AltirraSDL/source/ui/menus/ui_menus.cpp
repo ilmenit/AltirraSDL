@@ -961,6 +961,9 @@ static void RenderToolsMenu(ATSimulator &sim, ATUIState &state, SDL_Window *wind
 		ImGui::EndMenu();
 	}
 
+	if (ImGui::MenuItem("Disk Editor..."))
+		ATUIRequestDiskEditor();
+
 	if (ImGui::MenuItem("Convert SAP to EXE...")) {
 		static const SDL_DialogFileFilter kSAPFilters[] = {
 			{ "SAP Music Files", "sap" },

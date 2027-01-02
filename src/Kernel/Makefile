@@ -83,7 +83,8 @@ all: madscheck atcompilercheck kernel kernelxl kernelxlsoftkick kernel816 \
 	vgmplayer \
 	pbidisk \
 	rapidflash \
-	rapidpbi16
+	rapidpbi16 \
+	carttests
 
 clean:
 	if exist "$(OUT)\kernel.rom" del "$(OUT)\kernel.rom"
@@ -109,6 +110,7 @@ clean:
 	if exist "$(OUT)\rapidflash.bin" del "$(OUT)\rapidflash.bin"
 	if exist "$(INT)\rapidos.bin" del "$(INT)\rapidos.bin"
 	if exist "$(OUT)\rapidpbi16.bin" del "$(OUT)\rapidpbi16.bin"
+	if exist "$(OUT)\carttests" rd /s /q "$(OUT)\carttests"
 
 madscheck: $(INT)\madscheck.bin
 
@@ -433,3 +435,17 @@ $(INT)\atdebugx.sys: $(SHARED_SRCFILESINC) source\Additions\atdebugx.s
 
 $(INT)\phload.xex: $(SHARED_SRCFILESINC) source\Additions\phload.s
 	@"$(MADS)" -s -p -i:source\Shared -i:"$(INT)" -t:"$(INT)\phload.lab" -l:"$(INT)\phload.lst" -o:"$(INT)\phload.xex" source\Additions\phload.s
+
+CARTTEST_OUT = $(OUT)carttests
+
+CARTTEST_OUTPUTS =	\
+	$(CARTTEST_OUT)/cart-test-1.car
+
+carttests: $(CARTTEST_OUTPUTS)
+
+$(CARTTEST_OUTPUTS): source/CartTest/carttest.s source/Shared/hardware.inc source/CartTest/makecarttests.py
+	@echo Regenerating cartridge tests
+	@if not exist "$(CARTTEST_OUT)" md "$(CARTTEST_OUT)"
+	@"$(MADS)" -s -p -o:"$(INT)carttest.bin" source/CartTest/carttest.s
+	@if exist "$(CARTTEST_OUT)\*.car" del "$(CARTTEST_OUT)\*.car"
+	@py source/CartTest/makecarttests.py --nologo "$(INT)carttest.bin" "$(CARTTEST_OUT)"

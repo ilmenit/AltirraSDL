@@ -217,6 +217,11 @@ bool operator<(const ATDecFloat& x, const ATDecFloat& y) {
 	if (x.mSignExp > y.mSignExp)
 		return ylores;
 
+	// sign/exp bytes are equal at this point, so check for
+	// zero so we avoid testing don't care mantissa bytes
+	if (!x.mSignExp)
+		return false;
+
 	for(int i=0; i<5; ++i) {
 		if (x.mMantissa[i] < y.mMantissa[i])
 			return xlores;
@@ -229,6 +234,10 @@ bool operator<(const ATDecFloat& x, const ATDecFloat& y) {
 }
 
 bool operator==(const ATDecFloat& x, const ATDecFloat& y) {
+	// special case zero
+	if (!x.mSignExp)
+		return y.mSignExp == 0;
+
 	return x.mSignExp == y.mSignExp
 		&& x.mMantissa[0] == y.mMantissa[0]
 		&& x.mMantissa[1] == y.mMantissa[1]
@@ -394,6 +403,12 @@ bool ATDecFloatAdd(ATDecFloat& dst, const ATDecFloat& x, const ATDecFloat& y) {
 }
 
 bool ATDecFloatMul(ATDecFloat& dst, const ATDecFloat& x, const ATDecFloat& y) {
+	// check for zero
+	if (!x.mSignExp || !x.mMantissa[0] || !y.mSignExp || !y.mMantissa[0]) {
+		dst.SetZero();
+		return true;
+	}
+
 	// compute new exponent
 	uint8 sign = (x.mSignExp^y.mSignExp) & 0x80;
 	sint32 exp = (uint32)(x.mSignExp & 0x7f) + (uint32)(y.mSignExp & 0x7f) - 0x80;
@@ -445,7 +460,7 @@ bool ATDecFloatMul(ATDecFloat& dst, const ATDecFloat& x, const ATDecFloat& y) {
 	}
 
 	// check for overflow
-	if (exp > 49)
+	if (exp >= 49)
 		return false;
 
 	// convert digits back to BCD
@@ -526,7 +541,7 @@ bool ATDecFloatDiv(ATDecFloat& dst, const ATDecFloat& x, const ATDecFloat& y) {
 		return true;
 	}
 
-	if (exp > 49)
+	if (exp >= 49)
 		return false;
 
 	// encode exponent

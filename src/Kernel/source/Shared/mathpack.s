@@ -1046,11 +1046,17 @@ fmul_entry:
 	tax
 	eor		fr1
 	
-	;check for underflow/overflow
-	cmp		#128-49
+	;Check for underflow. Note that we have to allow 1E-100 here because
+	;the mantissa multiply may bump just barely back into range (1E-98).
+	;The proper 1E-98 bound is rechecked at the end of FMUL and FDIV. This
+	;makes this check somewhat redundant, but we need it to catch extreme
+	;overflows that would cross the sign boundaries.
+	cmp		#128-50
 	bcc		underflow_overflow
 	
-	cmp		#128+49
+	;Check for overflow. Similarly, we need to allow a little leeway in
+	;case the mantissa divide drops the exponent back under 1E+98.
+	cmp		#128+50
 	bcs		underflow_overflow
 	
 	;rebias exponent
@@ -1154,11 +1160,7 @@ incloop:
 		bne		quotient_ok
 		sty		fr2
 		dec		fr0
-		lda		fr0
-		asl
-		cmp		#(64-49)*2
-		bcc		underflow
-		bcs		digitloop
+		bcs		digitloop		;!! - carry set from exiting incloop above
 	
 quotient_ok:
 		;copy last 5 mantissa bytes back to FR0
@@ -1171,17 +1173,16 @@ finalcopy_loop:
 		dex
 		bne		finalcopy_loop
 
-		cld
+		;exit out through normalize -- it is somewhat redundant, but we need
+		;to retest both underflow/overflow
+		jmp		fp_normalize_cld
+
 ok:
 		clc
 		rts
 err:
 		sec
 		rts
-
-underflow:
-		cld
-		jmp		fp_clc_zfr0
 .endp
 
 ;==========================================================================

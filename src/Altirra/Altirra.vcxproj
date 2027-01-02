@@ -455,6 +455,11 @@
     <ClCompile Include="source\uidebugfont.cpp" />
     <ClCompile Include="source\uidevices.cpp" />
     <ClCompile Include="source\uidisk.cpp" />
+    <ClCompile Include="source\uidiskeditor.cpp" />
+    <ClCompile Include="source\uidiskeditoractions.cpp" />
+    <ClCompile Include="source\uidiskeditordiskview.cpp" />
+    <ClCompile Include="source\uidiskeditorsectorpropview.cpp" />
+    <ClCompile Include="source\uidiskeditorsectordataview.cpp" />
     <ClCompile Include="source\uidiskexplorer.cpp" />
     <ClCompile Include="source\uidiskexplorer_win32.cpp" />
     <ClCompile Include="source\uidisplay.cpp" />
@@ -467,6 +472,7 @@
     <ClCompile Include="source\uienhancedtext.cpp" />
     <ClCompile Include="source\uifrontend.cpp" />
     <ClCompile Include="source\uihistoryview.cpp" />
+    <ClCompile Include="source\uinewdisk.cpp" />
     <ClCompile Include="source\uipageddialog.cpp" />
     <ClCompile Include="source\uisavestate.cpp" />
     <ClCompile Include="source\uiscreeneffects.cpp" />
@@ -637,6 +643,12 @@
     <ClInclude Include="h\uidbgtargets.h" />
     <ClInclude Include="h\uidbgwatch.h" />
     <ClInclude Include="h\uidevices.h" />
+    <ClInclude Include="h\uidiskeditor.h" />
+    <ClInclude Include="h\uidiskeditoractions.h" />
+    <ClInclude Include="h\uidiskeditordefs.h" />
+    <ClInclude Include="h\uidiskeditordiskview.h" />
+    <ClInclude Include="h\uidiskeditorsectorpropview.h" />
+    <ClInclude Include="h\uidiskeditorsectordataview.h" />
     <ClInclude Include="h\uidiskexplorer_win32.h" />
     <ClInclude Include="h\uidisplayaccessibility.h" />
     <ClInclude Include="h\uidisplayaccessibility_win32.h" />
@@ -647,6 +659,7 @@
     <ClInclude Include="h\uifrontend.h" />
     <ClInclude Include="h\uifullscreenmode.h" />
     <ClInclude Include="h\uihistoryview.h" />
+    <ClInclude Include="h\uinewdisk.h" />
     <ClInclude Include="h\uipageddialog.h" />
     <ClInclude Include="h\uisavestate.h" />
     <ClInclude Include="h\uisettingswindow.h" />

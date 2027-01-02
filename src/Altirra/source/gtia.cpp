@@ -864,6 +864,9 @@ void ATGTIAEmulator::SetVBXE(ATVBXEEmulator *vbxe) {
 	}
 
 	// kill current frame update
+	if (mpRenderer)
+		mpRenderer->CancelScanlineOutput();
+
 	mpDst = NULL;
 	mpFrame = NULL;
 
@@ -1210,6 +1213,11 @@ void ATGTIAEmulator::SetVideoOutput(IVDVideoDisplay *pDisplay) {
 	} else {
 		mpFrame = NULL;
 		mpDst = NULL;
+
+		mpRenderer->CancelScanlineOutput();
+
+		if (mpVBXE)
+			mpVBXE->CancelScanlineOutput();
 	}
 
 	mbWaitingForFrame = false;
@@ -1828,8 +1836,15 @@ void ATGTIAEmulator::PostLoadState() {
 	mpRenderer->SetRegisterImmediate(0x1A, mPFBAK);
 
 	// Terminate existing scan line
-	mpDst = NULL;
+	mpDst = nullptr;
+
 	mpRenderer->EndScanline();
+
+	if (mpVBXE) {
+		// Note that this perturbs VBXE architectural state (attribute row),
+		// but it gets device load after this post-load.
+		mpVBXE->EndScanline();
+	}
 
 	// set the sprite flag in case any sprites should be loaded; it'll get
 	// auto-cleared if there aren't any found on next sprite evaluation
@@ -2308,12 +2323,12 @@ void ATGTIAEmulator::EndScanline(uint8 dlControl, bool pfrendered) {
 	// flush any remaining changes
 	Sync();
 
-	if (mpDst) {
-		if (mpVBXE)
-			mpVBXE->RenderScanline(222, pfrendered || mbPMRendered);
-		else
-			mpRenderer->RenderScanline(222, pfrendered, mbPMRendered, mbMixedRendering);
-	}
+	// We can skip rendering for the regular renderer, but VBXE still needs to do it
+	// for overlay collision.
+	if (mpVBXE)
+		mpVBXE->RenderScanline(222, pfrendered || mbPMRendered);
+	else if (mpDst)
+		mpRenderer->RenderScanline(222, pfrendered, mbPMRendered, mbMixedRendering);
 
 	if (!mLightSensors.empty()) [[unlikely]]
 		ProcessLightSensors();

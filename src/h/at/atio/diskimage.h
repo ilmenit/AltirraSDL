@@ -58,6 +58,8 @@ struct ATDiskPhysicalSectorInfo {
 	float	mRotPos = 0;
 	uint8	mFDCStatus = 0;		// FDC status as seen by 810 firmware (inverted)
 	sint16	mWeakDataOffset = -1;
+
+	bool operator==(const ATDiskPhysicalSectorInfo&) const = default;
 };
 
 struct ATDiskGeometryInfo {
@@ -80,7 +82,7 @@ struct ATDiskGeometryInfo {
 	bool	mbHighDensity;
 };
 
-enum ATDiskImageFormat {
+enum ATDiskImageFormat : uint8 {
 	kATDiskImageFormat_None,
 	kATDiskImageFormat_ATR,
 	kATDiskImageFormat_XFD,
@@ -250,7 +252,8 @@ public:
 
 enum class ATDiskEditEvent : uint8 {
 	PhysSectorAdded,
-	PhysSectorRemoving
+	PhysSectorRemoving,
+	PhysSectorChanged,
 };
 
 class IATEditableDiskImage : public IATDiskImage {

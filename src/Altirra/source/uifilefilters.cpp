@@ -16,6 +16,7 @@
 //	Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
 
 #include <stdafx.h>
+#include <at/atio/diskimage.h>
 #include "uifilefilters.h"
 
 extern const wchar_t g_ATUIFileFilter_Disk[] =
@@ -35,6 +36,43 @@ extern const wchar_t g_ATUIFileFilter_DiskWithArchives[] =
 			L"Gzip archive (*.gz;*.atz)\0*.gz;*.atz\0"
 			L".ARC archive (*.arc)\0*.arc\0"
 			L"All files\0*.*\0";
+
+extern const wchar_t g_ATUIFileFilter_SaveDisk[] =
+			L"Atari disk image (*.atr)\0*.atr\0"
+			L"VAPI protected disk image (*.atx)\0*.atx\0"
+			L"APE protected disk image v2 (*.pro)\0*.pro\0"
+			L"APE protected disk image v3 (*.pro)\0*.pro\0"
+			L"DiskComm compressed image (*.dcm)\0*.dcm\0"
+			L"XFormer disk image (*.xfd)\0*.xfd\0"
+			L"All files\0*.*\0";
+
+ATDiskImageFormat ATUIGetSaveDiskImageFormatFromFilterIndex(int index) {
+	ATDiskImageFormat format = kATDiskImageFormat_ATR;
+
+	switch(index) {
+		case 1:
+		default:
+			// default is ATR
+			break;
+		case 2:
+			format = kATDiskImageFormat_ATX;
+			break;
+		case 3:
+			format = kATDiskImageFormat_P2;
+			break;
+		case 4:
+			format = kATDiskImageFormat_P3;
+			break;
+		case 5:
+			format = kATDiskImageFormat_DCM;
+			break;
+		case 6:
+			format = kATDiskImageFormat_XFD;
+			break;
+	}
+
+	return format;
+}
 
 extern const wchar_t g_ATUIFileFilter_Cheats[]=
 			L"All supported files\0*.atcheats;*.a8t\0"

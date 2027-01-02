@@ -2049,6 +2049,7 @@ void ATUIShutdown() {
 	ATUIShutdownLibraryURLImport();
 	ATUIShutdownFujiNet();
 	ATUIShutdownDiskExplorers();
+	ATUIShutdownDiskEditor();
 	ATUIShutdownCartridgeExplorers();
 	ATUIShutdownXEXExplorers();
 #ifdef ALTIRRA_NETPLAY_ENABLED
@@ -3147,6 +3148,7 @@ void ATUIRenderFrame(ATSimulator &sim, VDVideoDisplaySDL3 &display,
 	ATDisplayAdvisor::RenderUI(ATUIIsGamingMode());
 	if (state.showExitConfirm)       ATUIRenderExitConfirm(sim, state);
 	ATUIRenderDiskExplorer(sim, state, window);
+	ATUIRenderDiskEditor(sim, window);
 	ATUIRenderCartridgeExplorer(state, window);
 	ATUIRenderXEXExplorer(state, window);
 	// Setup wizard: in Gaming Mode the wizard is rendered through

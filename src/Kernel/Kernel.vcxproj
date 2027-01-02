@@ -57,6 +57,8 @@ nmake /a /nologo "OUT=$(OutDir)\" "INT=$(IntDir)\" "MADS=$(ATMadsPath)" "ATCOMPI
     <None Include="source\Additions\xep80-sdx.s" />
     <None Include="source\Additions\xep80config.inc" />
     <None Include="source\Additions\xepvhold.s" />
+    <None Include="source\CartTest\carttest.s" />
+    <None Include="source\CartTest\makecarttests.py" />
     <None Include="source\ExeLoader\exeloader-hispeed.s" />
     <None Include="source\ExeLoader\exeloader-nobasic.s" />
     <None Include="source\ExeLoader\exeloader.s" />

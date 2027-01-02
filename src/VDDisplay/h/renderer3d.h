@@ -21,6 +21,7 @@
 #include <vd2/system/vdstl.h>
 #include <vd2/Tessa/Context.h>
 #include <vd2/VDDisplay/renderer.h>
+#include <vd2/VDDisplay/rendererbase.h>
 #include <vd2/VDDisplay/textrenderer.h>
 #include "displaynode3d.h"
 
@@ -63,7 +64,7 @@ public:
 	vdrect32 mHiBltSrcRect {};
 };
 
-class VDDisplayRenderer3D final : public IVDDisplayRenderer {
+class VDDisplayRenderer3D final : public VDDisplayRendererBaseT<VDDisplayRenderer3D, IVDDisplayRenderer> {
 public:
 	VDDisplayRenderer3D();
 
@@ -77,8 +78,13 @@ public:
 	const VDDisplayRendererCaps& GetCaps() override;
 	VDDisplayTextRenderer *GetTextRenderer() override { return &mTextRenderer; }
 
+	vdfloat2 GetViewportOffsetF() const override;
+	vdfloat2 GetTargetSizeF() const override;
+
 	void SetColorRGB(uint32 color) override;
+	void Clear() override;
 	void FillRect(sint32 x, sint32 y, sint32 w, sint32 h) override;
+	void FillRectF(const vdfloat2& pos, const vdfloat2& size) override;
 	void MultiFillRect(const vdrect32 *rects, uint32 n) override;
 
 	void AlphaFillRect(sint32 x, sint32 y, sint32 w, sint32 h, uint32 alphaColor) override;
@@ -98,6 +104,8 @@ public:
 
 	bool PushViewport(const vdrect32& r, sint32 x, sint32 y) override;
 	void PopViewport() override;
+
+	void AddOffset(sint32 dx, sint32 dy) override;
 
 	IVDDisplayRenderer *BeginSubRender(const vdrect32& r, VDDisplaySubRenderCache& cache) override;
 	void EndSubRender() override;

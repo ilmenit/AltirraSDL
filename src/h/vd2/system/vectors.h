@@ -130,6 +130,10 @@ public:
 	vdfloat2 y;
 };
 
+inline vdfloat2 operator*(const vdfloat2& v, const vdfloat2x2& m) {
+	return v.x * m.x + v.y * m.y;
+}
+
 class vdfloat3x3 {
 public:
 	static constexpr vdfloat3x3 zero() {

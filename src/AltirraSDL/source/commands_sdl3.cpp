@@ -1355,6 +1355,7 @@ static const ATUICommand kSDL3Commands[] = {
 	{ "Debug.VerifierDialog",          CmdDebugVerifierDialog,  nullptr, [] { return ToChecked(g_sim.IsVerifierEnabled()); }, nullptr },
 	{ "Debug.ShowTraceViewer",         CmdDebugShowTraceViewer, nullptr, nullptr, nullptr },
 	{ "Debug.ChangeFontDialog",        CmdDebugChangeFontDialog, nullptr, nullptr, nullptr },
+	{ "Tools.DiskEditor",                ATUIRequestDiskEditor,   nullptr, nullptr, nullptr },
 	{ "Help.ExportDebuggerHelp",       ATUIExportDebugHelp,     nullptr, nullptr, nullptr },
 };
 

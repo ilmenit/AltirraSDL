@@ -913,10 +913,9 @@ static void DiskExplorerDoOpen(const char *utf8path) {
 	}
 }
 
-// Open disk explorer for a mounted drive's disk image (called from disk context menu).
-void ATUIOpenDiskExplorerForDrive(int driveIdx, bool writable, bool autoFlush) {
-	ATDiskInterface& di = g_sim.GetDiskInterface(driveIdx);
-	IATDiskImage *img = di.GetDiskImage();
+// Open Disk Explorer on an image already managed by another tool.
+void ATUIOpenDiskExplorerForImage(IATDiskImage *img, const char *name,
+	ATDiskInterface *diskInterface, bool writable, bool autoFlush) {
 	if (!img)
 		return;
 
@@ -924,14 +923,14 @@ void ATUIOpenDiskExplorerForDrive(int driveIdx, bool writable, bool autoFlush) {
 		if (doc->open && doc->state.pImage == img) { doc->focus = true; return; }
 	}
 	auto document = std::make_shared<DiskExplorerDocument>();
-	document->source = std::string("D") + std::to_string(driveIdx + 1) + ": " + (di.GetPath() ? VDTextWToU8(di.GetPath(), -1).c_str() : "Mounted disk");
+	document->source = name;
 	documents.push_back(document);
 	ATUIExplorerScope<DiskExplorerDocument> scope(currentDocument, document.get());
 	DiskExplorerLoadSettings();
 
 	currentDocument->state.Reset();
 	currentDocument->state.pImage = img;
-	currentDocument->state.pDiskInterface = &di;
+	currentDocument->state.pDiskInterface = diskInterface;
 	currentDocument->state.mbAutoFlush = autoFlush;
 
 	bool readOnly = !writable;
@@ -954,6 +953,14 @@ void ATUIOpenDiskExplorerForDrive(int driveIdx, bool writable, bool autoFlush) {
 	}
 
 	currentDocument->state.NavigateTo(ATDiskFSKey::None);
+}
+
+// Open Disk Explorer for a mounted drive from the disk context menu.
+void ATUIOpenDiskExplorerForDrive(int driveIdx, bool writable, bool autoFlush) {
+	ATDiskInterface& di = g_sim.GetDiskInterface(driveIdx);
+	const std::string name = std::string("D") + std::to_string(driveIdx + 1) + ": "
+		+ (di.GetPath() ? VDTextWToU8(di.GetPath(), -1).c_str() : "Mounted disk");
+	ATUIOpenDiskExplorerForImage(di.GetDiskImage(), name.c_str(), &di, writable, autoFlush);
 }
 
 // Open disk explorer for a block device (shows partition list).

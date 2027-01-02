@@ -26,8 +26,6 @@
 #include "decmath.h"
 #include "test.h"
 
-#pragma optimize("", off)
-
 namespace {
 	template<typename T>
 	class TimeScope {
@@ -38,6 +36,10 @@ namespace {
 	private:
 		const T& mFn;
 	};
+
+	ATDecFloat operator""_atfp(long double v) {
+		return ATDecFloat::FromDouble((double)v);
+	}
 }
 
 int ATTestHelper_HLE_FPAccel(bool bench, bool check) {
@@ -163,6 +165,21 @@ int ATTestHelper_HLE_FPAccel(bool bench, bool check) {
 			return v;
 		}
 
+		ATDecFloat Rand5ByteMag() {
+			ATDecFloat v;
+
+			v.mSignExp = 0x3C + (RandByte() & 0x87);
+
+			do {
+				v.mMantissa[0] = RandBCDByte();
+			} while(v.mMantissa[0] == 0);
+
+			for(int i = 1; i < 5; ++i)
+				v.mMantissa[i] = RandBCDByte();
+
+			return v;
+		}
+
 		uint8 RandByte() {
 			uint8 v = (uint8)mSeed;
 
@@ -206,7 +223,7 @@ int ATTestHelper_HLE_FPAccel(bool bench, bool check) {
 	const auto invoke = [&](uint16 addr, bool trace = false) -> bool {
 		cpu->Jump(addr);
 		cpu->SetS(0xFD);
-		cpu->SetP(0);
+		cpu->SetP(0x1);
 
 		ram[0x600] = 0x02;
 		ram[0x1FF] = 0x05;
@@ -446,14 +463,16 @@ int ATTestHelper_HLE_FPAccel(bool bench, bool check) {
 	//==========================================================================
 	ATTestTrace("Testing FADD");
 
-	const auto testFADD = [&](const ATDecFloat& fvalx, const ATDecFloat& fvaly, const ATDecFloat& fvalr) {
+	const auto testFADD = [&](const ATDecFloat& fvalx, const ATDecFloat& fvaly, const ATDecFloatOpt& fvalr) {
 		for(int i=0; i<2; ++i) {
 			memcpy(&ram[FR0], &fvalx, 6);
 			memcpy(&ram[FR1], &fvaly, 6);
 
-			ram[FR0 + 6] = 0x55;
-			ram[FR0 + 7] = 0x55;
-			ram[FR1 + 6] = 0x55;
+			ram[FR0 - 2] = 0x50;
+			ram[FR0 - 1] = 0x51;
+			//ram[FR0 + 6] = 0x52;	skipped -- modified by stock math pack
+			ram[FR0 + 7] = 0x53;
+			ram[FR1 + 6] = 0x54;
 			ram[FR1 + 7] = 0x55;
 
 			if (i)
@@ -461,11 +480,23 @@ int ATTestHelper_HLE_FPAccel(bool bench, bool check) {
 			else
 				invoke(FADD);
 
-			ATDecFloat fvalz;
-			memcpy(&fvalz, &ram[FR0], sizeof fvalz);
+			auto fvalz = ctx.GetResult();
 
-			if (check && fvalz != fvalr)
-				throw ATTestAssertionException("FADD accel=%d failed for %s + %s: expected %s, was %s", i, fvalx.ToString().c_str(), fvaly.ToString().c_str(), fvalr.ToString().c_str(), fvalz.ToString().c_str());
+			if (check) {
+				if (fvalz.IsBadEncoding())
+					throw ATTestAssertionException("FADD accel=%d failed for %s + %s: invalid encoding returned", i, fvalx.ToString().c_str(), fvaly.ToString().c_str());
+
+				if (fvalz != fvalr)
+					throw ATTestAssertionException("FADD accel=%d failed for %s + %s: expected %s, was %s", i, fvalx.ToString().c_str(), fvaly.ToString().c_str(), fvalr.ToString().c_str(), fvalz.ToString().c_str());
+
+				if (ram[FR0 - 2] != 0x50 ||
+					ram[FR0 - 1] != 0x51 ||
+//					ram[FR0 + 6] != 0x52 ||
+					ram[FR0 + 7] != 0x53 ||
+					ram[FR1 + 6] != 0x54 ||
+					ram[FR1 + 7] != 0x55)
+					throw ATTestAssertionException("FADD accel=%d failed for %s + %s: variable corruption detected", i, fvalx.ToString().c_str(), fvaly.ToString().c_str());
+			}
 		}
 	};
 
@@ -490,14 +521,37 @@ int ATTestHelper_HLE_FPAccel(bool bench, bool check) {
 
 		// test normalization
 		testFADD(ATDecFloat::FromDouble(9999999999.0), ATDecFloat::FromDouble(1.0), ATDecFloat::FromDouble(10000000000.0));
+		testFADD(ATDecFloat::FromDouble(2345678912.0), ATDecFloat::FromDouble(8000000000.0), ATDecFloat::FromDouble(10345678900.0));
 
 		// test underflow to zero
-		testFADD(ATDecFloat::FromDouble(1.0002e-98), ATDecFloat::FromDouble(-1.001e-98), ATDecFloat::FromDouble(0));
-		testFADD(ATDecFloat::FromDouble(-1.0002e-98), ATDecFloat::FromDouble(1.001e-98), ATDecFloat::FromDouble(0));
+		testFADD(ATDecFloat::FromDouble(1.0002e-96), ATDecFloat::FromDouble(-1.001e-96), ATDecFloat::FromDouble(0));
+		testFADD(ATDecFloat::FromDouble(-1.0002e-96), ATDecFloat::FromDouble(1.001e-96), ATDecFloat::FromDouble(0));
 
 		// test truncation behavior
 		testFADD(ATDecFloat::FromDouble(1.0), ATDecFloat::FromDouble(0.000000009999999999), ATDecFloat::FromDouble(1.0));
 		testFADD(ATDecFloat::FromDouble(-1.0), ATDecFloat::FromDouble(-0.000000009999999999), ATDecFloat::FromDouble(-1.0));
+
+		// test overflow
+		testFADD(ATDecFloat::FromDouble(99e+94), ATDecFloat::FromDouble(99e+94), ATDecFloat::FromDouble(198e+94));
+		testFADD(ATDecFloat::FromDouble(-99e+94), ATDecFloat::FromDouble(-99e+94), ATDecFloat::FromDouble(-198e+94));
+		testFADD(ATDecFloat::FromDouble(99e+96), ATDecFloat::FromDouble(99e+96), {});
+		testFADD(ATDecFloat::FromDouble(-99e+96), ATDecFloat::FromDouble(-99e+96), {});
+
+		testFADD(ATDecFloat::FromDouble(5e+97), ATDecFloat::FromDouble(4e+97), ATDecFloat::FromDouble(9e+97));
+		testFADD(ATDecFloat::FromDouble(-5e+97), ATDecFloat::FromDouble(-4e+97), ATDecFloat::FromDouble(-9e+97));
+		testFADD(ATDecFloat::FromDouble(5e+97), ATDecFloat::FromDouble(5e+97), {});
+		testFADD(ATDecFloat::FromDouble(-5e+97), ATDecFloat::FromDouble(-5e+97), {});
+
+		// test negative zero (since Atari BASIC can pass it via VAL()).
+		constexpr ATDecFloat negZero { 0x80, { 0x00, 0x00, 0x00, 0x00, 0x00 } };
+
+		testFADD(negZero, ATDecFloat::FromDouble(0), ATDecFloat::FromDouble(0));
+		testFADD(negZero, ATDecFloat::FromDouble(1), ATDecFloat::FromDouble(1));
+		testFADD(negZero, ATDecFloat::FromDouble(-1), ATDecFloat::FromDouble(-1));
+		testFADD(ATDecFloat::FromDouble(0), negZero, ATDecFloat::FromDouble(0));
+		testFADD(ATDecFloat::FromDouble(1), negZero, ATDecFloat::FromDouble(1));
+		testFADD(ATDecFloat::FromDouble(-1), negZero, ATDecFloat::FromDouble(-1));
+		testFADD(negZero, negZero, ATDecFloat::FromDouble(0));
 
 		{
 			BCDRandGen rg;
@@ -511,19 +565,231 @@ int ATTestHelper_HLE_FPAccel(bool bench, bool check) {
 
 				invoke(FADD);
 
-				ATDecFloat valr1;
-				memcpy(&valr1, &ram[FR0], 6);
+				const auto valr1 = ctx.GetResult();
 
 				memcpy(&ram[FR0], &valx, 6);
 				memcpy(&ram[FR1], &valy, 6);
 
 				ATAccelFADD(ctx);
 
-				ATDecFloat valr2;
-				memcpy(&valr2, &ram[FR0], 6);
+				const auto valr2 = ctx.GetResult();
 
-				if (check && valr1 != valr2)
-					throw ATTestAssertionException("FADD differ for %s + %s: unaccel %s, accel %s", valx.ToString().c_str(), valy.ToString().c_str(), valr1.ToString().c_str(), valr2.ToString().c_str());
+				if (check) {
+					if (valr1.IsBadEncoding())
+						throw ATTestAssertionException("FADD unaccel fail for %s + %s: invalid encoding", valx.ToString().c_str(), valy.ToString().c_str());
+
+					if (valr2.IsBadEncoding())
+						throw ATTestAssertionException("FADD accel fail for %s + %s: invalid encoding", valx.ToString().c_str(), valy.ToString().c_str());
+
+					if (valr1 != valr2)
+						throw ATTestAssertionException("FADD differ for %s + %s: unaccel %s, accel %s", valx.ToString().c_str(), valy.ToString().c_str(), valr1.ToString().c_str(), valr2.ToString().c_str());
+				}
+			}
+		}
+	} catch(const ATTestAssertionException& e) {
+		puts(e.c_str());
+		++errors;
+	}
+
+	ATTestTrace("Testing FADD (small scale)");
+
+	try {
+		auto timeScope = makeTimeScope();
+
+		{
+			BCDRandGen rg;
+
+			for(int i=0; i<100000; ++i) {
+				ATDecFloat valx = rg.Rand5ByteMag();
+				ATDecFloat valy = rg.Rand5ByteMag();
+
+				memcpy(&ram[FR0], &valx, 6);
+				memcpy(&ram[FR1], &valy, 6);
+
+				invoke(FADD);
+
+				const auto valr1 = ctx.GetResult();
+
+				memcpy(&ram[FR0], &valx, 6);
+				memcpy(&ram[FR1], &valy, 6);
+
+				ATAccelFADD(ctx);
+
+				const auto valr2 = ctx.GetResult();
+
+				if (check) {
+					if (valr1.IsBadEncoding())
+						throw ATTestAssertionException("FADD unaccel fail for %s + %s: invalid encoding", valx.ToString().c_str(), valy.ToString().c_str());
+
+					if (valr2.IsBadEncoding())
+						throw ATTestAssertionException("FADD accel fail for %s + %s: invalid encoding", valx.ToString().c_str(), valy.ToString().c_str());
+
+					if (valr1 != valr2)
+						throw ATTestAssertionException("FADD differ for %s + %s: unaccel %s, accel %s", valx.ToString().c_str(), valy.ToString().c_str(), valr1.ToString().c_str(), valr2.ToString().c_str());
+				}
+			}
+		}
+	} catch(const ATTestAssertionException& e) {
+		puts(e.c_str());
+		++errors;
+	}
+
+	//==========================================================================
+	ATTestTrace("Testing FSUB");
+
+	const auto testFSUB = [&](const ATDecFloat& fvalx, const ATDecFloat& fvaly, const ATDecFloatOpt& fvalr) {
+		for(int i=0; i<2; ++i) {
+			memcpy(&ram[FR0], &fvalx, 6);
+			memcpy(&ram[FR1], &fvaly, 6);
+
+			ram[FR0 - 2] = 0x50;
+			ram[FR0 - 1] = 0x51;
+			//ram[FR0 + 6] = 0x52;	skipped -- modified by stock math pack
+			ram[FR0 + 7] = 0x53;
+			ram[FR1 + 6] = 0x54;
+			ram[FR1 + 7] = 0x55;
+
+			if (i)
+				ATAccelFSUB(ctx);
+			else
+				invoke(FSUB);
+
+			auto fvalz = ctx.GetResult();
+
+			if (check) {
+				if (fvalz.IsBadEncoding())
+					throw ATTestAssertionException("FSUB accel=%d fail for %s - %s: invalid encoding", i, fvalx.ToString().c_str(), fvaly.ToString().c_str());
+
+				if (fvalz != fvalr)
+					throw ATTestAssertionException("FSUB accel=%d failed for %s - %s: expected %s, was %s", i, fvalx.ToString().c_str(), fvaly.ToString().c_str(), fvalr.ToString().c_str(), fvalz.ToString().c_str());
+
+				if (ram[FR0 - 2] != 0x50 ||
+					ram[FR0 - 1] != 0x51 ||
+//					ram[FR0 + 6] != 0x52 ||
+					ram[FR0 + 7] != 0x53 ||
+					ram[FR1 + 6] != 0x54 ||
+					ram[FR1 + 7] != 0x55)
+					throw ATTestAssertionException("FSUB accel=%d failed for %s - %s: variable corruption detected", i, fvalx.ToString().c_str(), fvaly.ToString().c_str());
+			}
+		}
+	};
+
+	try {
+		auto timeScope = makeTimeScope();
+
+		testFSUB(ATDecFloat::FromDouble(0.0), ATDecFloat::FromDouble(0.0), ATDecFloat::FromDouble(0.0));
+		testFSUB(ATDecFloat::FromDouble(0.0), ATDecFloat::FromDouble(-1.0), ATDecFloat::FromDouble(1.0));
+		testFSUB(ATDecFloat::FromDouble(1.0), ATDecFloat::FromDouble(0.0), ATDecFloat::FromDouble(1.0));
+		testFSUB(ATDecFloat::FromDouble(1.0), ATDecFloat::FromDouble(-1.0), ATDecFloat::FromDouble(2.0));
+		testFSUB(ATDecFloat::FromDouble(0.0), ATDecFloat::FromDouble(1.0), ATDecFloat::FromDouble(-1.0));
+		testFSUB(ATDecFloat::FromDouble(-1.0), ATDecFloat::FromDouble(0.0), ATDecFloat::FromDouble(-1.0));
+		testFSUB(ATDecFloat::FromDouble(-1.0), ATDecFloat::FromDouble(1.0), ATDecFloat::FromDouble(-2.0));
+		testFSUB(ATDecFloat::FromDouble(99.0), ATDecFloat::FromDouble(-1.0), ATDecFloat::FromDouble(100.0));
+		testFSUB(ATDecFloat::FromDouble(-99.0), ATDecFloat::FromDouble(1.0), ATDecFloat::FromDouble(-100.0));
+		testFSUB(ATDecFloat::FromDouble(-1.0), ATDecFloat::FromDouble(-1.0), ATDecFloat::FromDouble(0.0));
+		testFSUB(ATDecFloat::FromDouble(1.0), ATDecFloat::FromDouble(1.0), ATDecFloat::FromDouble(0.0));
+
+		// test denormalization
+		testFSUB(ATDecFloat::FromDouble(1.0), ATDecFloat::FromDouble(0.00000001), ATDecFloat::FromDouble(0.99999999));
+		testFSUB(ATDecFloat::FromDouble(1.0), ATDecFloat::FromDouble(0.99999999), ATDecFloat::FromDouble(0.00000001));
+
+		// test normalization
+		testFSUB(ATDecFloat::FromDouble(9999999999.0), ATDecFloat::FromDouble(-1.0), ATDecFloat::FromDouble(10000000000.0));
+		testFSUB(ATDecFloat::FromDouble(2345678912.0), ATDecFloat::FromDouble(-8000000000.0), ATDecFloat::FromDouble(10345678900.0));
+
+		// test underflow to zero
+		testFSUB(ATDecFloat::FromDouble(1.0002e-96), ATDecFloat::FromDouble(1.001e-96), ATDecFloat::FromDouble(0));
+		testFSUB(ATDecFloat::FromDouble(-1.0002e-96), ATDecFloat::FromDouble(-1.001e-96), ATDecFloat::FromDouble(0));
+
+		// test truncation behavior
+		testFSUB(ATDecFloat::FromDouble(1.0), ATDecFloat::FromDouble(-0.000000009999999999), ATDecFloat::FromDouble(1.0));
+		testFSUB(ATDecFloat::FromDouble(-1.0), ATDecFloat::FromDouble(0.000000009999999999), ATDecFloat::FromDouble(-1.0));
+
+		// test overflow
+		testFSUB(ATDecFloat::FromDouble(99e+94), ATDecFloat::FromDouble(-99e+94), ATDecFloat::FromDouble(198e+94));
+		testFSUB(ATDecFloat::FromDouble(-99e+94), ATDecFloat::FromDouble(99e+94), ATDecFloat::FromDouble(-198e+94));
+		testFSUB(ATDecFloat::FromDouble(99e+96), ATDecFloat::FromDouble(-99e+96), {});
+		testFSUB(ATDecFloat::FromDouble(-99e+96), ATDecFloat::FromDouble(99e+96), {});
+
+		testFSUB(ATDecFloat::FromDouble(5e+97), ATDecFloat::FromDouble(-4e+97), ATDecFloat::FromDouble(9e+97));
+		testFSUB(ATDecFloat::FromDouble(-5e+97), ATDecFloat::FromDouble(4e+97), ATDecFloat::FromDouble(-9e+97));
+		testFSUB(ATDecFloat::FromDouble(5e+97), ATDecFloat::FromDouble(-5e+97), {});
+		testFSUB(ATDecFloat::FromDouble(-5e+97), ATDecFloat::FromDouble(5e+97), {});
+
+		{
+			BCDRandGen rg;
+
+			for(int i=0; i<100000; ++i) {
+				ATDecFloat valx = rg();
+				ATDecFloat valy = rg();
+
+				memcpy(&ram[FR0], &valx, 6);
+				memcpy(&ram[FR1], &valy, 6);
+
+				invoke(FSUB);
+
+				const auto valr1 = ctx.GetResult();
+
+				memcpy(&ram[FR0], &valx, 6);
+				memcpy(&ram[FR1], &valy, 6);
+
+				ATAccelFSUB(ctx);
+
+				const auto valr2 = ctx.GetResult();
+
+				if (check) {
+					if (valr1.IsBadEncoding())
+						throw ATTestAssertionException("FSUB accel=0 fail for %s - %s: invalid encoding", valx.ToString().c_str(), valy.ToString().c_str());
+
+					if (valr2.IsBadEncoding())
+						throw ATTestAssertionException("FSUB accel=1 fail for %s - %s: invalid encoding", valx.ToString().c_str(), valy.ToString().c_str());
+
+					if (valr1 != valr2)
+						throw ATTestAssertionException("FSUB differ for %s - %s: unaccel %s, accel %s", valx.ToString().c_str(), valy.ToString().c_str(), valr1.ToString().c_str(), valr2.ToString().c_str());
+				}
+			}
+		}
+	} catch(const ATTestAssertionException& e) {
+		puts(e.c_str());
+		++errors;
+	}
+
+	ATTestTrace("Testing FSUB (small scale)");
+
+	try {
+		auto timeScope = makeTimeScope();
+
+		{
+			BCDRandGen rg;
+
+			for(int i=0; i<100000; ++i) {
+				ATDecFloat valx = rg.Rand5ByteMag();
+				ATDecFloat valy = rg.Rand5ByteMag();
+
+				memcpy(&ram[FR0], &valx, 6);
+				memcpy(&ram[FR1], &valy, 6);
+
+				invoke(FSUB);
+
+				const auto valr1 = ctx.GetResult();
+
+				memcpy(&ram[FR0], &valx, 6);
+				memcpy(&ram[FR1], &valy, 6);
+
+				ATAccelFSUB(ctx);
+
+				const auto valr2 = ctx.GetResult();
+
+				if (check) {
+					if (valr1.IsBadEncoding())
+						throw ATTestAssertionException("FSUB accel=0 fail for %s - %s: invalid encoding", valx.ToString().c_str(), valy.ToString().c_str());
+
+					if (valr2.IsBadEncoding())
+						throw ATTestAssertionException("FSUB accel=1 fail for %s - %s: invalid encoding", valx.ToString().c_str(), valy.ToString().c_str());
+
+					if (valr1 != valr2)
+						throw ATTestAssertionException("FSUB differ for %s + %s: unaccel %s, accel %s", valx.ToString().c_str(), valy.ToString().c_str(), valr1.ToString().c_str(), valr2.ToString().c_str());
+				}
 			}
 		}
 	} catch(const ATTestAssertionException& e) {
@@ -534,10 +800,9 @@ int ATTestHelper_HLE_FPAccel(bool bench, bool check) {
 	//==========================================================================
 	ATTestTrace("Testing FMUL");
 
-	const auto testFMUL = [&](double valx, double valy, double valr) {
+	const auto testFMUL = [&](double valx, double valy, const ATDecFloatOpt& fvalr) {
 		const ATDecFloat fvalx = ATDecFloat::FromDouble(valx);
 		const ATDecFloat fvaly = ATDecFloat::FromDouble(valy);
-		const ATDecFloat fvalr = ATDecFloat::FromDouble(valr);
 
 		for(int i=0; i<2; ++i) {
 			memcpy(&ram[FR0], &fvalx, 6);
@@ -548,11 +813,15 @@ int ATTestHelper_HLE_FPAccel(bool bench, bool check) {
 			else
 				invoke(FMUL);
 
-			ATDecFloat fvalz;
-			memcpy(&fvalz, &ram[FR0], sizeof fvalz);
+			ATDecFloatOpt fvalz = ctx.GetResult();
 
-			if (check && fvalz != fvalr)
-				throw ATTestAssertionException("FMUL accel=%d failed for %s * %s: expected %s, was %s", i, fvalx.ToString().c_str(), fvaly.ToString().c_str(), fvalr.ToString().c_str(), fvalz.ToString().c_str());
+			if (check) {
+				if (fvalz.IsBadEncoding())
+					throw ATTestAssertionException("FMUL accel=%d fail for %s * %s: invalid encoding", i, fvalx.ToString().c_str(), fvaly.ToString().c_str());
+
+				if (fvalz != fvalr)
+					throw ATTestAssertionException("FMUL accel=%d failed for %s * %s: expected %s, was %s", i, fvalx.ToString().c_str(), fvaly.ToString().c_str(), fvalr.ToString().c_str(), fvalz.ToString().c_str());
+			}
 		}
 	};
 
@@ -561,11 +830,60 @@ int ATTestHelper_HLE_FPAccel(bool bench, bool check) {
 
 		for(int i = -10; i <= 10; ++i) {
 			for(int j = -10; j <= 10; ++j)
-				testFMUL((double)i, (double)j, (double)(i * j));
+				testFMUL((double)i, (double)j, ATDecFloat::FromDouble((double)(i * j)));
 		}
 
-		testFMUL(1.11111111, 1.11111111, 1.23456789);
-		testFMUL(3.14159265, 3.14159265, 9.86960437);
+		testFMUL(1.11111111, 1.11111111, ATDecFloat::FromDouble(1.23456789));
+		testFMUL(3.14159265, 3.14159265, ATDecFloat::FromDouble(9.86960437));
+
+		testFMUL(0,  1.0e+30, 0.0_atfp);
+		testFMUL(0, -1.0e+30, 0.0_atfp);
+		testFMUL(0,  1.0e+90, 0.0_atfp);
+		testFMUL(0, -1.0e+90, 0.0_atfp);
+		testFMUL( 1.0e+30, 0, 0.0_atfp);
+		testFMUL(-1.0e+30, 0, 0.0_atfp);
+		testFMUL( 1.0e+90, 0, 0.0_atfp);
+		testFMUL(-1.0e+90, 0, 0.0_atfp);
+
+		// test overflow behavior
+		testFMUL( 1.0e+49,  1.0e+49, {});
+		testFMUL(-1.0e+49,  1.0e+49, {});
+		testFMUL( 1.0e+49, -1.0e+49, {});
+		testFMUL(-1.0e+49, -1.0e+49, {});
+		testFMUL( 1.0e+48,  1.0e+50, {});
+		testFMUL(-1.0e+48,  1.0e+50, {});
+		testFMUL( 1.0e+48, -1.0e+50, {});
+		testFMUL(-1.0e+48, -1.0e+50, {});
+		testFMUL( 1.0e+49,  1.0e+48, ATDecFloat::FromDouble( 1.0e+97));
+		testFMUL(-1.0e+49,  1.0e+48, ATDecFloat::FromDouble(-1.0e+97));
+		testFMUL( 1.0e+49, -1.0e+48, ATDecFloat::FromDouble(-1.0e+97));
+		testFMUL(-1.0e+49, -1.0e+48, ATDecFloat::FromDouble( 1.0e+97));
+		testFMUL( 1.0e+96,  1.0e+96, {});
+		testFMUL(-1.0e+96,  1.0e+96, {});
+		testFMUL( 1.0e+96, -1.0e+96, {});
+		testFMUL(-1.0e+96, -1.0e+96, {});
+
+		// test underflow behavior
+		testFMUL( 1.0e-49,  1.0e-50, ATDecFloat::FromDouble(0.0));
+		testFMUL(-1.0e-49,  1.0e-50, ATDecFloat::FromDouble(0.0));
+		testFMUL( 1.0e-49, -1.0e-50, ATDecFloat::FromDouble(0.0));
+		testFMUL(-1.0e-49, -1.0e-50, ATDecFloat::FromDouble(0.0));
+		testFMUL( 1.0e-49,  1.0e-49, ATDecFloat::FromDouble( 1.0e-98));
+		testFMUL(-1.0e-49,  1.0e-49, ATDecFloat::FromDouble(-1.0e-98));
+		testFMUL( 1.0e-49, -1.0e-49, ATDecFloat::FromDouble(-1.0e-98));
+		testFMUL(-1.0e-49, -1.0e-49, ATDecFloat::FromDouble( 1.0e-98));
+		testFMUL( 1.0e-48,  1.0e-50, ATDecFloat::FromDouble( 1.0e-98));
+		testFMUL(-1.0e-48,  1.0e-50, ATDecFloat::FromDouble(-1.0e-98));
+		testFMUL( 1.0e-48, -1.0e-50, ATDecFloat::FromDouble(-1.0e-98));
+		testFMUL(-1.0e-48, -1.0e-50, ATDecFloat::FromDouble( 1.0e-98));
+
+		// This test is disabled due to an unfortunate behavior in the stock math
+		// pack: initial exponent sums that overflow the biased exponent field
+		// (1E-130) cause an error instead of underflowing to zero. This does not
+		// take into account a possible carry out of the mantissa multiply.
+		// Whether this is safe to replicate hasn't been assessed yet.
+		//
+		//testFMUL( 1.0e-96,  1.0e-96, ATDecFloat::FromDouble(0.0));
 
 		{
 			BCDRandGen rg;
@@ -593,8 +911,16 @@ int ATTestHelper_HLE_FPAccel(bool bench, bool check) {
 				ATDecFloat valr2;
 				memcpy(&valr2, &ram[FR0], 6);
 
-				if (check && valr1 != valr2)
-					throw ATTestAssertionException("FMUL differ for %s / %s: unaccel %s, accel %s", valx.ToString().c_str(), valy.ToString().c_str(), valr1.ToString().c_str(), valr2.ToString().c_str());
+				if (check) {
+					if (valr1.IsBadEncoding())
+						throw ATTestAssertionException("FMUL accel=0 invalid encoding for %s * %s", valx.ToString().c_str(), valy.ToString().c_str());
+
+					if (valr2.IsBadEncoding())
+						throw ATTestAssertionException("FMUL accel=1 invalid encoding for %s * %s", valx.ToString().c_str(), valy.ToString().c_str());
+
+					if (valr1 != valr2)
+						throw ATTestAssertionException("FMUL differ for %s * %s: unaccel %s, accel %s", valx.ToString().c_str(), valy.ToString().c_str(), valr1.ToString().c_str(), valr2.ToString().c_str());
+				}
 			}
 		}
 	} catch(const ATTestAssertionException& e) {
@@ -605,10 +931,9 @@ int ATTestHelper_HLE_FPAccel(bool bench, bool check) {
 	//==========================================================================
 	ATTestTrace("Testing FDIV");
 
-	const auto testFDIV = [&](double valx, double valy, double valr) {
+	const auto testFDIV = [&](double valx, double valy, const ATDecFloatOpt& fvalr) {
 		const ATDecFloat fvalx = ATDecFloat::FromDouble(valx);
 		const ATDecFloat fvaly = ATDecFloat::FromDouble(valy);
-		const ATDecFloat fvalr = ATDecFloat::FromDouble(valr);
 
 		for(int i=0; i<2; ++i) {
 			memcpy(&ram[FR0], &fvalx, 6);
@@ -619,37 +944,70 @@ int ATTestHelper_HLE_FPAccel(bool bench, bool check) {
 			else
 				invoke(FDIV);
 
-			ATDecFloat fvalz;
-			memcpy(&fvalz, &ram[FR0], sizeof fvalz);
+			ATDecFloatOpt fvalz = ctx.GetResult();
 
-			if (check && fvalz != fvalr)
-				throw ATTestAssertionException("FDIV accel=%d failed for %s / %s: expected %s, was %s", i, fvalx.ToString().c_str(), fvaly.ToString().c_str(), fvalr.ToString().c_str(), fvalz.ToString().c_str());
+			if (check) {
+				if (fvalz.IsBadEncoding())
+					throw ATTestAssertionException("FDIV accel=%d invalid encoding for %s / %s", i, fvalx.ToString().c_str(), fvaly.ToString().c_str());
+
+				if (fvalz != fvalr)
+					throw ATTestAssertionException("FDIV accel=%d failed for %s / %s: expected %s, was %s", i, fvalx.ToString().c_str(), fvaly.ToString().c_str(), fvalr.ToString().c_str(), fvalz.ToString().c_str());
+			}
 		}
 	};
 
 	try {
 		auto timeScope = makeTimeScope();
 
-		testFDIV(1.11111111, 1.11111111, 1.0);
-		testFDIV(3.14159265, 3.14159265, 1.0);
-		testFDIV(2.0, 3.0, 0.6666666666);
-		testFDIV(20.0, 30.0, 0.6666666666);
-		testFDIV(20.0, 3.0, 6.66666666);
-		testFDIV(2.0, 30.0, 0.0666666666);
-		testFDIV(1.0, 3.14159265, 3.183098865E-01);
-		testFDIV(1.0, 1.11111111, 9.000000009E-01);
-		testFDIV(3.14159265, 2.79, 1.12601887);
+		testFDIV(1.11111111, 1.11111111, ATDecFloat::FromDouble(1.0));
+		testFDIV(3.14159265, 3.14159265, ATDecFloat::FromDouble(1.0));
+		testFDIV(2.0, 3.0, ATDecFloat::FromDouble(0.6666666666));
+		testFDIV(20.0, 30.0, ATDecFloat::FromDouble(0.6666666666));
+		testFDIV(20.0, 3.0, ATDecFloat::FromDouble(6.66666666));
+		testFDIV(2.0, 30.0, ATDecFloat::FromDouble(0.0666666666));
+		testFDIV(1.0, 3.14159265, ATDecFloat::FromDouble(3.183098865E-01));
+		testFDIV(1.0, 1.11111111, ATDecFloat::FromDouble(9.000000009E-01));
+		testFDIV(3.14159265, 2.79, ATDecFloat::FromDouble(1.12601887));
+
+		// test overflow behavior
+		testFDIV( 1.0e+48,  1.0e-50, {});
+		testFDIV(-1.0e+48,  1.0e-50, {});
+		testFDIV( 1.0e+48, -1.0e-50, {});
+		testFDIV(-1.0e+48, -1.0e-50, {});
+
+		testFDIV( 1.0e+48,  2.0e-50, ATDecFloat::FromDouble( 5.0e+97));
+		testFDIV(-1.0e+48,  2.0e-50, ATDecFloat::FromDouble(-5.0e+97));
+		testFDIV( 1.0e+48, -2.0e-50, ATDecFloat::FromDouble(-5.0e+97));
+		testFDIV(-1.0e+48, -2.0e-50, ATDecFloat::FromDouble( 5.0e+97));
+
+		testFDIV( 1.0e+96,  1.0e-96, {});
+		testFDIV(-1.0e+96,  1.0e-96, {});
+		testFDIV( 1.0e+96, -1.0e-96, {});
+		testFDIV(-1.0e+96, -1.0e-96, {});
 
 		// test underflow behavior
-		testFDIV( 1.0e-98,  1.0,  1.0e-98);
-		testFDIV(-1.0e-98,  1.0, -1.0e-98);
-		testFDIV( 1.0e-98, -1.0, -1.0e-98);
-		testFDIV(-1.0e-98, -1.0,  1.0e-98);
+		testFDIV( 1.0e-98,  1.0, ATDecFloat::FromDouble( 1.0e-98));
+		testFDIV(-1.0e-98,  1.0, ATDecFloat::FromDouble(-1.0e-98));
+		testFDIV( 1.0e-98, -1.0, ATDecFloat::FromDouble(-1.0e-98));
+		testFDIV(-1.0e-98, -1.0, ATDecFloat::FromDouble( 1.0e-98));
 
-		testFDIV( 1.0e-98,  1.01, 0);
-		testFDIV(-1.0e-98,  1.01, 0);
-		testFDIV( 1.0e-98, -1.01, 0);
-		testFDIV(-1.0e-98, -1.01, 0);
+		testFDIV( 1.0e-98,  100, ATDecFloat::FromDouble(0));
+		testFDIV(-1.0e-98,  100, ATDecFloat::FromDouble(0));
+		testFDIV( 1.0e-98, -100, ATDecFloat::FromDouble(0));
+		testFDIV(-1.0e-98, -100, ATDecFloat::FromDouble(0));
+
+		testFDIV( 1.0e-98,  1.01, ATDecFloat::FromDouble(0));
+		testFDIV(-1.0e-98,  1.01, ATDecFloat::FromDouble(0));
+		testFDIV( 1.0e-98, -1.01, ATDecFloat::FromDouble(0));
+		testFDIV(-1.0e-98, -1.01, ATDecFloat::FromDouble(0));
+
+		// This test is disabled due to an unfortunate behavior in the stock math
+		// pack: initial exponent differences that overflow the biased exponent field
+		// (1E-130) cause an error instead of underflowing to zero. This does not
+		// take into account a possible denormalize out of the mantissa divide.
+		// Whether this is safe to replicate hasn't been assessed yet.
+		//
+		//testFDIV( 1.0e-98,  1.0e+96, ATDecFloat::FromDouble(0));
 
 		{
 			BCDRandGen rg;
@@ -672,8 +1030,16 @@ int ATTestHelper_HLE_FPAccel(bool bench, bool check) {
 
 				ATDecFloat valr2 = ctx.GetFR0();
 
-				if (check && valr1 != valr2)
-					throw ATTestAssertionException("FDIV differs for %s / %s: unaccel %s, accel %s", valx.ToString().c_str(), valy.ToString().c_str(), valr1.ToString().c_str(), valr2.ToString().c_str());
+				if (check) {
+					if (valr1.IsBadEncoding())
+						throw ATTestAssertionException("FDIV accel=0 invalid encoding for %s / %s", valx.ToString().c_str(), valy.ToString().c_str());
+
+					if (valr2.IsBadEncoding())
+						throw ATTestAssertionException("FDIV accel=1 invalid encoding for %s / %s", valx.ToString().c_str(), valy.ToString().c_str());
+
+					if (valr1 != valr2)
+						throw ATTestAssertionException("FDIV differs for %s / %s: unaccel %s, accel %s", valx.ToString().c_str(), valy.ToString().c_str(), valr1.ToString().c_str(), valr2.ToString().c_str());
+				}
 			}
 		}
 	} catch(const ATTestAssertionException& e) {
@@ -697,8 +1063,16 @@ int ATTestHelper_HLE_FPAccel(bool bench, bool check) {
 
 		ATDecFloat fvalr2 = ctx.GetFR0();
 
-		if (check && fvalr1 != fvalr2)
-			throw ATTestAssertionException("EXP10 differs for %s: unaccel %s, accel %s", fvalx.ToString().c_str(), fvalr1.ToString().c_str(), fvalr2.ToString().c_str());
+		if (check) {
+			if (fvalr1.IsBadEncoding())
+				throw ATTestAssertionException("EXP10 accel=0 invalid encoding for %s", fvalx.ToString().c_str());
+
+			if (fvalr2.IsBadEncoding())
+				throw ATTestAssertionException("EXP10 accel=1 invalid encoding for %s", fvalx.ToString().c_str());
+
+			if (fvalr1 != fvalr2)
+				throw ATTestAssertionException("EXP10 differs for %s: unaccel %s, accel %s", fvalx.ToString().c_str(), fvalr1.ToString().c_str(), fvalr2.ToString().c_str());
+		}
 	};
 
 	try {
@@ -744,8 +1118,15 @@ int ATTestHelper_HLE_FPAccel(bool bench, bool check) {
 						valr2 = ATDecFloat::Zero();
 				}
 
-				if (check && valr1 != valr2) {
-					throw ATTestAssertionException("EXP10[%d] differs for %s: unaccel %s, accel %s", i, valx.ToString().c_str(), valr1.ToString().c_str(), valr2.ToString().c_str());
+				if (check) {
+					if (valr1.IsBadEncoding())
+						throw ATTestAssertionException("EXP10[%d] accel=0 invalid encoding for %s", i, valx.ToString().c_str());
+
+					if (valr2.IsBadEncoding())
+						throw ATTestAssertionException("EXP10[%d] accel=1 invalid encoding for %s", i, valx.ToString().c_str());
+
+					if (valr1 != valr2)
+						throw ATTestAssertionException("EXP10[%d] differs for %s: unaccel %s, accel %s", i, valx.ToString().c_str(), valr1.ToString().c_str(), valr2.ToString().c_str());
 				}
 			}
 		}
@@ -770,8 +1151,16 @@ int ATTestHelper_HLE_FPAccel(bool bench, bool check) {
 
 		auto fvalr2 = ctx.GetResult();
 
-		if (check && fvalr1 != fvalr2)
-			throw ATTestAssertionException("EXP differs for %s: unaccel %s, accel %s", fvalx.ToString().c_str(), fvalr1.ToString().c_str(), fvalr2.ToString().c_str());
+		if (check) {
+			if (fvalr1.IsBadEncoding())
+				throw ATTestAssertionException("EXP accel=0 invalid encoding for %s", fvalx.ToString().c_str());
+
+			if (fvalr2.IsBadEncoding())
+				throw ATTestAssertionException("EXP accel=1 invalid encoding for %s", fvalx.ToString().c_str());
+
+			if (fvalr1 != fvalr2)
+				throw ATTestAssertionException("EXP differs for %s: unaccel %s, accel %s", fvalx.ToString().c_str(), fvalr1.ToString().c_str(), fvalr2.ToString().c_str());
+		}
 	};
 
 	try {
@@ -818,8 +1207,15 @@ int ATTestHelper_HLE_FPAccel(bool bench, bool check) {
 						valr2 = ATDecFloat::Zero();
 				}
 
-				if (check && valr1 != valr2) {
-					throw ATTestAssertionException("EXP[%d] differs for %s: unaccel %s, accel %s", i, valx.ToString().c_str(), valr1.ToString().c_str(), valr2.ToString().c_str());
+				if (check) {
+					if (valr1.IsBadEncoding())
+						throw ATTestAssertionException("EXP[%d] accel=0 invalid encoding for %s", i, valx.ToString().c_str());
+
+					if (valr2.IsBadEncoding())
+						throw ATTestAssertionException("EXP[%d] accel=1 invalid encoding for %s", i, valx.ToString().c_str());
+
+					if (valr1 != valr2)
+						throw ATTestAssertionException("EXP[%d] differs for %s: unaccel %s, accel %s", i, valx.ToString().c_str(), valr1.ToString().c_str(), valr2.ToString().c_str());
 				}
 			}
 		}
@@ -852,8 +1248,15 @@ int ATTestHelper_HLE_FPAccel(bool bench, bool check) {
 				ATAccelLOG10(ctx);
 				ATDecFloatOpt valr2 = ctx.GetResult();
 
-				if (check && valr1 != valr2) {
-					throw ATTestAssertionException("LOG10[%d] differs for %s: unaccel %s, accel %s", i, valx.ToString().c_str(), valr1.ToString().c_str(), valr2.ToString().c_str());
+				if (check) {
+					if (valr1.IsBadEncoding())
+						throw ATTestAssertionException("LOG10[%d] accel=0 invalid encoding for %s", i, valx.ToString().c_str());
+
+					if (valr2.IsBadEncoding())
+						throw ATTestAssertionException("LOG10[%d] accel=1 invalid encoding for %s", i, valx.ToString().c_str());
+
+					if (valr1 != valr2)
+						throw ATTestAssertionException("LOG10[%d] differs for %s: unaccel %s, accel %s", i, valx.ToString().c_str(), valr1.ToString().c_str(), valr2.ToString().c_str());
 				}
 			}
 		}
@@ -884,8 +1287,15 @@ int ATTestHelper_HLE_FPAccel(bool bench, bool check) {
 				ATAccelLOG(ctx);
 				ATDecFloatOpt valr2 = ctx.GetResult();
 
-				if (check && valr1 != valr2) {
-					throw ATTestAssertionException("LOG[%d] differs for %s: unaccel %s, accel %s", i, valx.ToString().c_str(), valr1.ToString().c_str(), valr2.ToString().c_str());
+				if (check) {
+					if (valr1.IsBadEncoding())
+						throw ATTestAssertionException("LOG[%d] accel=0 invalid encoding for %s", i, valx.ToString().c_str());
+
+					if (valr2.IsBadEncoding())
+						throw ATTestAssertionException("LOG[%d] accel=1 invalid encoding for %s", i, valx.ToString().c_str());
+
+					if (valr1 != valr2)
+						throw ATTestAssertionException("LOG[%d] differs for %s: unaccel %s, accel %s", i, valx.ToString().c_str(), valr1.ToString().c_str(), valr2.ToString().c_str());
 				}
 			}
 		}
@@ -897,8 +1307,72 @@ int ATTestHelper_HLE_FPAccel(bool bench, bool check) {
 	//==========================================================================
 	ATTestTrace("Testing NORMALIZE");
 
+	const auto testNORMALIZE = [&](uint8 v0, uint8 v1, uint8 v2, uint8 v3, uint8 v4, uint8 v5, bool trace = false) {
+		ATDecFloat fvalx;
+		fvalx.mSignExp = v0;
+		fvalx.mMantissa[0] = v1;
+		fvalx.mMantissa[1] = v2;
+		fvalx.mMantissa[2] = v3;
+		fvalx.mMantissa[3] = v4;
+		fvalx.mMantissa[4] = v5;
+
+		ctx.SetFR0(fvalx);
+		invoke(NORMALIZE, trace);
+
+		auto fvalr1 = ctx.GetResult();
+
+		ctx.SetFR0(fvalx);
+		ATAccelNORMALIZE(ctx);
+
+		auto fvalr2 = ctx.GetResult();
+
+		if (check && fvalr1 != fvalr2) {
+			throw ATTestAssertionException("NORMALIZE differs for %02X %02X %02X %02X %02X %02X: unaccel %s, accel %s"
+				, v0
+				, v1
+				, v2
+				, v3
+				, v4
+				, v5
+				, fvalr1.ToString().c_str()
+				, fvalr2.ToString().c_str()
+			);
+		}
+	};
+
 	try {
 		auto timeScope = makeTimeScope();
+
+		testNORMALIZE(0x00, 0x00, 0x00, 0x00, 0x00, 0x00);
+		testNORMALIZE(0x40, 0x00, 0x00, 0x00, 0x00, 0x00);
+		testNORMALIZE(0xC0, 0x00, 0x00, 0x00, 0x00, 0x00);
+
+		testNORMALIZE(0x40, 0x12, 0x34, 0x56, 0x78, 0x91);
+		testNORMALIZE(0xC0, 0x12, 0x34, 0x56, 0x78, 0x91);
+		testNORMALIZE(0x40, 0x00, 0x12, 0x34, 0x56, 0x78);
+		testNORMALIZE(0xC0, 0x00, 0x12, 0x34, 0x56, 0x78);
+		testNORMALIZE(0x40, 0x00, 0x00, 0x12, 0x34, 0x56);
+		testNORMALIZE(0xC0, 0x00, 0x00, 0x12, 0x34, 0x56);
+		testNORMALIZE(0x40, 0x00, 0x00, 0x00, 0x12, 0x34);
+		testNORMALIZE(0xC0, 0x00, 0x00, 0x00, 0x12, 0x34);
+		testNORMALIZE(0x40, 0x00, 0x00, 0x00, 0x00, 0x01);
+		testNORMALIZE(0xC0, 0x00, 0x00, 0x00, 0x00, 0x01);
+
+		// test max non-underflow
+		testNORMALIZE(0x0F, 0x00, 0x12, 0x34, 0x56, 0x78);
+		testNORMALIZE(0x8F, 0x00, 0x12, 0x34, 0x56, 0x78);
+
+		// test underflow to zero
+		testNORMALIZE(0x10, 0x00, 0x12, 0x34, 0x56, 0x78);
+		testNORMALIZE(0x90, 0x00, 0x12, 0x34, 0x56, 0x78);
+
+		// test max non-overflow
+		testNORMALIZE(0x70, 0x00, 0x12, 0x34, 0x56, 0x78);
+		testNORMALIZE(0xF0, 0x00, 0x12, 0x34, 0x56, 0x78);
+
+		// test overflow
+		testNORMALIZE(0x70, 0x12, 0x34, 0x56, 0x78, 0x91);
+		testNORMALIZE(0xF0, 0x12, 0x34, 0x56, 0x78, 0x91);
 
 		{
 			BCDRandGen rg;
@@ -927,8 +1401,25 @@ int ATTestHelper_HLE_FPAccel(bool bench, bool check) {
 					ATAccelNORMALIZE(ctx);
 					ATDecFloatOpt valr2 = ctx.GetResult();
 
-					if (check && valr1 != valr2) {
-						throw ATTestAssertionException("NORMALIZE[%d] differs for %s: unaccel %s, accel %s", i, valx.ToString().c_str(), valr1.ToString().c_str(), valr2.ToString().c_str());
+					if (check) {
+						if (valr1.IsBadEncoding())
+							throw ATTestAssertionException("NORMALIZE[%d] accel=0 invalid encoding", i);
+
+						if (valr2.IsBadEncoding())
+							throw ATTestAssertionException("NORMALIZE[%d] accel=1 invalid encoding", i);
+
+						if (valr1 != valr2) {
+							throw ATTestAssertionException("NORMALIZE[%d] differs for %02X %02X %02X %02X %02X %02X: unaccel %s, accel %s"
+								, i
+								, valx.mSignExp
+								, valx.mMantissa[0]
+								, valx.mMantissa[1]
+								, valx.mMantissa[2]
+								, valx.mMantissa[3]
+								, valx.mMantissa[4]
+								, valr1.ToString().c_str()
+								, valr2.ToString().c_str());
+						}
 					}
 				}
 			}
