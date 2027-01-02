@@ -137,19 +137,32 @@ struct ATVBXERegressionTests {
 			Check(local[0x1123] == 0, "MEMAC write escaped into I/O hole");
 		}
 		// Only the two earlier hardware reads consumed cycles.
-		// 5200's fixed A window wraps at the end of local RAM.
+		// 5200 has a fixed 4K A window with independent CPU and DMA enables.
 		v.mMemAcBankA = 0x7F;
+		v.mMemAcControl = 0x0C;
 		v.Set5200Mode(true);
 		local[0x7FFFF] = 0x92;
 		local[0] = 0xA3;
+		Check(mem->CPUDebugReadByte(0xE7FF) == 0x31
+			&& mem->DebugAnticReadByte(0xE7FF) == 0x31
+			&& v.TryMapCPUAddressToLocal(0xE7FF) < 0,
+			"5200 MEMAC ignored the global disable bit");
+		v.mMemAcBankA = 0xFF;
+		v.UpdateMemoryMaps();
 		Check(mem->CPUDebugReadByte(0xE7FF) == 0x92,
 			"5200 MEMAC A end address mismatch");
 		Check(v.TryMapCPUAddressToLocal(0xE7FF) == 0x7FFFF,
 			"5200 debugger translation differs from physical bank");
 		v.mMemAcBankA = 0x80;
-		v.UpdateMemoryMaps();
-		Check(mem->CPUDebugReadByte(0xD800) == 0xA3,
-			"5200 MEMAC A did not wrap local RAM");
+		for (uint8 enables : {0, 4, 8, 12}) {
+			v.mMemAcControl = enables;
+			v.UpdateMemoryMaps();
+			Check(mem->CPUDebugReadByte(0xD800) == (enables & 8 ? 0xA3 : 0x31)
+				&& mem->DebugAnticReadByte(0xD800) == (enables & 4 ? 0xA3 : 0x31),
+				"5200 MEMAC CPU or ANTIC enable ignored");
+			Check(v.TryMapCPUAddressToLocal(0xD800) == (enables & 8 ? 0 : -1),
+				"5200 MEMAC debugger decoder disagrees with CPU enable");
+		}
 		Check(mem->mpCPUReadAddressPageMap[0xD8] + 0xD800
 			== kATAddressSpace_VBXE, "5200 MEMAC debugger address did not wrap");
 		v.Set5200Mode(false);
@@ -447,6 +460,28 @@ struct ATVBXERegressionTests {
 		// below/at/above the historical 256-entry cap, including the upper limit.
 		std::vector<uint8> memory(0x80000, 8); // next-entry flag in every control byte
 		v.SetMemory(memory.data());
+		// A frame skipped by the host still computes overlay collisions.
+		v.mbHiresMode = false;
+		v.mOvMode = ATVBXEOverlayMode::LR;
+		v.mOvWidth = ATVBXEEmulator::kOvWidth_Normal;
+		v.mbOvTrans = true;
+		v.mbOvTrans15 = false;
+		v.mOvCollMask = 1;
+		v.mOvAddr = 0;
+		std::fill(std::begin(merge), std::end(merge), P0);
+		std::fill(std::begin(v.mOvPriority), std::end(v.mOvPriority), 0);
+		v.InitPriorityTables();
+		v.mX = 48;
+		v.mOvCollState = 0;
+		v.RenderScanline(50, true);
+		const uint8 displayedCollision = v.mOvCollState;
+		v.mX = 48;
+		v.mOvCollState = 0;
+		v.CancelScanlineOutput();
+		v.RenderScanline(50, true);
+		Check(displayedCollision && v.mOvCollState == displayedCollision,
+			"Skipping color output lost VBXE overlay collisions");
+
 		// HR+LR fetches one byte per color clock and repeats its two
 		// nibbles. Splitting a scanline must not change the source addresses.
 		v.mOvAddr = 0x7FFFE;

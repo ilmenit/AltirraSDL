@@ -159,6 +159,11 @@ Usage: Altirra [switches] <disk/cassette/cartridge images...>
               some log groups (or HOSTWINMSG)
   /crash      Force crash after initialization
 
+                    -- Alternate program mode options --
+
+  /diskeditor
+              Run in disk editor only mode
+
                             -- Setup options --
 
   /registeruserfileassocs

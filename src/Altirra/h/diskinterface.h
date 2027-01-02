@@ -138,6 +138,9 @@ public:
 
 	void AddStateChangeHandler(const vdfunction<void()> *fn);
 	void RemoveStateChangeHandler(const vdfunction<void()> *fn);
+
+	void AddDiskChangingHandler(const vdfunction<void(bool)> *fn);
+	void RemoveDiskChangingHandler(const vdfunction<void(bool)> *fn);
 	
 	// Returns true if the client(s) attached to this disk interface can support the disk
 	// image, false if none can. (This means that when a full drive emulator is present,
@@ -188,6 +191,7 @@ private:
 	vdfastfixedvector<IATDiskInterfaceClient *, 1> mClients;
 
 	ATNotifyList<const vdfunction<void()> *> mStateChangeHandlers;
+	ATNotifyList<const vdfunction<void(bool /*changing*/)> *> mDiskChangingHandlers;
 	uint32 mStateChangeSuspendCount = 0;
 
 	uint32 mFlushTimeStart = 0;

@@ -2,6 +2,15 @@ Altirra Change Log
 
 This prerelease version:
    [features added]
+   * Added new Disk Editor.
+
+   [bugs fixed]
+   * AltirraOS: Improved compatibility of FMUL/FDIV overflow and underflow bounds.
+   * HLE: Improved compatibility of FMUL/FDIV overflow and underflow bounds in fast math mode.
+   * HLE: Fixed exponent issue with some x*0 computations in fast math mode.
+
+Version 4.50 [January 1, 2027]
+   [features added]
    * Additions: Added a relocatable low-memory version of Altirra BASIC.
    * SDL3: Added an SDL_GPU display backend, preferred by default with OpenGL fallback and selectable from Desktop/Gaming settings or --renderer.
    * AltirraOS: Math pack rewritten to better match standard math pack results and for TurboBasic XL compatibility.
@@ -66,6 +75,10 @@ This prerelease version:
    * Cartridge: Fixed SDX 64K derived cartridge types to allow bank switching by CCTL reads.
    * Cartridge: Fixed Telelink II cartridge EEPROM to only respond at $9000-9FFF.
    * Cartridge: Cartridge RAM is now cleared on cold start.
+   * Cartridge: Fixed inconsistent behavior when switching to unpopulated banks in J(atari)Cart 512K cart by CCTL reads.
+   * Cartridge: SpartaDOS X 128K, Atrax SDX 64K, and Atrax SDK 128K now bank switch on CCTL reads.
+   * Cartridge: Fixed MegaCart 4M (3) / 4MB FLASH MEGACART CCTL address range and not disabling flash write layer.
+   * Cartridge: Fixed J(atari)Cart 512K flashing issues in second 256K and inconsistent behavior with second set of phantom banks.
    * Cassette: Fixed a crash in the Tape Control dialog when using paired data+audio track files.
    * Command Line: Fixed 5200 cartridges not loading if passed on the command line without /cart.
    * CPU: 65C816 COP now resets program bank correctly in emulation mode.
@@ -78,6 +91,7 @@ This prerelease version:
    * Debugger: Debug display now decodes IR mode 3 properly.
    * Debugger: Fixed 65C816 CPU state issues on some debugger driven changes B/D registers and M/X flags.
    * Devices: Fixed Rapidus $4000-7FFF fast read shadow not toggling reliably on PORTB extended RAM accesses.
+   * Devices: Fixed some hardware regions not mirroring properly to $FF:D000-D7FF.
    * Devices: Standard device emulators now support SIO timeouts where implemented by the original devices.
    * Devices: Fixed erroneous control signal inputs on 850 full emulation serial port 1.
    * Devices: MIO can now coexist with U1MB PBI ID 0 or 6.
@@ -118,6 +132,10 @@ This prerelease version:
    * VBXE: Improved blitter timing accuracy.
    * VBXE: Register decoding now ignores A5 and unassigned registers read $FF.
    * VBXE: MEMAC cycle usage is now tracked.
+   * VBXE: Overlay collisions are no longer missed when frames are skipped.
+   * VBXE: Fixed some overlay priority/collision issues with PRIOR=0 color mixing.
+   * VBXE: Fixed overlay text mode transparency issues with some mid-screen register changes.
+   * VBXE: 5200 MEMAC A window global/CPU/ANTIC enable bits are no longer hardwired.
    * VFS: Fixed an issue with CRC errors on some .zip files compressed with Enhanced Deflate.
 
 Version 4.40 [December 31, 2025]

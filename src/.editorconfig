@@ -8,6 +8,10 @@ guidelines_style = 1px dotted ff807000
 indent_style = tab
 indent_size = 4
 
+[*.py]
+indent_style = space
+indent_size = 4
+
 [cmdhelp.txt]
 indent_style = space
 indent_size = 4

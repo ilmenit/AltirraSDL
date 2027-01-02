@@ -2005,10 +2005,13 @@ void ATDiskImage::WritePhysicalSector(uint32 index, const void *data, uint32 len
 		memset(dst + len, 0, psi.mImageSize - len);
 
 	psi.mbDirty = true;
+	if (psi.mFDCStatus != fdcStatus)
+		mbDiskFormatDirty = true;
 	psi.mFDCStatus = fdcStatus;
 	mbDirty = true;
 	mImageFileCRC.reset();
 	mImageFileSHA256.reset();
+	NotifyDiskEdit(ATDiskEditEvent::PhysSectorChanged, psi.mVirtIndex, index);
 }
 
 uint32 ATDiskImage::ReadVirtualSector(uint32 index, void *data, uint32 len) {
@@ -2057,6 +2060,7 @@ bool ATDiskImage::WriteVirtualSector(uint32 index, const void *data, uint32 len)
 	mbDirty = true;
 	mImageFileCRC.reset();
 	mImageFileSHA256.reset();
+	NotifyDiskEdit(ATDiskEditEvent::PhysSectorChanged, index, vsi.mFirstPhysSector);
 	return true;
 }
 
@@ -2246,11 +2250,27 @@ void ATDiskImage::UpdatePhysicalSector(uint32 physIndex, const ATDiskPhysicalSec
 		mbDiskFormatDirty = true;
 	}
 
-	psi.mbMFM = info.mbMFM;
-	psi.mRotPos = info.mRotPos - floorf(info.mRotPos);
-	psi.mFDCStatus = info.mFDCStatus;
-	psi.mWeakDataOffset = info.mWeakDataOffset < 0 ? -1 : info.mWeakDataOffset;
+	const float rotPos = info.mRotPos - floorf(info.mRotPos);
+	const sint16 weakOffset = std::max<sint16>(info.mWeakDataOffset, -1);
 
+	// MERGE NOTE: metadata-only edits must be written by a full image save.
+	// The sector-data fast path cannot update track headers or error metadata.
+	if (psi.mbMFM != info.mbMFM || psi.mRotPos != rotPos ||
+		psi.mFDCStatus != info.mFDCStatus || psi.mWeakDataOffset != weakOffset) {
+		psi.mbMFM = info.mbMFM;
+		psi.mRotPos = rotPos;
+		psi.mFDCStatus = info.mFDCStatus;
+		psi.mWeakDataOffset = weakOffset;
+		psi.mbDirty = true;
+		mbDirty = true;
+		mbDiskFormatDirty = true;
+	}
+	if (mbDirty) {
+		mImageFileCRC.reset();
+		mImageFileSHA256.reset();
+	}
+
+	NotifyDiskEdit(ATDiskEditEvent::PhysSectorChanged, psi.mVirtIndex, physIndex);
 }
 
 void ATDiskImage::Resize(uint32 newSectors) {
@@ -3418,7 +3438,7 @@ ATDiskInterleave ATDiskGetDefaultInterleave(const ATDiskGeometryInfo& info) {
 	}
 }
 
-ATDiskGeometryInfo ATDiskCreateDefaultGeometry(uint32 sectorCount, uint32 sectorSize, uint32 bootSectorCount) {
+constexpr ATDiskGeometryInfo ATDiskCreateDefaultGeometryCx(uint32 sectorCount, uint32 sectorSize, uint32 bootSectorCount) {
 	ATDiskGeometryInfo geom {};
 
 	geom.mTrackCount = 1;
@@ -3430,90 +3450,68 @@ ATDiskGeometryInfo ATDiskCreateDefaultGeometry(uint32 sectorCount, uint32 sector
 	geom.mSectorSize = sectorSize;
 	geom.mTotalSectorCount = sectorCount;
 
-	if (geom.mBootSectorCount > 0) {
-		if (geom.mSectorSize == 128) {
-			switch(geom.mTotalSectorCount) {
-				default:
-					if (geom.mTotalSectorCount > 720)
-						break;
+	if (geom.mSectorSize == 128) {
+		if (geom.mTotalSectorCount <= 720) {
+			// 5.25" single density: 40 tracks, 26 sectors per track
+			geom.mSectorsPerTrack = 18;
+			geom.mSideCount = 1;
+		} else if (geom.mTotalSectorCount <= 1080) {
+			// 5.25" enhanced density: 40 tracks, 26 sectors per track
+			geom.mSectorsPerTrack = 26;
+			geom.mSideCount = 1;
+			geom.mbMFM = true;		// special case for enhanced density
+		} else if (geom.mTotalSectorCount == 2002) {
+			// 8" 77 tracks, single sided, 26 sectors per track
+			geom.mSectorsPerTrack = 26;
+			geom.mSideCount = 1;
+			geom.mbHighDensity = true;
+		} else if (geom.mTotalSectorCount == 4004) {
+			// 8" 77 tracks, double sided, 26 sectors per track
+			geom.mSectorsPerTrack = 26;
+			geom.mSideCount = 2;
+			geom.mbHighDensity = true;
+		} else if (geom.mTotalSectorCount <= 1440) {
+			// 5.25" single density: 40/80 tracks, double sided, 26 sectors per track
+			geom.mSectorsPerTrack = 18;
+			geom.mSideCount = 2;
+		}
+	} else if (geom.mSectorSize == 256) {
+		geom.mbMFM = true;
 
-					// fall through
-				case 720:		// 5.25" single density: 40 tracks, 26 sectors per track
-					geom.mSectorsPerTrack = 18;
-					geom.mSideCount = 1;
-					break;
-
-				case 1440:		// 5.25" single density: 40/80 tracks, double sided, 26 sectors per track
-				case 2880:
-					geom.mSectorsPerTrack = 18;
-					geom.mSideCount = 2;
-					break;
-
-				case 1040:		// 5.25" enhanced density: 40 tracks, 26 sectors per track
-					geom.mSectorsPerTrack = 26;
-					geom.mSideCount = 1;
-					geom.mbMFM = true;		// special case for enhanced density
-					break;
-
-				case 2002:		// 8" 77 tracks, single sided, 26 sectors per track
-					geom.mSectorsPerTrack = 26;
-					geom.mSideCount = 1;
-					geom.mbHighDensity = true;
-					break;
-
-				case 4004:		// 8" 77 tracks, double sided, 26 sectors per track
-					geom.mSectorsPerTrack = 26;
-					geom.mSideCount = 2;
-					geom.mbHighDensity = true;
-					break;
-			}
-		} else if (geom.mSectorSize == 256) {
-			geom.mbMFM = true;
-
-			switch(geom.mTotalSectorCount) {
-				case 720:		// 5.25" double density: 40 tracks, 18 sectors per track
-					geom.mSectorsPerTrack = 18;
-					geom.mSideCount = 1;
-					break;
-
-				case 1440:		// 5.25" double density: 40 tracks, double sided, 18 sectors per track
-					// Unfortunately this is ambiguous with 3.5" double density, single sided 80 track....
-					geom.mSectorsPerTrack = 18;
-					geom.mSideCount = 2;
-					break;
-				case 2880:		// 5.25" double density: 80 tracks, double sided, 18 sectors per track
-								// 3.5" double density: 80 tracks, double sided, 18 sectors per track
-					geom.mSectorsPerTrack = 18;
-					geom.mSideCount = 2;
-					break;
-
-				case 2002:		// 8" 77 tracks, single sided, 26 sectors per track
-					geom.mSectorsPerTrack = 26;
-					geom.mSideCount = 1;
-					geom.mbHighDensity = true;
-					break;
-
-				case 4004:		// 8" 77 tracks, double sided, 26 sectors per track
-					geom.mSectorsPerTrack = 26;
-					geom.mSideCount = 2;
-					geom.mbHighDensity = true;
-					break;
-
-				case 4640:		// 5.25" 80 tracks, double sided, 29 sectors per track (Black Box 5.25" HD)
-					geom.mSectorsPerTrack = 29;
-					geom.mSideCount = 2;
-					geom.mbHighDensity = true;
-					break;
-
-				case 5760:		// 3.5" 80 tracks, double sided, 36 sectors per track (Black Box 3.5" HD)
-					geom.mSectorsPerTrack = 36;
-					geom.mSideCount = 2;
-					geom.mbHighDensity = true;
-					break;
-
-				default:
-					break;
-			}
+		if (geom.mTotalSectorCount <= 720) {
+			// 5.25" double density: 40 tracks, 18 sectors per track
+			geom.mSectorsPerTrack = 18;
+			geom.mSideCount = 1;
+		} else if (geom.mTotalSectorCount <= 1440) {
+			// 5.25" double density: 40 tracks, double sided, 18 sectors per track
+			// Unfortunately this is ambiguous with 3.5" double density, single sided 80 track....
+			geom.mSectorsPerTrack = 18;
+			geom.mSideCount = 2;
+		} else if (geom.mTotalSectorCount == 2002) {
+			// 8" 77 tracks, single sided, 26 sectors per track
+			geom.mSectorsPerTrack = 26;
+			geom.mSideCount = 1;
+			geom.mbHighDensity = true;
+		} else if (geom.mTotalSectorCount == 4004) {
+			// 8" 77 tracks, double sided, 26 sectors per track
+			geom.mSectorsPerTrack = 26;
+			geom.mSideCount = 2;
+			geom.mbHighDensity = true;
+		} else if (geom.mTotalSectorCount <= 2880) {
+			// 5.25" double density: 80 tracks, double sided, 18 sectors per track
+			// 3.5" double density: 80 tracks, double sided, 18 sectors per track
+			geom.mSectorsPerTrack = 18;
+			geom.mSideCount = 2;
+		} else if (geom.mTotalSectorCount <= 4640) {
+			// 5.25" 80 tracks, double sided, 29 sectors per track (Black Box 5.25" HD)
+			geom.mSectorsPerTrack = 29;
+			geom.mSideCount = 2;
+			geom.mbHighDensity = true;
+		} else if (geom.mTotalSectorCount <= 5760) {
+			// 3.5" 80 tracks, double sided, 36 sectors per track (Black Box 3.5" HD)
+			geom.mSectorsPerTrack = 36;
+			geom.mSideCount = 2;
+			geom.mbHighDensity = true;
 		}
 	} else if (geom.mSectorSize == 512) {
 		geom.mbMFM = true;
@@ -3525,7 +3523,7 @@ ATDiskGeometryInfo ATDiskCreateDefaultGeometry(uint32 sectorCount, uint32 sector
 		//  720		5.25" 9 sectors/track, 40 tracks double-sided (360K)
 		// 1440		3.5" 9 sectors/track, 80 tracks double-sided (720K)
 		// 2400		5.25" 15 sectors/track, 80 tracks double-sided high density (1.2M)
-		// 2880		3.5" 18 sectors/track, 80 tracks double-sided high density (1.2M)
+		// 2880		3.5" 18 sectors/track, 80 tracks double-sided high density (1.44M)
 
 		if (geom.mTotalSectorCount <= 2880) {
 			if (geom.mTotalSectorCount <= 320)
@@ -3549,13 +3547,84 @@ ATDiskGeometryInfo ATDiskCreateDefaultGeometry(uint32 sectorCount, uint32 sector
 		}
 	}
 
-	if (geom.mSectorsPerTrack > 0)
+	if (geom.mSectorsPerTrack > 0) {
 		geom.mTrackCount = (geom.mTotalSectorCount + geom.mSectorsPerTrack - 1) / geom.mSectorsPerTrack;
 
-	if (geom.mSideCount > 1)
-		geom.mTrackCount = (geom.mTrackCount + 1) >> 1;
+		if (geom.mSideCount > 1)
+			geom.mTrackCount = (geom.mTrackCount + 1) >> 1;
+
+		if (geom.mSectorsPerTrack < geom.mTotalSectorCount && geom.mTrackCount < 40)
+			geom.mTrackCount = 40;
+	}
 
 	return geom;
+}
+
+// validate common geometries
+namespace {
+	constexpr bool ATDiskValidateDefaultGeometry(const ATDiskGeometryInfo& info, uint32 tracks, uint32 sides, uint32 spt, uint32 sectorSize, bool mfm, bool hd) {
+		return info.mTrackCount == tracks
+			&& info.mSideCount == sides
+			&& info.mSectorsPerTrack == spt
+			&& info.mSectorSize == sectorSize
+			&& info.mbMFM == mfm
+			&& info.mbHighDensity == hd;
+	}
+
+	// short single density
+	static_assert(ATDiskValidateDefaultGeometry(ATDiskCreateDefaultGeometryCx(500, 128, 3), 40, 1, 18, 128, false, false));
+
+	// single density
+	static_assert(ATDiskValidateDefaultGeometry(ATDiskCreateDefaultGeometryCx(720, 128, 3), 40, 1, 18, 128, false, false));
+
+	// enhanced density
+	static_assert(ATDiskValidateDefaultGeometry(ATDiskCreateDefaultGeometryCx(1040, 128, 3), 40, 1, 26, 128, true, false));
+
+	// double density
+	static_assert(ATDiskValidateDefaultGeometry(ATDiskCreateDefaultGeometryCx(720, 256, 3), 40, 1, 18, 256, true, false));
+
+	// DSDD
+	static_assert(ATDiskValidateDefaultGeometry(ATDiskCreateDefaultGeometryCx(1440, 256, 3), 40, 2, 18, 256, true, false));
+
+	// DSDD80
+	static_assert(ATDiskValidateDefaultGeometry(ATDiskCreateDefaultGeometryCx(2880, 256, 3), 80, 2, 18, 256, true, false));
+
+	// 8" single density, single sided
+	static_assert(ATDiskValidateDefaultGeometry(ATDiskCreateDefaultGeometryCx(2002, 128, 3), 77, 1, 26, 128, false, true));
+
+	// 8" single density, double sided
+	static_assert(ATDiskValidateDefaultGeometry(ATDiskCreateDefaultGeometryCx(4004, 128, 3), 77, 2, 26, 128, false, true));
+
+	// 8" double density, single sided
+	static_assert(ATDiskValidateDefaultGeometry(ATDiskCreateDefaultGeometryCx(2002, 256, 3), 77, 1, 26, 256, true, true));
+
+	// 8" double density, double sided
+	static_assert(ATDiskValidateDefaultGeometry(ATDiskCreateDefaultGeometryCx(4004, 256, 3), 77, 2, 26, 256, true, true));
+
+	// hard disk
+	static_assert(ATDiskValidateDefaultGeometry(ATDiskCreateDefaultGeometryCx(10000, 512, 0), 1, 1, 10000, 512, true, false));
+
+	// PC 5.25" 160K
+	static_assert(ATDiskValidateDefaultGeometry(ATDiskCreateDefaultGeometryCx(320, 512, 0), 40, 1, 8, 512, true, false));
+
+	// PC 5.25" 180K
+	static_assert(ATDiskValidateDefaultGeometry(ATDiskCreateDefaultGeometryCx(360, 512, 0), 40, 1, 9, 512, true, false));
+
+	// PC 5.25" 360K
+	static_assert(ATDiskValidateDefaultGeometry(ATDiskCreateDefaultGeometryCx(720, 512, 0), 40, 2, 9, 512, true, false));
+
+	// PC 5.25" 1.2M HD
+	static_assert(ATDiskValidateDefaultGeometry(ATDiskCreateDefaultGeometryCx(2400, 512, 0), 80, 2, 15, 512, true, true));
+
+	// PC 3.5" 720K
+	static_assert(ATDiskValidateDefaultGeometry(ATDiskCreateDefaultGeometryCx(1440, 512, 0), 80, 2, 9, 512, true, false));
+
+	// PC 3.5" 1.44M HD
+	static_assert(ATDiskValidateDefaultGeometry(ATDiskCreateDefaultGeometryCx(2880, 512, 0), 80, 2, 18, 512, true, true));
+}
+
+ATDiskGeometryInfo ATDiskCreateDefaultGeometry(uint32 sectorCount, uint32 sectorSize, uint32 bootSectorCount) {
+	return ATDiskCreateDefaultGeometryCx(sectorCount, sectorSize, bootSectorCount);
 }
 
 vdfunction<float(uint32)> ATDiskGetInterleaveFn(ATDiskInterleave interleave, const ATDiskGeometryInfo& info) {

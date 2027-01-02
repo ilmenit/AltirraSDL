@@ -18,8 +18,14 @@
 #ifndef f_AT_UIFILEFILTERS_H
 #define f_AT_UIFILEFILTERS_H
 
+enum ATDiskImageFormat : uint8;
+
 extern const wchar_t g_ATUIFileFilter_Disk[];
 extern const wchar_t g_ATUIFileFilter_DiskWithArchives[];
+
+extern const wchar_t g_ATUIFileFilter_SaveDisk[];
+ATDiskImageFormat ATUIGetSaveDiskImageFormatFromFilterIndex(int index);
+
 extern const wchar_t g_ATUIFileFilter_Cheats[];
 extern const wchar_t g_ATUIFileFilter_LoadState[];
 extern const wchar_t g_ATUIFileFilter_SaveState[];

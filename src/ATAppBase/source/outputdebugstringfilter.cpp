@@ -18,7 +18,7 @@
 #include <stdafx.h>
 #include <vd2/system/vdtypes.h>
 
-#if defined(WIN32) && defined(ATNRELEASE) && defined(VD_CPU_X64) && !defined(VD_COMPILER_GCC)
+#if defined(WIN32) && defined(ATNRELEASE) && (defined(VD_CPU_X64) || defined(VD_CPU_ARM64)) && !defined(VD_COMPILER_GCC)
 
 #include <windows.h>
 #include <intrin.h>
@@ -69,6 +69,14 @@ void ATSetOutputDebugStringFilter() {
 	// before the entry point. Instead, we simply just stomp the whole function and
 	// hope it isn't executing on another thread literally at the same moment. For
 	// this, it's fine.
+	//
+	// For Windows 11 ARM64, we expect and overwrite this sequence, which signs the
+	// return address and establishes the stack frame:
+	//
+	//	D503237F             pacibsp
+	//	A9BF53F3             stp         x19,x20,[sp,#-0x10]!
+	//	A9BA7BFD             stp         fp,lr,[sp,#-0x60]!
+	//	910003FD             mov         fp,sp
 
 	MEMORY_BASIC_INFORMATION mbi {};
 	if (!VirtualQuery((void *)fp, &mbi, sizeof mbi))
@@ -84,8 +92,21 @@ void ATSetOutputDebugStringFilter() {
 	if (mbi.Type != MEM_IMAGE)
 		return;
 
-	// check that we have 12 bytes before and 10 bytes after the entry point
-	// within the same memory region; x64 requires 12+3, x64 emu requires 0+12
+	// Check that we have enough space around the patch site within the same
+	// memory region:
+	//
+	//	x64		12 before, 3 after
+	//	x64emu	0 before, 12 after
+	//	arm64	0 before, 16 after
+
+#if defined(VD_CPU_X64)
+	static constexpr uint32_t kNeededBytesBefore = 12;
+	static constexpr uint32_t kNeededBytesAfter = 12;
+#elif defined(VD_CPU_ARM64)
+	static constexpr uint32_t kNeededBytesBefore = 0;
+	static constexpr uint32_t kNeededBytesAfter = 16;
+#endif
+
 	const uintptr_t fpAddr = (uintptr_t)fp;
 	const uintptr_t regionBase = (uintptr_t)mbi.BaseAddress;
 
@@ -93,13 +114,15 @@ void ATSetOutputDebugStringFilter() {
 		return;
 
 	const uint32_t regionOffset = fpAddr - regionBase;
-	if (regionOffset < 12)
+	if (regionOffset < kNeededBytesBefore)
 		return;
 
-	if (regionOffset >= mbi.RegionSize || mbi.RegionSize - regionOffset < 12)
+	if (regionOffset >= mbi.RegionSize || mbi.RegionSize - regionOffset < kNeededBytesAfter)
 		return;
 
 	// double check that all bytes are as we expect
+
+#if defined(VD_CPU_X64)
 	static constexpr uint8 kX64CheckBytes[] {
 		0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
 		0x48, 0x8B, 0xC4
@@ -155,6 +178,47 @@ void ATSetOutputDebugStringFilter() {
 		DWORD dummy = 0;
 		VirtualProtect(patchBase, 12, oldProtect, &dummy);
 	}
+#elif defined(VD_CPU_ARM64)
+	static constexpr uint32_t kARM64CheckBytes[] {
+		0xD503237F,
+		0xA9BF53F3,
+		0xA9BA7BFD,
+		0x910003FD,
+	};
+
+	if (!memcmp(fp, kARM64CheckBytes, 16)) {
+		// change protection
+		char *patchBase = (char *)fp;
+		DWORD oldProtect = 0;
+
+		if (!VirtualProtect(patchBase, 16, PAGE_EXECUTE_READWRITE, &oldProtect))
+			return;
+
+		// cache the forwarding pointer
+		g_pATOutputDebugStringWFwd = patchBase + 16;
+
+		// write the patch instructions
+
+		uint32_t kPatchARM64[] {
+			0x58000041,		//			ldr x1,nextaddr
+			0xD61F0020,		//			br x1
+			0x00000000,		// nextaddr dcq 0
+			0x00000000
+		};
+
+		VDWriteUnalignedLEU64(&kPatchARM64[2], (uint64)ATPatchedOutputDebugStringW);
+
+		// just do a plain write -- we can't guarantee atomicity on ARMv8 if the 16 bytes is unaligned
+		memcpy(patchBase, kPatchARM64, 16);
+
+		// restore protection
+		DWORD dummy = 0;
+		VirtualProtect(patchBase, 16, oldProtect, &dummy);
+
+		// flush instruction cache in case routine is in I$
+		FlushInstructionCache(GetCurrentProcess(), patchBase, 16);
+	}
+#endif
 }
 
 extern "C" void __stdcall ATPatchedOutputDebugStringW(const wchar_t *str) {
@@ -164,8 +228,6 @@ extern "C" void __stdcall ATPatchedOutputDebugStringW(const wchar_t *str) {
 
 			while(s[mLen])
 				++mLen;
-
-			mLen *= sizeof(wchar_t);
 		}
 
 		size_t mLen = 0;
@@ -185,7 +247,7 @@ extern "C" void __stdcall ATPatchedOutputDebugStringW(const wchar_t *str) {
 	bool found = false;
 
 	for(const Prefix& prefix : kPrefixes) {
-		if (!memcmp(str, prefix.mpStr, prefix.mLen)) {
+		if (!wcsncmp(str, prefix.mpStr, prefix.mLen)) {
 			found = true;
 			break;
 		}

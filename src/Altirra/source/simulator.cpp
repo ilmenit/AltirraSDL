@@ -1905,11 +1905,10 @@ void ATSimulator::SetUltimate1MBEnabled(bool enable) {
 		if (mpMemLayerBASICROM)
 			mpMemMan->SetLayerMemory(mpMemLayerBASICROM, mpPrivateData->mBASICROM);
 
+		UpdateKernel(false, true);
 		InitMemoryMap();
-		UpdateKernelROMPtrs();
 
 		ReinitHookPage();
-		UpdateKernel(false, true);
 		UpdateSoundBoardPage();
 		UpdateVBXEPage();
 	}
@@ -5990,10 +5989,10 @@ void ATSimulator::UpdateKernelROMSegments() {
 
 void ATSimulator::UpdateKernelROMPtrs() {
 	if (mpMemLayerLowerKernelROM)
-		mpMemMan->SetLayerMemory(mpMemLayerLowerKernelROM, mpKernelLowerROM);
+		mpMemMan->SetLayerMemory(mpMemLayerLowerKernelROM, mpKernelLowerROM ? mpKernelLowerROM : mpKernel5200ROM);
 
 	if (mpMemLayerUpperKernelROM)
-		mpMemMan->SetLayerMemory(mpMemLayerUpperKernelROM, mpKernelUpperROM);
+		mpMemMan->SetLayerMemory(mpMemLayerUpperKernelROM, mpKernelUpperROM ? mpKernelUpperROM : mpKernel5200ROM);
 
 	if (mpMemLayerSelfTestROM)
 		mpMemMan->SetLayerMemory(mpMemLayerSelfTestROM, mpKernelSelfTestROM);

@@ -53,6 +53,7 @@
     <ClCompile Include="source\rendercache.cpp" />
     <ClCompile Include="source\renderer.cpp" />
     <ClCompile Include="source\renderer3d.cpp" />
+    <ClCompile Include="source\rendererbase.cpp" />
     <ClCompile Include="source\rendererd3d9.cpp" />
     <ClCompile Include="source\renderergdi.cpp" />
     <ClCompile Include="source\renderersoft.cpp" />
@@ -68,6 +69,7 @@
     <ClInclude Include="..\h\vd2\VDDisplay\displaytypes.h" />
     <ClInclude Include="..\h\vd2\VDDisplay\logging.h" />
     <ClInclude Include="..\h\vd2\VDDisplay\minid3dx.h" />
+    <ClInclude Include="..\h\vd2\VDDisplay\rendererbase.h" />
     <ClInclude Include="..\h\vd2\VDDisplay\renderergdi.h" />
     <ClInclude Include="h\bicubic.h" />
     <ClInclude Include="h\displaydrvd3d9.h" />

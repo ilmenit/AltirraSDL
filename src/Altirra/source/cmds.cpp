@@ -264,6 +264,7 @@ void OnCommandCheatTogglePMCollisions();
 void OnCommandCheatTogglePFCollisions();
 void OnCommandCheatCheatDialog();
 void OnCommandToolsDiskExplorer();
+void OnCommandToolsDiskEditor();
 void OnCommandToolsConvertSapToExe();
 void OnCommandToolsOptionsDialog();
 void OnCommandToolsKeyboardShortcutsDialog();
@@ -282,7 +283,13 @@ void OnCommandHelpChangeLog();
 void OnCommandHelpCmdLine();
 void OnCommandHelpOnline();
 void OnCommandHelpCheckForUpdates();
+
 void ATUIExportDebugHelp();
+void ATUIShowDialogDiskEditor();
+
+void OnCommandToolsDiskEditor() {
+	ATUIShowDialogDiskEditor();
+}
 
 namespace ATCommands {
 	template<int Index>
@@ -1160,6 +1167,7 @@ namespace ATCommands {
 		{ "Cheat.CheatDialog", OnCommandCheatCheatDialog },
 
 		{ "Tools.DiskExplorer", OnCommandToolsDiskExplorer },
+		{ "Tools.DiskEditor", OnCommandToolsDiskEditor },
 		{ "Tools.ConvertSAPToEXE", OnCommandToolsConvertSapToExe },
 		{ "Tools.OptionsDialog", OnCommandConfigureSystem },
 		{ "Tools.KeyboardShortcutsDialog", OnCommandToolsKeyboardShortcutsDialog },

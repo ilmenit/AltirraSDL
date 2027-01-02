@@ -218,6 +218,12 @@ protected:
 	static bool WriteByte_CCTL_SDX64(void *thisptr0, uint32 address, uint8 value);
 
 	template<bool T_PassThrough>
+	static sint32 DebugReadByte_CCTL_SDX128(void *thisptr0, uint32 address);
+
+	template<bool T_PassThrough>
+	static sint32 ReadByte_CCTL_SDX128(void *thisptr0, uint32 address);
+
+	template<bool T_PassThrough>
 	static bool WriteByte_CCTL_SDX128(void *thisptr0, uint32 address, uint8 value);
 
 	static sint32 ReadByte_CCTL_MaxFlash_128K(void *thisptr0, uint32 address);
@@ -275,7 +281,8 @@ protected:
 	static sint32 ReadByte_CCTL_MicroCalc(void *thisptr0, uint32 address);
 	static bool WriteByte_CCTL_MicroCalc(void *thisptr0, uint32 address, uint8 value);
 
-	static sint32 ReadByte_CCTL_MegaCart3(void *thisptr0, uint32 address);
+	static sint32 ReadByte_CCTL_MegaCart3_512K(void *thisptr0, uint32 address);
+	static sint32 ReadByte_CCTL_MegaCart3_4M(void *thisptr0, uint32 address);
 	static bool WriteByte_CCTL_MegaCart3_512K(void *thisptr0, uint32 address, uint8 value);
 	static bool WriteByte_CCTL_MegaCart3_4M(void *thisptr0, uint32 address, uint8 value);
 

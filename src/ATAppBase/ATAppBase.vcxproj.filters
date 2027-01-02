@@ -47,4 +47,9 @@
       <Filter>Source Files</Filter>
     </MASM>
   </ItemGroup>
+  <ItemGroup>
+    <MARMASM Include="source\outputdebugstringpatch_arm64.asm">
+      <Filter>Source Files</Filter>
+    </MARMASM>
+  </ItemGroup>
 </Project>

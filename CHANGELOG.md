@@ -1,5 +1,16 @@
 # AltirraSDL changes
 
+## Nightly — Altirra 4.60 test1
+
+- Updated to AltirraOS 3.51. ROM and fast math multiplication and division
+  now agree more closely at overflow and underflow boundaries. Fast math
+  also handles multiplication by zero with large operands correctly.
+- Added **Tools → Disk Editor** for physical sector data, FDC status and
+  rotational position. It can open files and mounted images, display disk,
+  linear, grid and table views, and edit unusual ATX and PRO layouts.
+- Imported the 4.50 final fixes for VBXE overlay collisions and 5200 MEMAC
+  access, cartridge bank switching and flash, and 65C816 I/O mirroring.
+
 ## Nightly — 2026-12-31
 
 - MaxFlash 8Mbit cartridges (CAR types 42 and 75) switch banks on reads of

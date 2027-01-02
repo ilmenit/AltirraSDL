@@ -39,7 +39,6 @@
     <ClCompile Include="source\theme.cpp" />
     <ClCompile Include="source\uiframe.cpp" />
     <ClCompile Include="source\uinativecontrol.cpp" />
-    <ClCompile Include="source\uinativedraw.cpp" />
     <ClCompile Include="source\uinativewindow.cpp" />
     <ClCompile Include="source\progress.cpp" />
     <ClCompile Include="source\nativewindowproxy.cpp" />
@@ -65,7 +64,6 @@
     <ClInclude Include="..\h\at\atnativeui\theme_win32.h" />
     <ClInclude Include="..\h\at\atnativeui\uiframe.h" />
     <ClInclude Include="..\h\at\atnativeui\uinativecontrol.h" />
-    <ClInclude Include="..\h\at\atnativeui\uinativedraw.h" />
     <ClInclude Include="..\h\at\atnativeui\uipane.h" />
     <ClInclude Include="..\h\at\atnativeui\uinativewindow.h" />
     <ClInclude Include="..\h\at\atnativeui\progress.h" />

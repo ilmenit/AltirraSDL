@@ -411,6 +411,12 @@ static bool ProcessCommandLine(int argc, char **argv, const char* workingDirecto
 			continue;
 		}
 
+		if (MatchSwitch(sw, "diskeditor")) {
+			consumed[i] = true;
+			ATUIRequestDiskEditor();
+			continue;
+		}
+
 		// ---- Fullscreen ----
 		if (MatchSwitch(sw, "f")) {
 			consumed[i] = true;

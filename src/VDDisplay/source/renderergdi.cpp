@@ -1,9 +1,27 @@
+//	Altirra - Atari 800/800XL/5200 emulator
+//	Copyright (C) 2026 Avery Lee
+//
+//	This program is free software; you can redistribute it and/or modify
+//	it under the terms of the GNU General Public License as published by
+//	the Free Software Foundation; either version 2 of the License, or
+//	(at your option) any later version.
+//
+//	This program is distributed in the hope that it will be useful,
+//	but WITHOUT ANY WARRANTY; without even the implied warranty of
+//	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+//	GNU General Public License for more details.
+//
+//	You should have received a copy of the GNU General Public License along
+//	with this program. If not, see <http://www.gnu.org/licenses/>.
+
 #include <windows.h>
 #include <vd2/system/binary.h>
 #include <vd2/Kasumi/pixmapops.h>
 #include <vd2/Kasumi/pixmaputils.h>
+#include <vd2/Kasumi/region.h>
 #include <vd2/VDDisplay/rendercache.h>
 #include <vd2/VDDisplay/internal/renderergdi.h>
+#include <vd2/VDDisplay/internal/fontgdi.h>
 
 ///////////////////////////////////////////////////////////////////////////////
 class VDDisplayCachedImageGDI : public vdrefcounted<IVDRefUnknown>, public vdlist_node {
@@ -253,7 +271,18 @@ void VDDisplayRendererGDI::FillTri(const vdpoint32 *pts) {
 void VDDisplayRendererGDI::SetTextFont(VDZHFONT hfont) {
 	VDASSERT(hfont);
 
-	::SelectObject(mhdc, hfont);
+	if (hfont)
+		::SelectObject(mhdc, hfont);
+}
+
+void VDDisplayRendererGDI::SetTextFont(IVDDisplayFont& font) {
+	IVDDisplayFontGDI *gdiFont = vdpoly_cast<IVDDisplayFontGDI *>(&font);
+
+	if (gdiFont) {
+		SetTextFont(gdiFont->GetHFONT());
+	} else {
+		VDFAIL("Font is not GDI compatible.");
+	}
 }
 
 void VDDisplayRendererGDI::SetTextColorRGB(uint32 c) {
@@ -333,6 +362,10 @@ void VDDisplayRendererGDI::DrawTextSpan(sint32 x, sint32 y, const wchar_t *text,
 	::ExtTextOutW(mhdc, mOffsetX + x, mOffsetY + y, 0, nullptr, text, numChars, nullptr);
 }
 
+void VDDisplayRendererGDI::DrawTextSpan(sint32 x, sint32 y, VDStringSpanW text) {
+	DrawTextSpan(x, y, text.data(), (uint32)text.size());
+}
+
 const VDDisplayRendererCaps& VDDisplayRendererGDI::GetCaps() {
 	static const VDDisplayRendererCaps kCaps = {
 		false
@@ -341,8 +374,23 @@ const VDDisplayRendererCaps& VDDisplayRendererGDI::GetCaps() {
 	return kCaps;
 }
 
+vdfloat2 VDDisplayRendererGDI::GetViewportOffsetF() const {
+	return vdfloat2 { (float)mOffsetX, (float)mOffsetY };
+}
+
+vdfloat2 VDDisplayRendererGDI::GetTargetSizeF() const {
+	return vdfloat2 { (float)mClipRect.width(), (float)mClipRect.height() };
+}
+
 void VDDisplayRendererGDI::SetColorRGB(uint32 color) {
 	mColor = color;
+}
+
+void VDDisplayRendererGDI::Clear() {
+	UpdateBrush();
+
+	RECT r = { 0 ,0, mWidth, mHeight };
+	::FillRect(mhdc, &r, mhBrush);
 }
 
 void VDDisplayRendererGDI::FillRect(sint32 x, sint32 y, sint32 w, sint32 h) {
@@ -356,6 +404,15 @@ void VDDisplayRendererGDI::FillRect(sint32 x, sint32 y, sint32 w, sint32 h) {
 
 	RECT r = { x, y, x + w, y + h };
 	::FillRect(mhdc, &r, mhBrush);
+}
+
+void VDDisplayRendererGDI::FillRectF(const vdfloat2& pos, const vdfloat2& size) {
+	const sint32 x1 = VDCeilToInt32(pos.x - 0.5f);
+	const sint32 y1 = VDCeilToInt32(pos.y - 0.5f);
+	const sint32 x2 = VDCeilToInt32(pos.x + size.x - 0.5f);
+	const sint32 y2 = VDCeilToInt32(pos.y + size.y - 0.5f);
+
+	FillRect(x1, y1, x2 - x1, y2 - y1);
 }
 
 void VDDisplayRendererGDI::MultiFillRect(const vdrect32 *rects, uint32 n) {
@@ -390,6 +447,62 @@ void VDDisplayRendererGDI::AlphaFillRect(sint32 x, sint32 y, sint32 w, sint32 h,
 		::SetPixel(mhdc1x1, 0, 0, VDSwizzleU32(alphaColor) >> 8);
 
 		::AlphaBlend(mhdc, x, y, w, h, mhdc1x1, 0, 0, 1, 1, BLENDFUNCTION { AC_SRC_OVER, 0, (BYTE)(alphaColor >> 24), 0 });
+	}
+}
+
+void VDDisplayRendererGDI::FillPath(IVDDisplayPath& path, const vdfloat2x2& orientation, const vdfloat2& offset) {
+	const VDPixmapPath& pathData = path.GetPathData();
+
+	VDPixmapRegion region;
+
+	{
+		VDPixmapPathRasterizer rasterizer;
+
+		rasterizer.Path(pathData, orientation, offset);
+		rasterizer.ScanConvert(region);
+	}
+
+	const size_t n = region.mSpans.size() >> 1;
+	if (!n)
+		return;
+
+	XFORM xf {};
+	xf.eM11 = 1.0f;
+	xf.eM22 = 1.0f;
+
+	const size_t len = std::max<size_t>(sizeof(RGNDATA), sizeof(RGNDATAHEADER) + sizeof(RECT) * n);
+	vdstructex<RGNDATA> hdr(len);
+
+	hdr->rdh.dwSize = sizeof(RGNDATAHEADER);
+	hdr->rdh.iType = RDH_RECTANGLES;
+	hdr->rdh.nCount = n;
+	hdr->rdh.nRgnSize = sizeof(RECT) * n;
+	hdr->rdh.rcBound.left = region.mBounds.left;
+	hdr->rdh.rcBound.top = region.mBounds.top;
+	hdr->rdh.rcBound.right = region.mBounds.right;
+	hdr->rdh.rcBound.bottom = region.mBounds.bottom;
+
+	for(size_t i = 0; i < n; ++i) {
+		const uint32 span1 = region.mSpans[i*2+0];
+		const uint32 span2 = region.mSpans[i*2+1];
+		const sint32 x1 = (sint32)(span1 & 0xFFFF) - 0x8000;
+		const sint32 x2 = (sint32)(span2 & 0xFFFF) - 0x8000;
+		const sint32 y = (sint32)(span1 >> 16) - 0x8000;
+
+		RECT r {
+			x1, y, x2, y+1
+		};
+
+		memcpy(hdr->Buffer + sizeof(RECT) * i, &r, sizeof r);
+	}
+
+	HRGN hrgn = ExtCreateRegion(&xf, len, hdr.data());
+	if (hrgn) {
+		UpdateBrush();
+		SelectObject(mhdc, mhBrush);
+		FillRgn(mhdc, hrgn, mhBrush);
+
+		DeleteObject(hrgn);
 	}
 }
 
@@ -590,6 +703,11 @@ void VDDisplayRendererGDI::PopViewport() {
 	mViewportStack.pop_back();
 
 	UpdateViewport();
+}
+
+void VDDisplayRendererGDI::AddOffset(sint32 dx, sint32 dy) {
+	mOffsetX += dx;
+	mOffsetY += dy;
 }
 
 IVDDisplayRenderer *VDDisplayRendererGDI::BeginSubRender(const vdrect32& r, VDDisplaySubRenderCache& cache) {

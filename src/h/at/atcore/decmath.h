@@ -95,6 +95,15 @@ struct ATDecFloat {
 
 	bool SetDouble(double d);
 
+	// Returns true if the number is an impermissible signed zero or denormal.
+	// Note that this doesn't mean the number should be rejected -- some math
+	// pack routines produce -0 due to bugs (contrary to the docs), and BASIC
+	// forwards these to other routines that must accept them.
+	bool IsBadEncoding() const {
+		return (mSignExp && !mMantissa[0])
+			|| (!mSignExp && mMantissa[0]);
+	}
+
 	ATDecFloat operator-() const;
 
 	ATDecFloat Abs() const;
@@ -132,6 +141,10 @@ struct ATDecFloatOpt {
 		mValue = v;
 		mbValid = true;
 		return *this;
+	}
+
+	bool IsBadEncoding() const {
+		return mbValid && mValue.IsBadEncoding();
 	}
 
 	bool IsValid() const { return mbValid; }

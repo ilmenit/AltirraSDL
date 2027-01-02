@@ -147,6 +147,12 @@ void ATUIRenderExitConfirm(ATSimulator &sim, ATUIState &state) {
 	if (g_exitConfirmMsgUtf8.empty())
 		g_exitConfirmMsgUtf8 = "Any unsaved work in emulation memory will be lost.\n\nAre you sure you want to exit?";
 
+	if (ATUIDiskEditorHasUnsavedChanges()) {
+		VDStringA message("The disk image in Disk Editor has unsaved changes. Cancel and save it to keep those changes.\n\n");
+		message += g_exitConfirmMsgUtf8;
+		g_exitConfirmMsgUtf8 = message;
+	}
+
 	if (ATUIDiskExplorerHasUnsavedChanges()) {
 		VDStringA message("Modified disk images in Explorer have not been saved. "
 			"Cancel and use File > Save disk image as... in each Explorer to keep those changes.\n\n");

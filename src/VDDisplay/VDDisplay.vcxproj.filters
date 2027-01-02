@@ -123,6 +123,9 @@
     <ClCompile Include="source\test.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="source\rendererbase.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="h\bicubic.h">
@@ -229,6 +232,9 @@
     </ClInclude>
     <ClInclude Include="h\vd2\VDDisplay\internal\customeffectimpld3d9.h">
       <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\h\vd2\VDDisplay\rendererbase.h">
+      <Filter>Interface Header Files</Filter>
     </ClInclude>
   </ItemGroup>
   <ItemGroup>

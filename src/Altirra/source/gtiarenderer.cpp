@@ -310,6 +310,10 @@ uint32 ATGTIARenderer::SenseScanline(int hpx1, int hpx2, const uint8 *weights) c
 	return sum * (17*17);
 }
 
+void ATGTIARenderer::CancelScanlineOutput() {
+	mpDst = nullptr;
+}
+
 void ATGTIARenderer::EndScanline() {
 	if (mpDst) {
 		memset(mpDst + 444, mpColorTable[8], 456 - 444);

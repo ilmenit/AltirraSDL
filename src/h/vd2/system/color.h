@@ -63,31 +63,31 @@ protected:
 template<typename T>
 class VDPackedColor8888 {
 public:
-	VDPackedColor8888()
+	constexpr VDPackedColor8888()
 		: mPackedColor(0)
 	{
 	}
 
-	explicit VDPackedColor8888(uint32 v)
+	explicit constexpr VDPackedColor8888(uint32 v)
 		: mPackedColor(v)
 	{
 	}
 
-	explicit operator uint32() const { return mPackedColor; }
+	explicit constexpr operator uint32() const { return mPackedColor; }
 
-	T Half() const {
+	constexpr T Half() const {
 		return T((mPackedColor & 0xfefefefe) >> 1);
 	}
 
-	T Quarter() const {
+	constexpr T Quarter() const {
 		return T((mPackedColor & 0xfcfcfcfc) >> 2);
 	}
 
-	static T Average(const T& x, const T& y) {
+	static constexpr T Average(const T& x, const T& y) {
 		return T((x.mPackedColor | y.mPackedColor) - (((x.mPackedColor ^ y.mPackedColor) & 0xfefefefe) >> 1));
 	}
 
-	static T Lerp(const T& x, const T& y, float alpha) {
+	static constexpr T Lerp(const T& x, const T& y, float alpha) {
 		if (!(alpha > 0.0f))
 			return x;
 

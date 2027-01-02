@@ -20,6 +20,7 @@
 
 #include "../romdata/kernel_rom.h"
 #include "../romdata/kernelxl_rom.h"
+#include "../romdata/kernel816_rom.h"
 #include "../romdata/nokernel_rom.h"
 #include "../romdata/superkernel_rom.h"
 #include "../romdata/nocartridge_rom.h"
@@ -63,6 +64,7 @@ namespace {
 	const EmbeddedResource kEmbeddedResources[] = {
 		{ IDR_KERNEL,   EmbeddedKind::Kernel, kernel_rom,   kernel_rom_len   },
 		{ IDR_KERNELXL, EmbeddedKind::Kernel, kernelxl_rom, kernelxl_rom_len },
+		{ IDR_KERNEL816, EmbeddedKind::Kernel, kernel816_rom, kernel816_rom_len },
 		{ IDR_NOKERNEL, EmbeddedKind::Kernel, nokernel_rom, nokernel_rom_len },
 		{ IDR_5200KERNEL, EmbeddedKind::Kernel, superkernel_rom, superkernel_rom_len },
 		{ IDR_NOCARTRIDGE, EmbeddedKind::Kernel, nocartridge_rom, nocartridge_rom_len },

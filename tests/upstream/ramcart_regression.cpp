@@ -98,41 +98,69 @@ static vdrefptr<IATObjectState> RoundTrip(IATObjectState *state) {
 
 static void TestCCTLReads() {
 	for (auto mode : {kATCartridgeMode_SpartaDosX_64K,
-		kATCartridgeMode_Diamond_64K, kATCartridgeMode_Express_64K}) {
+		kATCartridgeMode_Diamond_64K, kATCartridgeMode_Express_64K,
+		kATCartridgeMode_Atrax_SDX_64K, kATCartridgeMode_SpartaDosX_128K,
+		kATCartridgeMode_Atrax_SDX_128K}) {
 		auto services = std::make_unique<Services>();
 		ATCartridgeEmulator cart(100, kATCartridgePriority_Default, false);
 		cart.SetManager(services.get());
 		cart.InitCartridge(services.get());
 		cart.Init();
 		cart.LoadNewCartridge(mode);
+		const int bankCount = mode == kATCartridgeMode_SpartaDosX_128K
+			|| mode == kATCartridgeMode_Atrax_SDX_128K ? 16 : 8;
 		auto *rom = static_cast<uint8 *>(cart.GetImage()->GetBuffer());
-		for (int bank = 0; bank < 8; ++bank)
+		for (int bank = 0; bank < bankCount; ++bank)
 			std::fill_n(rom + bank * 8192, 8192, uint8(bank + 0x40));
 		auto& mem = services->memory;
 		const uint16 base = mode == kATCartridgeMode_Diamond_64K ? 0xD5D0
 			: mode == kATCartridgeMode_Express_64K ? 0xD570 : 0xD5E0;
-		for (int bank = 0; bank < 8; ++bank) {
-			const uint16 select = base + (7 - bank);
-			mem.CPUWriteByte(select, 0);
+		const auto select = [=](int bank) {
+			return base + (7 - (bank & 7)) + (bankCount == 16 && bank < 8 ? 0x10 : 0);
+		};
+		for (int bank = 0; bank < bankCount; ++bank) {
+			const int other = bankCount - 1 - bank;
+			mem.CPUWriteByte(select(bank), 0);
 			Check(mem.CPUReadByte(0xA000) == bank + 0x40, "CCTL write failed");
-			Check(mem.CPUDebugReadByte(base + bank) == 0xFF,
+			Check(mem.CPUDebugReadByte(select(other)) == 0xFF,
 				"CCTL debugger read failed");
 			Check(mem.CPUReadByte(0xA000) == bank + 0x40,
 				"Debugger read changed cartridge bank");
-			Check(mem.CPUReadByte(base + bank) == 0xFF,
-				"CCTL read failed");
-			Check(mem.CPUReadByte(0xA000) == 7 - bank + 0x40,
+			Check(mem.CPUReadByte(select(other)) == 0xFF, "CCTL read failed");
+			Check(mem.CPUReadByte(0xA000) == other + 0x40,
 				"CCTL read did not switch cartridge bank");
 		}
-		mem.CPUReadByte(base + 8);
+		mem.CPUReadByte(base + 0x0C);
 		Check(!services->rd5, "CCTL read failed to disable cartridge");
-		mem.CPUReadByte(base);
+		mem.CPUReadByte(select(bankCount - 1));
 		Check(services->rd5, "CCTL read failed to reenable cartridge");
-		mem.CPUReadByte(base ^ 0x10);
-		Check(mem.CPUReadByte(0xA000) == 0x47,
+		mem.CPUReadByte(base ^ (bankCount == 16 ? 0x20 : 0x10));
+		Check(mem.CPUReadByte(0xA000) == bankCount - 1 + 0x40,
 			"Unrelated CCTL read changed cartridge bank");
 		cart.Shutdown();
 	}
+}
+
+static void TestMegaCart4M() {
+	auto services = std::make_unique<Services>();
+	ATCartridgeEmulator cart(100, kATCartridgePriority_Default, false);
+	cart.SetManager(services.get());
+	cart.InitCartridge(services.get());
+	cart.Init();
+	cart.LoadNewCartridge(kATCartridgeMode_MegaCart_4M_3);
+	auto& mem = services->memory;
+	static_cast<uint8 *>(cart.GetImage()->GetBuffer())[0] = 0x74;
+	services->ram[0x8000] = 0x36;
+	mem.CPUWriteByte(0xD51F, 0xCA);
+	Check(mem.CPUDebugReadByte(0xD500) == 0xCA, "MegaCart did not select upper bank");
+	mem.CPUWriteByte(0xD520, 0x14);
+	Check(mem.CPUReadByte(0xD51F) == 0xCA, "MegaCart selected bank outside CCTL window");
+	mem.CPUWriteByte(0xD500, 0xFF);
+	Check(!services->rd5 && mem.CPUReadByte(0x8000) == 0x36, "MegaCart bank disable did not release ROM window");
+	mem.CPUWriteByte(0xD51F, 0);
+	Check(services->rd5 && mem.CPUReadByte(0x8000) == 0x74 && mem.CPUReadByte(0xD500) == 0,
+		"MegaCart re-enable did not restore ROM window");
+	cart.Shutdown();
 }
 
 // AtariMax 8Mbit carts decode only the address, so CCTL reads must switch banks
@@ -255,6 +283,7 @@ int main() {
 	TestTelelinkII();
 	TestUltimateSDHybrid();
 	TestCCTLReads();
+	TestMegaCart4M();
 	TestMaxFlash8Mbit();
 	const uint32 sizes[] = {64,128,256,1024,2048,4096,8192,16384,32768,32};
 	for (int mapper = 94; mapper <= 103; ++mapper) {

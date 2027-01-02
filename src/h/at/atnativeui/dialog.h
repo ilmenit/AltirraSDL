@@ -236,6 +236,7 @@ public:
 	void ShowError(const VDException&);
 	void ShowError2(const wchar_t *message, const wchar_t *title = nullptr);
 	void ShowError2(const VDException&, const wchar_t *title = nullptr);
+	void ShowCurrentException(const wchar_t *title = nullptr);
 	bool Confirm(const wchar_t *message, const wchar_t *caption = nullptr);
 	bool Confirm2(const char *ignoreTag, const wchar_t *message, const wchar_t *title = nullptr);
 	
@@ -412,6 +413,7 @@ protected:
 
 	// Very last call at end of lifetime; intended for delete/release. No default.
 	virtual void PostNCDestroy();
+	virtual void OnNCCreate();
 
 	virtual bool OnPreTranslate(VDZMSG& msg);
 	bool DelegatePreTranslate(VDZMSG& msg);

@@ -137,7 +137,7 @@ void ATMemoryManager::SetFloatingIoBus(bool floating) {
 			if (layer->mbIoBus && floating) {
 				layer->mHandlers.mpDebugReadHandler = IoMemoryDebugReadWrapperHandler;
 			} else {
-				layer->mHandlers.mpDebugReadHandler = ChipReadHandler;
+				layer->mHandlers.mpDebugReadHandler = ChipDebugReadHandler;
 			}
 		}
 	}
@@ -359,6 +359,8 @@ void ATMemoryManager::SetLayerModes(ATMemoryLayer *layer0, ATMemoryAccessMode fl
 }
 
 void ATMemoryManager::SetLayerMemory(ATMemoryLayer *layer0, const uint8 *base) {
+	VDASSERT(base);
+
 	MemoryLayer *const layer = static_cast<MemoryLayer *>(layer0);
 
 	if (base != layer->mpBase) {
@@ -821,7 +823,7 @@ uint8 ATMemoryManager::RedirectDebugReadByte(uint32 addr32, const void *excludeT
 			continue;
 
 		// reject if out of range
-		if (addrPage < layer->mEffectiveStart || addrPage > layer->mEffectiveEnd)
+		if (addrPage < layer->mEffectiveStart || addrPage >= layer->mEffectiveEnd)
 			continue;
 
 		// reject if tag is excluded
@@ -857,7 +859,7 @@ uint8 ATMemoryManager::RedirectReadByte(uint32 addr32, const void *excludeTag) {
 			continue;
 
 		// reject if out of range
-		if (addrPage < layer->mEffectiveStart || addrPage > layer->mEffectiveEnd)
+		if (addrPage < layer->mEffectiveStart || addrPage >= layer->mEffectiveEnd)
 			continue;
 
 		// reject if tag is excluded
@@ -897,6 +899,10 @@ void ATMemoryManager::RedirectWriteByte(uint32 addr32, uint8 value, const void *
 		// reject if tag is excluded
 		if (layer->mpTag == excludeTag)
 			continue;
+
+		// block if read only
+		if (layer->mbReadOnly)
+			return;
 
 		// check if direct memory
 		if (layer->mpBase) {
@@ -1158,7 +1164,7 @@ void ATMemoryManager::RebuildNodesSlow(Layers& VDRESTRICT pertinentLayers, PageT
 								MemoryNode *node = AllocNode(allocSet);
 
 								node->mLayerOrForward = (uintptr)layer;
-								node->mpReadHandler = ChipReadHandler;
+								node->mpReadHandler = ChipDirectReadHandler;
 								node->mpThis = (void *)(layer->mpBase + ((uintptr)((page - layer->mPageOffset) & layer->mAddrMask) << 8) - ((page & 0xff) << 8));
 								terminatingNode = (uintptr)node + 1;
 								node->mNext = 1;
@@ -1219,7 +1225,7 @@ void ATMemoryManager::RebuildNodesSlow(Layers& VDRESTRICT pertinentLayers, PageT
 								MemoryNode *node = AllocNode(allocSet);
 
 								node->mLayerOrForward = (uintptr)layer;
-								node->mpWriteHandler = ChipWriteHandler;
+								node->mpWriteHandler = ChipDirectWriteHandler;
 								node->mpThis = (void *)(layer->mpBase + ((uintptr)((page - layer->mPageOffset) & layer->mAddrMask) << 8) - ((page & 0xff) << 8));
 								terminatingNode = (uintptr)node + 1;
 								node->mNext = 1;
@@ -1467,10 +1473,21 @@ sint32 ATMemoryManager::ChipDebugReadHandler(void *thisptr, uint32 addr) {
 }
 
 sint32 ATMemoryManager::ChipReadHandler(void *thisptr, uint32 addr) {
-	return ((const uint8 *)thisptr)[addr & 0xffff];
+	MemoryLayer *layer = (MemoryLayer *)thisptr;
+	return layer->mpBase[(addr - (layer->mPageOffset << 8)) & ((layer->mAddrMask << 8) + 0xFF)];
 }
 
 bool ATMemoryManager::ChipWriteHandler(void *thisptr, uint32 addr, uint8 value) {
+	MemoryLayer *layer = (MemoryLayer *)thisptr;
+	((uint8 *)layer->mpBase)[(addr - (layer->mPageOffset << 8)) & ((layer->mAddrMask << 8) + 0xFF)] = value;
+	return true;
+}
+
+sint32 ATMemoryManager::ChipDirectReadHandler(void *thisptr, uint32 addr) {
+	return ((const uint8 *)thisptr)[addr & 0xffff];
+}
+
+bool ATMemoryManager::ChipDirectWriteHandler(void *thisptr, uint32 addr, uint8 value) {
 	((uint8 *)thisptr)[addr & 0xffff] = value;
 	return true;
 }

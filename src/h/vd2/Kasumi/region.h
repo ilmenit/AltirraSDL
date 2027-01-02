@@ -33,6 +33,58 @@ public:
 	vdrect32	mBounds;
 };
 
+class VDPixmapPath {
+public:
+	VDPixmapPath();
+	VDPixmapPath(const VDPixmapPath&);
+	vdnothrow VDPixmapPath(VDPixmapPath&&) noexcept;
+	~VDPixmapPath();
+
+	VDPixmapPath& operator=(const VDPixmapPath&);
+	vdnothrow VDPixmapPath& operator=(VDPixmapPath&&) noexcept;
+
+	// Create a widened path from stroking around the given path and specified
+	// stroke width. A stroke width of 1.0 creates contours 0.5 units inside
+	// and outside the source path.
+	//
+	// This uses a basic algorithm that might have issues with complex curves.
+	void WidenFrom(const VDPixmapPath& src, float strokeWidth);
+
+	void Clear();
+	void Begin(const vdfloat2& pt);
+	void EndOpen();
+	void EndClosed();
+	void QuadTo(const vdfloat2& pt1, const vdfloat2& pt2);
+	void CubicTo(const vdfloat2& pt1, const vdfloat2& pt2, const vdfloat2& pt3);
+	void LineTo(const vdfloat2& pt);
+	void RectangleTo(const vdfloat2& pt, bool cw);
+	void ArcTo(const vdfloat2& end, const vdfloat2& radii, float rotation, bool ccw, bool longArc);
+	void Circle(float r, bool cw);
+
+	void Finalize();
+
+	const vdrect32f& GetBounds() const;
+	bool IntersectsRect(const vdrect32f& r, const vdfloat2x2& orientation, const vdfloat2& offset, float strokeHalfWidth) const;
+
+	static void GetCirclePoints(const vdfloat2& center, float r, bool cw, vdfloat2 pts[12]);
+
+private:
+	friend class VDPixmapPathRasterizer;
+
+	enum class Command : uint8 {
+		Begin,
+		EndClosed,
+		EndOpen,
+		Line,
+		QuadraticBezier,
+		CubicBezier
+	};
+
+	vdfastvector<vdfloat2> mPoints;
+	vdfastvector<Command> mCommands;
+	vdrect32f mBounds;
+};
+
 // Path rasterizer
 //
 // Integer coordinates are in 13.3 signed fixed point, while floating point coordinates
@@ -50,11 +102,11 @@ public:
 
 	void Clear();
 	void QuadraticBezierX(const vdint2 pts[3]);
+	void QuadraticBezierF(const vdfloat2 pts[3]);
 	void CubicBezierX(const vdint2 pts[4]);
 	void CubicBezierF(const vdfloat2 pts[4]);
 	void LineX(const vdint2& pt1, const vdint2& pt2);
 	void LineF(const vdfloat2& pt1, const vdfloat2& pt2);
-	void FastLineX(int x0, int y0, int x1, int y1);
 
 	void RectangleX(const vdint2& p1, const vdint2& p2, bool cw);
 	void RectangleF(const vdfloat2& p1, const vdfloat2& p2, bool cw);
@@ -63,13 +115,20 @@ public:
 
 	void StrokeF(const vdfloat2 *pts, size_t n, float thickness);
 
+	void Path(const VDPixmapPath& path);
+	void Path(const VDPixmapPath& path, const vdfloat2x2& orientation, const vdfloat2& offset);
+
 	void ScanConvert(VDPixmapRegion& region);
 
-protected:
+private:
+	void FastLineX(int x0, int y0, int x1, int y1);
+
 	void ClearEdgeList();
 	void FreeEdgeLists();
 	void ClearScanBuffer();
 	void ReallocateScanBuffer(int ymin, int ymax);
+
+	static vdint2 XToF(const vdfloat2& pt);
 
 	struct Edge {
 		Edge *next;

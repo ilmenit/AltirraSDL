@@ -143,6 +143,7 @@ public:
 	void BeginScanline(uint32 y, uint32 *dst, const uint8 *mergeBuffer, const uint8 *anticBuffer, bool hires);
 	void RenderScanline(int x2, bool pfpmrendered);
 	uint32 SenseScanline(int hpx1, int hpx2, const uint8 *weights) const;
+	void CancelScanlineOutput();
 	void EndScanline();
 
 	void AddRegisterChange(uint8 pos, uint8 addr, uint8 value);
@@ -195,10 +196,11 @@ private:
 		Mode11,
 	};
 
-	template<bool T_Blank, RenderMode T_Mode>
+	template<bool T_ColorOutputEnable, bool T_Blank, RenderMode T_Mode>
 	void Render(int x1, int x2, bool attmap);
 
-	template<bool T_EnableCollisions> void RenderOverlay(int x1, int x2);
+	template<bool T_ColorOutputEnable, bool T_EnableCollisions>
+	void RenderOverlay(int x1, int x2);
 	void RenderOverlayLR(uint8 *dst, int x1, int w);
 	void RenderOverlaySR(uint8 *dst, int x1, int w);
 	void RenderOverlayHR(uint8 *dst, int x1, int w);

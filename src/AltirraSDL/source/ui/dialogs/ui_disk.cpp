@@ -76,24 +76,19 @@ static const char *kFSFormatLabels[] = {
 };
 static constexpr int kNumFSFormats = 6;
 
-static struct {
+static struct : ATUINewDiskSettings {
 	bool show = false;
 	int targetDrive = 0;
-	int formatIndex = 1;     // default: single density
-	int sectorCount = 720;
-	int bootSectorCount = 3;
-	int sectorSize = 128;    // actual byte value: 128, 256, or 512
-	int fsFormatIndex = 0;   // filesystem format (0=None, matches kFSFormatLabels)
 } g_createDiskState;
 
 // Check if current geometry supports the selected filesystem
 // (matches Windows ATNewDiskDialog::IsCurrentFormatSupported)
-static bool IsCreateDiskFormatSupported() {
-	int sc = g_createDiskState.sectorCount;
-	int ss = g_createDiskState.sectorSize;
-	int bs = g_createDiskState.bootSectorCount;
+static bool IsCreateDiskFormatSupported(const ATUINewDiskSettings& settings) {
+	int sc = settings.sectorCount;
+	int ss = settings.sectorSize;
+	int bs = settings.bootSectorCount;
 
-	switch (g_createDiskState.fsFormatIndex) {
+	switch (settings.fsFormatIndex) {
 		case 0: return true;  // None
 		case 1: // DOS 2.0S/2.5
 			if (bs != 3) return false;
@@ -110,6 +105,71 @@ static bool IsCreateDiskFormatSupported() {
 			return sc >= 16;
 		default: return false;
 	}
+}
+
+bool ATUIRenderNewDiskFields(ATUINewDiskSettings& settings) {
+	// Format combo
+	if (ImGui::Combo("Format", &settings.formatIndex,
+		[](void *, int idx) -> const char * { return kDiskFormatTypes[idx].label; },
+		nullptr, kNumDiskFormats))
+	{
+		// Update geometry from preset (unless Custom)
+		if (settings.formatIndex > 0) {
+			const auto& fmt = kDiskFormatTypes[settings.formatIndex];
+			settings.sectorCount = (int)fmt.sectorCount;
+			settings.sectorSize = (int)fmt.sectorSize;
+			settings.bootSectorCount = 3;
+		}
+	}
+
+	bool isCustom = (settings.formatIndex == 0);
+
+	// Sector count (editable in Custom mode)
+	ImGui::BeginDisabled(!isCustom);
+	ImGui::InputInt("Sector Count", &settings.sectorCount);
+	if (settings.sectorCount < 1) settings.sectorCount = 1;
+	if (settings.sectorCount > 65535) settings.sectorCount = 65535;
+	ImGui::EndDisabled();
+
+	// Sector size radio buttons (editable in Custom mode)
+	ImGui::BeginDisabled(!isCustom);
+	ImGui::Text("Sector Size:");
+	ImGui::SameLine();
+	int sectorSizeIdx = settings.sectorSize == 256 ? 1 :
+	                     settings.sectorSize == 512 ? 2 : 0;
+	if (ImGui::RadioButton("128", sectorSizeIdx == 0)) settings.sectorSize = 128;
+	ImGui::SameLine();
+	if (ImGui::RadioButton("256", sectorSizeIdx == 1)) settings.sectorSize = 256;
+	ImGui::SameLine();
+	if (ImGui::RadioButton("512", sectorSizeIdx == 2)) settings.sectorSize = 512;
+	ImGui::EndDisabled();
+
+	// Boot sector count
+	ImGui::InputInt("Boot Sectors", &settings.bootSectorCount);
+	if (settings.bootSectorCount < 0) settings.bootSectorCount = 0;
+	if (settings.bootSectorCount > 255) settings.bootSectorCount = 255;
+
+	// Filesystem format (matches Windows IDC_FILESYSTEM)
+	ImGui::Combo("Filesystem", &settings.fsFormatIndex, kFSFormatLabels, kNumFSFormats);
+
+	bool formatSupported = IsCreateDiskFormatSupported(settings);
+	if (settings.fsFormatIndex > 0 && !formatSupported)
+		ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "Geometry not supported for this filesystem");
+
+	return formatSupported && (settings.sectorSize == 512 || settings.bootSectorCount <= settings.sectorCount);
+}
+
+void ATUIFormatNewDisk(IATDiskImage& image, const ATUINewDiskSettings& settings) {
+	vdautoptr<IATDiskFS> fs;
+	switch (settings.fsFormatIndex) {
+		case 1: fs = ATDiskFormatImageDOS2(&image); break;
+		case 2: fs = ATDiskFormatImageDOS1(&image); break;
+		case 3: fs = ATDiskFormatImageDOS3(&image); break;
+		case 4: fs = ATDiskFormatImageMyDOS(&image); break;
+		case 5: fs = ATDiskFormatImageSDX2(&image); break;
+	}
+	if (fs)
+		fs->Flush();
 }
 
 static void RenderCreateDiskDialog() {
@@ -129,53 +189,7 @@ static void RenderCreateDiskDialog() {
 		return;
 	}
 
-	// Format combo
-	if (ImGui::Combo("Format", &g_createDiskState.formatIndex,
-		[](void *, int idx) -> const char * { return kDiskFormatTypes[idx].label; },
-		nullptr, kNumDiskFormats))
-	{
-		// Update geometry from preset (unless Custom)
-		if (g_createDiskState.formatIndex > 0) {
-			const auto& fmt = kDiskFormatTypes[g_createDiskState.formatIndex];
-			g_createDiskState.sectorCount = (int)fmt.sectorCount;
-			g_createDiskState.sectorSize = (int)fmt.sectorSize;
-			g_createDiskState.bootSectorCount = 3;
-		}
-	}
-
-	bool isCustom = (g_createDiskState.formatIndex == 0);
-
-	// Sector count (editable in Custom mode)
-	ImGui::BeginDisabled(!isCustom);
-	ImGui::InputInt("Sector Count", &g_createDiskState.sectorCount);
-	if (g_createDiskState.sectorCount < 1) g_createDiskState.sectorCount = 1;
-	if (g_createDiskState.sectorCount > 65535) g_createDiskState.sectorCount = 65535;
-	ImGui::EndDisabled();
-
-	// Sector size radio buttons (editable in Custom mode)
-	ImGui::BeginDisabled(!isCustom);
-	ImGui::Text("Sector Size:");
-	ImGui::SameLine();
-	int sectorSizeIdx = g_createDiskState.sectorSize == 256 ? 1 :
-	                     g_createDiskState.sectorSize == 512 ? 2 : 0;
-	if (ImGui::RadioButton("128", sectorSizeIdx == 0)) g_createDiskState.sectorSize = 128;
-	ImGui::SameLine();
-	if (ImGui::RadioButton("256", sectorSizeIdx == 1)) g_createDiskState.sectorSize = 256;
-	ImGui::SameLine();
-	if (ImGui::RadioButton("512", sectorSizeIdx == 2)) g_createDiskState.sectorSize = 512;
-	ImGui::EndDisabled();
-
-	// Boot sector count
-	ImGui::InputInt("Boot Sectors", &g_createDiskState.bootSectorCount);
-	if (g_createDiskState.bootSectorCount < 0) g_createDiskState.bootSectorCount = 0;
-	if (g_createDiskState.bootSectorCount > 255) g_createDiskState.bootSectorCount = 255;
-
-	// Filesystem format (matches Windows IDC_FILESYSTEM)
-	ImGui::Combo("Filesystem", &g_createDiskState.fsFormatIndex, kFSFormatLabels, kNumFSFormats);
-
-	bool formatSupported = IsCreateDiskFormatSupported();
-	if (g_createDiskState.fsFormatIndex > 0 && !formatSupported)
-		ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "Geometry not supported for this filesystem");
+	const bool formatSupported = ATUIRenderNewDiskFields(g_createDiskState);
 
 	ImGui::Separator();
 
@@ -188,7 +202,7 @@ static void RenderCreateDiskDialog() {
 		di.UnloadDisk();
 		di.CreateDisk(
 			(uint32)g_createDiskState.sectorCount,
-			(uint32)g_createDiskState.bootSectorCount,
+			g_createDiskState.sectorSize == 512 ? 0u : (uint32)g_createDiskState.bootSectorCount,
 			(uint32)g_createDiskState.sectorSize);
 
 		// Enable drive and set write mode (matches Windows post-creation)
@@ -196,25 +210,10 @@ static void RenderCreateDiskDialog() {
 			disk.SetEnabled(true);
 		di.SetWriteMode(kATMediaWriteMode_VRW);
 
-		// Format with selected filesystem (matches Windows)
-		if (g_createDiskState.fsFormatIndex > 0) {
-			try {
-				IATDiskImage *image = di.GetDiskImage();
-				vdautoptr<IATDiskFS> fs;
-
-				switch (g_createDiskState.fsFormatIndex) {
-					case 1: fs = ATDiskFormatImageDOS2(image); break;
-					case 2: fs = ATDiskFormatImageDOS1(image); break;
-					case 3: fs = ATDiskFormatImageDOS3(image); break;
-					case 4: fs = ATDiskFormatImageMyDOS(image); break;
-					case 5: fs = ATDiskFormatImageSDX2(image); break;
-				}
-
-				if (fs)
-					fs->Flush();
-			} catch (const MyError& e) {
-				LOG_ERROR("UI", "Format error: %s", e.c_str());
-			}
+		try {
+			ATUIFormatNewDisk(*di.GetDiskImage(), g_createDiskState);
+		} catch (const MyError& e) {
+			LOG_ERROR("UI", "Format error: %s", e.c_str());
 		}
 
 		g_createDiskState.show = false;

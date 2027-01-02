@@ -154,6 +154,8 @@ target_sources(AltirraSDL PRIVATE
     source/ui/tools/ui_tools.cpp
     source/ui/tools/ui_tools_diskexplorer.cpp
     source/ui/tools/ui_diskexplorer_views.cpp
+    source/ui/tools/ui_disk_editor.cpp
+    ${CMAKE_SOURCE_DIR}/src/Altirra/source/uidiskeditoractions.cpp
     source/ui/core/ui_atascii.cpp
     source/ui/tools/ui_tools_cartexplorer.cpp
     source/ui/tools/ui_tools_xexexplorer.cpp

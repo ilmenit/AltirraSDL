@@ -289,6 +289,7 @@ Debu&g
 	
 &Tools
 	&Disk Explorer...					{Tools.DiskExplorer}
+	Dis&k Editor...						{Tools.DiskEditor}
 	Convert SAP to EXE...				{Tools.ConvertSAPToEXE}
 	Export ROM set...					{Tools.ExportROMSet}
 	Analyze tape decoding...			{Tools.AnalyzeTapeDecoding}

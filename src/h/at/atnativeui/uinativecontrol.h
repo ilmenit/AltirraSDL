@@ -24,6 +24,7 @@
 
 class ATUINativeControlBase;
 class ATUINativeDraw;
+class IVDDisplayRenderer;
 
 struct ATUINativeControlMessage {
 	ATUINativeControlBase& mParent;
@@ -36,25 +37,25 @@ struct ATUINativeControlMessage {
 	VDZLRESULT mResult;
 };
 
-class ATUINativeControlDrawHandler {
-public:
-	ATUINativeControlDrawHandler(ATUINativeWindowProxy& parent);
-	~ATUINativeControlDrawHandler();
+class ATUINativeControlDisplayRenderHandler {
+	ATUINativeControlDisplayRenderHandler(const ATUINativeControlDisplayRenderHandler&) = delete;
+	ATUINativeControlDisplayRenderHandler& operator=(const ATUINativeControlDisplayRenderHandler&) = delete;
 
-	ATUINativeDraw *GetNativeDraw() const { return mpNativeDraw.get(); }
+public:
+	ATUINativeControlDisplayRenderHandler(ATUINativeWindowProxy& parent);
+	~ATUINativeControlDisplayRenderHandler();
+
+	IVDDisplayRenderer *GetDisplayRenderer() const { return mpDisplayRenderer; }
 
 	vdfloat2 ClientToViewport(const vdpoint32& pt) const;
 	vdpoint32 ViewportToClient(const vdfloat2& pt) const;
 
 	bool HandleMessage(ATUINativeControlMessage& msg);
 	virtual bool ShouldRedrawOnResize() const { return false; }
-	virtual void OnPaint(ATUINativeDraw& draw) {}
+	virtual void OnPaint(IVDDisplayRenderer& rdr) {}
 
 private:
-	vduniqueptr<ATUINativeDraw> mpNativeDraw;
-	sint32 mRTWidth = 0;
-	sint32 mRTHeight = 0;
-	bool mbRTResizePending = true;
+	IVDDisplayRenderer *mpDisplayRenderer = nullptr;
 };
 
 class ATUINativeControlScrollHandler {
@@ -77,6 +78,14 @@ private:
 	ATUINativeWindowProxy& mParent;
 };
 
+struct ATUIMouseWheelEvent {
+	vdpoint32 mClientPt { 0, 0 };
+	float mRawDelta = 0;
+	sint32 mClickDelta = 0;
+	float mLineDelta = 0;
+	sint32 mPageDelta = 0;
+};
+
 class ATUINativeControlMouseInputHandler {
 public:
 	ATUINativeControlMouseInputHandler(ATUINativeWindowProxy& parent) {}
@@ -84,15 +93,19 @@ public:
 	bool HandleMessage(ATUINativeControlMessage& msg);
 
 	virtual bool OnMouseDown(const vdpoint32& pt, int button);
+	virtual bool OnMouseDblClk(const vdpoint32& pt, int button);
 	virtual bool OnMouseUp(const vdpoint32& pt, int button);
 	virtual void OnMouseMove(const vdpoint32& pt);
+	virtual void OnMouseWheel(const ATUIMouseWheelEvent& event);
 	virtual void OnMouseLeave();
 	virtual void OnCaptureLost();
 
 private:
+	void HandleMouseWheel(const ATUINativeControlMessage& msg);
 	void RegisterForMouseLeave(const ATUINativeControlMessage& msg);
 
 	bool mbLeaveRegistered = false;
+	float mMouseWheelAccum = 0;
 };
 
 class ATUINativeControlKeyboardInputHandler {
@@ -112,6 +125,9 @@ public:
 
 protected:
 	virtual bool OnMessage(ATUINativeControlMessage& msg);
+	void HandleCreate();
+	void HandleSize();
+
 	virtual void OnCreate();
 	virtual void OnDestroy();
 	virtual void OnSize();

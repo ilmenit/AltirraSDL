@@ -965,6 +965,18 @@ void VDDialogFrameW32::ShowError2(const MyError& e, const wchar_t *title) {
 		ShowError2(e.wc_str(), title);
 }
 
+void VDDialogFrameW32::ShowCurrentException(const wchar_t *title) {
+	try {
+		throw;
+	} catch(const VDException& ex) {
+		ShowError2(ex, title);
+	} catch(const std::exception& ex) {
+		ShowError2(VDTextAToW(ex.what()).c_str(), title);
+	} catch(...) {
+		ShowError2(L"An unknown exception occurred.", title);
+	}
+}
+
 bool VDDialogFrameW32::Confirm(const wchar_t *message, const wchar_t *caption) {
 	if (!caption)
 		caption = spDefaultCaption;
@@ -1928,6 +1940,9 @@ bool VDDialogFrameW32::PreNCDestroy() {
 void VDDialogFrameW32::PostNCDestroy() {
 }
 
+void VDDialogFrameW32::OnNCCreate() {
+}
+
 bool VDDialogFrameW32::OnPreTranslate(VDZMSG& msg) {
 	return false;
 }
@@ -2267,6 +2282,8 @@ VDZINT_PTR VDZCALLBACK VDDialogFrameW32::StaticDlgProc(VDZHWND hwnd, VDZUINT msg
 		pThis->mMutex.Lock();
 		pThis->mhdlg = hwnd;
 		pThis->mMutex.Unlock();
+
+		pThis->OnNCCreate();
 	} else if (msg == WM_NCDESTROY) {
 		if (pThis) {
 			pThis->mResizer.Shutdown();

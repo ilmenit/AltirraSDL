@@ -343,6 +343,20 @@ void ATUIRenderProfiles(ATSimulator &sim, ATUIState &state);
 // Tools menu dialogs
 void ATUICloseDiskExplorers();
 void ATUIShutdownDiskExplorers();
+struct ATUINewDiskSettings {
+	int formatIndex = 1;
+	int sectorCount = 720;
+	int bootSectorCount = 3;
+	int sectorSize = 128;
+	int fsFormatIndex = 0;
+};
+class IATDiskImage;
+bool ATUIRenderNewDiskFields(ATUINewDiskSettings& settings);
+void ATUIFormatNewDisk(IATDiskImage& image, const ATUINewDiskSettings& settings);
+void ATUIRequestDiskEditor();
+bool ATUIDiskEditorHasUnsavedChanges();
+void ATUIShutdownDiskEditor();
+void ATUIRenderDiskEditor(ATSimulator& sim, SDL_Window *window);
 void ATUICloseCartridgeExplorers();
 void ATUIShutdownCartridgeExplorers();
 void ATUICloseXEXExplorers();
@@ -362,6 +376,9 @@ bool ATUICartridgeExplorerHandleDrop(const char *utf8path, float dropX, float dr
 bool ATUIXEXExplorerHandleDrop(const char *utf8path, float dropX, float dropY);
 bool ATUICartridgeExplorerGetDropRect(ImVec2 &pos, ImVec2 &size, float x, float y);
 bool ATUIXEXExplorerGetDropRect(ImVec2 &pos, ImVec2 &size, float x, float y);
+class ATDiskInterface;
+void ATUIOpenDiskExplorerForImage(IATDiskImage *image, const char *name,
+	ATDiskInterface *diskInterface, bool writable, bool autoFlush);
 void ATUIOpenDiskExplorerForDrive(int driveIdx, bool writable, bool autoFlush);
 void ATUIOpenDiskExplorerForBlockDevice(IATBlockDevice *dev);
 bool ATUIDiskExplorerHandleDrop(const char *utf8path, float dropX, float dropY);

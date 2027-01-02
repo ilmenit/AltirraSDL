@@ -1,8 +1,25 @@
+//	Altirra - Atari 800/800XL/5200 emulator
+//	Copyright (C) 2026 Avery Lee
+//
+//	This program is free software; you can redistribute it and/or modify
+//	it under the terms of the GNU General Public License as published by
+//	the Free Software Foundation; either version 2 of the License, or
+//	(at your option) any later version.
+//
+//	This program is distributed in the hope that it will be useful,
+//	but WITHOUT ANY WARRANTY; without even the implied warranty of
+//	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+//	GNU General Public License for more details.
+//
+//	You should have received a copy of the GNU General Public License along
+//	with this program. If not, see <http://www.gnu.org/licenses/>.
+
 #include <vd2/system/math.h>
 #include <vd2/system/vdtypes.h>
 #include <vd2/system/w32assist.h>
 #include <vd2/Kasumi/pixmapops.h>
 #include <vd2/Kasumi/pixmaputils.h>
+#include <vd2/Kasumi/region.h>
 #include <vd2/VDDisplay/renderer.h>
 #include <vd2/VDDisplay/renderersoft.h>
 
@@ -527,6 +544,17 @@ const VDDisplayRendererCaps& VDDisplayRendererSoft::GetCaps() {
 	return kCaps;
 }
 
+vdfloat2 VDDisplayRendererSoft::GetViewportOffsetF() const {
+	return vdfloat2 { (float)mOffsetX, (float)mOffsetY };
+}
+
+vdfloat2 VDDisplayRendererSoft::GetTargetSizeF() const {
+	return vdfloat2 {
+		(float)mPrimary.w,
+		(float)mPrimary.h
+	};
+}
+
 void VDDisplayRendererSoft::SetColorRGB(uint32 color) {
 	if (mColor == color)
 		return;
@@ -547,6 +575,10 @@ void VDDisplayRendererSoft::SetColorRGB(uint32 color) {
 			mNativeColor = color;
 			break;
 	}
+}
+
+void VDDisplayRendererSoft::Clear() {
+	FillRect(-mOffsetX, -mOffsetY, mPrimary.w, mPrimary.h);
 }
 
 void VDDisplayRendererSoft::FillRect(sint32 x, sint32 y, sint32 w, sint32 h) {
@@ -586,6 +618,15 @@ void VDDisplayRendererSoft::FillRect(sint32 x, sint32 y, sint32 w, sint32 h) {
 	} while(--h);
 }
 
+void VDDisplayRendererSoft::FillRectF(const vdfloat2& pos, const vdfloat2& size) {
+	const sint32 x1 = VDCeilToInt32(pos.x - 0.5f);
+	const sint32 y1 = VDCeilToInt32(pos.y - 0.5f);
+	const sint32 x2 = VDCeilToInt32(pos.x + size.x - 0.5f);
+	const sint32 y2 = VDCeilToInt32(pos.y + size.y - 0.5f);
+
+	FillRect(x1, y1, x2 - x1, y2 - y1);
+}
+
 void VDDisplayRendererSoft::MultiFillRect(const vdrect32 *rects, uint32 n) {
 	if (!n)
 		return;
@@ -596,6 +637,24 @@ void VDDisplayRendererSoft::MultiFillRect(const vdrect32 *rects, uint32 n) {
 		if (!r.empty())
 			FillRect(r.left, r.top, r.width(), r.height());
 	}
+}
+
+void VDDisplayRendererSoft::FillPath(IVDDisplayPath& path, const vdfloat2x2& orientation, const vdfloat2& offset) {
+	const VDPixmapPath& pathData = path.GetPathData();
+
+	if (!pathData.IntersectsRect(GetViewportRectF(), orientation, offset + GetViewportOffsetF(), 0.0f))
+		return;
+
+	VDPixmapRegion region;
+
+	{
+		VDPixmapPathRasterizer rasterizer;
+
+		rasterizer.Path(pathData, orientation * 8.0f, (offset + vdfloat2 { (float)mOffsetX, (float)mOffsetY }) * 8.0f);
+		rasterizer.ScanConvert(region);
+	}
+
+	VDPixmapFillRegionAntialiased8x(mPrimary, region, 0, 0, mColor);
 }
 
 void VDDisplayRendererSoft::Blt(sint32 x, sint32 y, VDDisplayImageView& imageView) {
@@ -886,6 +945,11 @@ void VDDisplayRendererSoft::PopViewport() {
 	mOffsetY = vp.mOffsetY;
 
 	mViewportStack.pop_back();
+}
+
+void VDDisplayRendererSoft::AddOffset(sint32 dx, sint32 dy) {
+	mOffsetX += dx;
+	mOffsetY += dy;
 }
 
 IVDDisplayRenderer *VDDisplayRendererSoft::BeginSubRender(const vdrect32& r, VDDisplaySubRenderCache& cache) {

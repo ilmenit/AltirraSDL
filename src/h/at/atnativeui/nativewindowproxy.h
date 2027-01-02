@@ -106,6 +106,9 @@ public:
 	vdpoint32 TransformClientToScreen(const vdpoint32& pt) const;
 	vdrect32 TransformClientToScreen(const vdrect32& r) const;
 
+	// Return the current screen density for the window.
+	sint32 GetWindowDpi() const;
+
 	// Raise a window to the top of the Z-order amongst its siblings.
 	void BringToFront();
 
@@ -125,6 +128,9 @@ public:
 	// Force a full redraw of the window.
 	void Invalidate();
 	void InvalidateArea(const vdrect32& r);
+
+	// Scroll window contents to the right or down by the given number of pixels.
+	void ScrollArea(sint32 dx, sint32 dy);
 
 	// Begin capturing mouse input to this window.
 	void SetCapture();

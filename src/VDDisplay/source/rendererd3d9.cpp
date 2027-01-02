@@ -29,6 +29,7 @@
 #include <vd2/system/refcount.h>
 #include <vd2/system/seh.h>
 #include <vd2/VDDisplay/renderer.h>
+#include <vd2/VDDisplay/rendererbase.h>
 #include <vd2/VDDisplay/direct3d.h>
 #include <vd2/VDDisplay/textrenderer.h>
 #include <displaydrvd3d9.h>
@@ -48,7 +49,7 @@ namespace nsVDDisplay {
 	#define vd_d3d9_except __except(1)
 #endif
 
-class VDDisplayRendererD3D9 final : public vdrefcounted<IVDDisplayRendererD3D9> {
+class VDDisplayRendererD3D9 final : public vdrefcounted<VDDisplayRendererBaseT<VDDisplayRendererD3D9, IVDDisplayRendererD3D9>> {
 public:
 	bool Init(VDD3D9Manager *d3dmgr, IVDVideoDisplayDX9Manager *vidmgr) override;
 	void Shutdown() override;
@@ -61,8 +62,13 @@ public:
 
 	VDDisplayTextRenderer *GetTextRenderer() override { return &mTextRenderer; }
 
+	vdfloat2 GetViewportOffsetF() const override;
+	vdfloat2 GetTargetSizeF() const override;
+
 	void SetColorRGB(uint32 color) override;
+	void Clear() override;
 	void FillRect(sint32 x, sint32 y, sint32 w, sint32 h) override;
+	void FillRectF(const vdfloat2& pos, const vdfloat2& size) override;
 	void MultiFillRect(const vdrect32 *rects, uint32 n) override;
 
 	void AlphaFillRect(sint32 x, sint32 y, sint32 w, sint32 h, uint32 alphaColor) override;
@@ -79,6 +85,8 @@ public:
 
 	bool PushViewport(const vdrect32& r, sint32 x, sint32 y) override;
 	void PopViewport() override;
+
+	void AddOffset(sint32 dx, sint32 dy) override;
 
 	IVDDisplayRenderer *BeginSubRender(const vdrect32& r, VDDisplaySubRenderCache& cache) override;
 	void EndSubRender() override;
@@ -192,12 +200,34 @@ const VDDisplayRendererCaps& VDDisplayRendererD3D9::GetCaps() {
 	return kCaps;
 }
 
+vdfloat2 VDDisplayRendererD3D9::GetViewportOffsetF() const {
+	return vdfloat2 { (float)mOffsetX, (float)mOffsetY };
+}
+
+vdfloat2 VDDisplayRendererD3D9::GetTargetSizeF() const {
+	return vdfloat2 {
+		(float)mViewport.width(),
+		(float)mViewport.height()
+	};
+}
+
 void VDDisplayRendererD3D9::SetColorRGB(uint32 color) {
 	mColor = color | 0xFF000000;
 }
 
+void VDDisplayRendererD3D9::Clear() {
+	FillRect(-mOffsetX, -mOffsetY, mViewportBaseWidth, mViewportBaseHeight);
+}
+
 void VDDisplayRendererD3D9::FillRect(sint32 x, sint32 y, sint32 w, sint32 h) {
-	if ((w|h) < 0)
+	FillRectF(
+		vdfloat2 { (float)x, (float)y },
+		vdfloat2 { (float)w, (float)h }
+	);
+}
+
+void VDDisplayRendererD3D9::FillRectF(const vdfloat2& pos, const vdfloat2& size) {
+	if (size.x <= 0.0f || size.y <= 0.0f)
 		return;
 
 	IDirect3DDevice9 *dev = mpD3DManager->GetDevice();
@@ -210,15 +240,15 @@ void VDDisplayRendererD3D9::FillRect(sint32 x, sint32 y, sint32 w, sint32 h) {
 	if (!pvx)
 		return;
 
-	x += mOffsetX;
-	y += mOffsetY;
+	vdfloat2 pt1 = pos + vdfloat2 { (float)mOffsetX, (float)mOffsetY };
+	vdfloat2 pt2 = pt1 + size;
 
 	bool valid = false;
 	vd_d3d9_try {
-		pvx[0].SetFF2((float)x,       (float)y,       mColor, 0, 0, 0, 0);
-		pvx[1].SetFF2((float)x,       (float)(y + h), mColor, 0, 0, 0, 0);
-		pvx[2].SetFF2((float)(x + w), (float)y,       mColor, 0, 0, 0, 0);
-		pvx[3].SetFF2((float)(x + w), (float)(y + h), mColor, 0, 0, 0, 0);
+		pvx[0].SetFF2(pt1.x, pt1.y, mColor, 0, 0, 0, 0);
+		pvx[1].SetFF2(pt1.x, pt2.y, mColor, 0, 0, 0, 0);
+		pvx[2].SetFF2(pt2.x, pt1.y, mColor, 0, 0, 0, 0);
+		pvx[3].SetFF2(pt2.x, pt2.y, mColor, 0, 0, 0, 0);
 		valid = true;
 	} vd_d3d9_except {
 		// lost device -> invalid dynamic pointer on XP - skip draw below
@@ -848,6 +878,11 @@ void VDDisplayRendererD3D9::PopViewport() {
 	mViewportStack.pop_back();
 
 	UpdateViewport();
+}
+
+void VDDisplayRendererD3D9::AddOffset(sint32 dx, sint32 dy) {
+	mOffsetX += dx;
+	mOffsetY += dy;
 }
 
 IVDDisplayRenderer *VDDisplayRendererD3D9::BeginSubRender(const vdrect32& r, VDDisplaySubRenderCache& cache) {

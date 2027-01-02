@@ -1,3 +1,19 @@
+//	Altirra - Atari 800/800XL/5200 emulator
+//	Copyright (C) 2026 Avery Lee
+//
+//	This program is free software; you can redistribute it and/or modify
+//	it under the terms of the GNU General Public License as published by
+//	the Free Software Foundation; either version 2 of the License, or
+//	(at your option) any later version.
+//
+//	This program is distributed in the hope that it will be useful,
+//	but WITHOUT ANY WARRANTY; without even the implied warranty of
+//	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+//	GNU General Public License for more details.
+//
+//	You should have received a copy of the GNU General Public License along
+//	with this program. If not, see <http://www.gnu.org/licenses/>.
+
 #ifndef f_VD2_VDDISPLAY_RENDERER_H
 #define f_VD2_VDDISPLAY_RENDERER_H
 
@@ -9,6 +25,7 @@
 
 class VDDisplayImageView;
 class VDDisplayTextRenderer;
+class VDPixmapPath;
 
 struct VDDisplayBlt {
 	sint32 mDestX;
@@ -64,14 +81,40 @@ struct VDDisplayBltOptions {
 	AlphaBlendMode mAlphaBlendMode = AlphaBlendMode::None;
 };
 
+class IVDDisplayPath : public IVDRefCount {
+public:
+	virtual const VDPixmapPath& GetPathData() const = 0;
+};
+
+// 2D drawing interface.
+//
+// Some routines have both integer and float coordinate variants. For filled
+// routines, the two work the same for integer values. For line drawing routines,
+// integer points (x,y) are equivalent to float points (x+0.5, y+0.5).
+//
 class IVDDisplayRenderer {
+protected:
+	~IVDDisplayRenderer() = default;
+
 public:
 	virtual const VDDisplayRendererCaps& GetCaps() = 0;
 
 	virtual VDDisplayTextRenderer *GetTextRenderer() = 0;
 
+	virtual vdfloat2 GetViewportOffsetF() const = 0;
+	virtual vdrect32f GetViewportRectF() const = 0;
+	virtual vdfloat2 GetTargetSizeF() const = 0;
+
+	// Set the current color as a 24-bit sRGB color. Alpha is ignored.
 	virtual void SetColorRGB(uint32 color) = 0;
+
+	// Clear the viewport with the current color. Equivalent to FillRect() with
+	// infinite rect.
+	virtual void Clear() = 0;
+
+	virtual void DrawRectF(const vdfloat2& pos, const vdfloat2& size) = 0;
 	virtual void FillRect(sint32 x, sint32 y, sint32 w, sint32 h) = 0;
+	virtual void FillRectF(const vdfloat2& pos, const vdfloat2& size) = 0;
 	virtual void MultiFillRect(const vdrect32 *rects, uint32 n) = 0;
 
 	virtual void AlphaFillRect(sint32 x, sint32 y, sint32 w, sint32 h, uint32 alphaColor) = 0;
@@ -79,6 +122,11 @@ public:
 
 	virtual void FillTriStripHDR(const vdfloat2 *pts, const vdfloat4 *colors, uint32 numPts, bool alphaBlend) {}
 	virtual void FillTriStripHDR(const vdfloat2 *pts, const vdfloat4 *colors, const vdfloat2 *uv, uint32 numPts, bool alphaBlend, bool filter, VDDisplayImageView& brush) {}
+
+	virtual vdrefptr<IVDDisplayPath> CreatePath(const VDPixmapPath& path) = 0;
+	virtual vdrefptr<IVDDisplayPath> CreatePath(VDPixmapPath&& path) = 0;
+	virtual void DrawPath(IVDDisplayPath& path, const vdfloat2x2& orientation, const vdfloat2& offset, float strokeWidth) = 0;
+	virtual void FillPath(IVDDisplayPath& path, const vdfloat2x2& orientation, const vdfloat2& offset) = 0;
 
 	virtual void Blt(sint32 x, sint32 y, VDDisplayImageView& imageView) = 0;
 	virtual void Blt(sint32 x, sint32 y, VDDisplayImageView& imageView, sint32 sx, sint32 sy, sint32 w, sint32 h) = 0;
@@ -115,6 +163,10 @@ public:
 	[[nodiscard]]
 	virtual bool PushViewport(const vdrect32& r, sint32 x, sint32 y) = 0;
 	virtual void PopViewport() = 0;
+
+	// Add an offset to the current viewport rendering offset. Rendering will then have
+	// (dx, dy) added to each coordinate.
+	virtual void AddOffset(sint32 dx, sint32 dy) = 0;
 
 	virtual IVDDisplayRenderer *BeginSubRender(const vdrect32& r, VDDisplaySubRenderCache& cache) = 0;
 	virtual void EndSubRender() = 0;

@@ -730,7 +730,7 @@ protected:
 	bool	mbForcedBorder;
 	bool	mbDefectType2Active = false;
 	int		mPALPhase = 0;
-	ATGTIADefectMode mDefectMode = ATGTIADefectMode::Type1;
+	ATGTIADefectMode mDefectMode = ATGTIADefectMode::None;
 
 	struct LightSensor {
 		vdrect32 mHrPixelArea {};
