@@ -4,9 +4,12 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <utility>
 #include <vector>
 
 #include <at/atio/diskimage.h>
+#include <vd2/system/filesys.h>
+#include <vd2/system/strutil.h>
 #include <vd2/system/text.h>
 #include "imgui.h"
 #include "netplay/netplay_glue.h"
@@ -55,6 +58,8 @@ struct Editor {
 	float dragOffset = 0;
 	ATDiskInterface *drive = nullptr;
 	vdrefptr<IATEditableDiskImage> image;
+	vdrefptr<IATEditableDiskImage> saveImage;
+	ATDiskInterface *saveDrive = nullptr;
 	std::vector<Sector> sectors;
 	std::vector<vdrefptr<ATUIDiskEditorAction>> history;
 	size_t historyPos = 0;
@@ -121,7 +126,7 @@ struct Editor {
 		image->GetPhysicalSectorInfo(sector.physicalIndex, info);
 		data.resize((info.mFDCStatus & 0x10) ? std::min(info.mImageSize, info.mPhysicalSize) : 0);
 		if (!data.empty()) {
-			image->ReadPhysicalSector(sector.physicalIndex, data.data(), info.mImageSize);
+			image->ReadPhysicalSector(sector.physicalIndex, data.data(), (uint32)data.size());
 			editData = true;
 		}
 	}
@@ -150,17 +155,38 @@ void OnOpen(void *, const char *const *files, int) {
 void OnSaveAs(void *, const char *const *files, int filter) {
 	auto& e = g_editor;
 	e.picker = false;
-	if (!e.open || !e.image || !files || !*files)
+	auto image = std::move(e.saveImage);
+	auto *drive = std::exchange(e.saveDrive, nullptr);
+	if (!e.open || !image || !files || !*files)
 		return;
-	if (e.drive && e.drive->GetDiskImage() != e.image.get())
+	if (e.image.get() != image.get() || e.drive != drive || (drive && drive->GetDiskImage() != image.get())) {
+		e.error = "The disk image changed while Save As was open.";
 		return;
+	}
+	if (drive && ATNetplayGlue::IsSessionEngaged()) {
+		e.error = "Cannot save a mounted disk during an online session.";
+		return;
+	}
 	try {
-		auto path = VDTextU8ToW(ATUISelectedMediaPath(*files));
-		const auto format = kSaveFormats[std::clamp(filter, 0, (int)std::size(kSaveFormats) - 1)];
-		if (e.drive)
-			e.drive->SaveDiskAs(path.c_str(), format);
+		const auto path = VDTextU8ToW(ATUISelectedMediaPath(*files));
+		ATDiskImageFormat format = kATDiskImageFormat_ATR;
+		if (filter >= 0 && filter < (int)std::size(kSaveFormats)) {
+			format = kSaveFormats[filter];
+		} else {
+			const wchar_t *ext = VDFileSplitExt(path.c_str());
+			if (!vdwcsicmp(ext, L".atx"))
+				format = kATDiskImageFormat_ATX;
+			else if (!vdwcsicmp(ext, L".pro"))
+				format = image->GetImageFormat() == kATDiskImageFormat_P2 ? kATDiskImageFormat_P2 : kATDiskImageFormat_P3;
+			else if (!vdwcsicmp(ext, L".dcm"))
+				format = kATDiskImageFormat_DCM;
+			else if (!vdwcsicmp(ext, L".xfd"))
+				format = kATDiskImageFormat_XFD;
+		}
+		if (drive)
+			drive->SaveDiskAs(path.c_str(), format);
 		else
-			e.image->Save(path.c_str(), format);
+			image->Save(path.c_str(), format);
 		e.name = *files;
 	} catch (const VDException& ex) {
 		e.error = ex.c_str();
@@ -168,6 +194,8 @@ void OnSaveAs(void *, const char *const *files, int filter) {
 }
 
 void SaveAs(Editor& e, SDL_Window *window) {
+	e.saveImage = e.image;
+	e.saveDrive = e.drive;
 	e.picker = true;
 	ATUIShowSaveFileDialog('dedi', OnSaveAs, nullptr, window, kSaveFilters,
 		(int)std::size(kSaveFilters), nullptr, true);
@@ -213,8 +241,9 @@ void EditSectorCount(Editor& e, bool duplicate) {
 	} else {
 		e.image->RemovePhysicalSector(selected.physicalIndex);
 	}
+	// A command in flight may have cached the index of a deleted sector.
 	if (e.drive)
-		e.drive->OnDiskModified();
+		e.drive->OnDiskChanged(false);
 }
 
 bool InScope(const Editor& e, const Sector& sector, uint32 spt, float angle, float anchorAngle) {
@@ -282,8 +311,9 @@ void UpdatePosition(Editor& e, uint32 spt, const Rotation& rotation) {
 		e.image->GetPhysicalSectorInfo(sector.physicalIndex, info);
 		const float pos = EditedPosition(e, sector, spt, info.mRotPos, rotation);
 		if (pos != info.mRotPos) {
+			const auto expected = info;
 			info.mRotPos = pos;
-			action->mSectorEdits.push_back({sector.virtualIndex, sector.physicalIndex, info});
+			action->mSectorEdits.push_back({sector.virtualIndex, sector.physicalIndex, info, expected});
 		}
 	}
 	if (!action->mSectorEdits.empty())
@@ -445,11 +475,12 @@ void RenderProperties(Editor& e) {
 	if (info.mWeakDataOffset >= 0)
 		ImGui::Text("Weak data offset %d", (int)info.mWeakDataOffset);
 	if (statusChanged || posChanged) {
+		const auto expected = info;
 		info.mFDCStatus = status;
 		if (std::isfinite(position))
 			info.mRotPos = position - std::floor(position);
 		vdrefptr<ATUIDiskEditorActionUpdatePSecInfos> action(new ATUIDiskEditorActionUpdatePSecInfos);
-		action->mSectorEdits.push_back({row.virtualIndex, row.physicalIndex, info});
+		action->mSectorEdits.push_back({row.virtualIndex, row.physicalIndex, info, expected});
 		e.Apply(vdrefptr<ATUIDiskEditorAction>(action.get()));
 	}
 	ImGui::BeginDisabled(!info.mImageSize || !(info.mFDCStatus & 0x10));
@@ -529,6 +560,8 @@ bool ATUIDiskEditorHasUnsavedChanges() {
 
 void ATUIShutdownDiskEditor() {
 	g_editor.SetImage(nullptr);
+	g_editor.saveImage = nullptr;
+	g_editor.saveDrive = nullptr;
 	g_editor.open = false;
 }
 

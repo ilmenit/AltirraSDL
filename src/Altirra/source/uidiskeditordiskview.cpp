@@ -1245,18 +1245,29 @@ void ATUIDiskEditorDiskView::CommitSectorChanges() {
 		if (mpOnPushUndo)
 			undoAction = new ATUIDiskEditorActionUpdatePSecInfos;
 
-		for(const auto& [sectorInfoIndex, overlay] : mSectorOverlays) {
-			SectorInfo& si = mSectors[sectorInfoIndex];
+		for (const auto& [sectorInfoIndex, overlay] : mSectorOverlays) {
+			const SectorInfo& si = mSectors[sectorInfoIndex];
+			if (!mpEditableDiskImage->IsValidPhysicalSector(si.mPSecIndex))
+				continue;
 
-			auto& edit = undoAction->mSectorEdits.emplace_back();
-			edit.mVirtIndex = si.mVSecIndex;
-			edit.mPhysIndex = si.mPSecIndex;
+			ATDiskPhysicalSectorInfo original;
+			mpEditableDiskImage->GetPhysicalSectorInfo(si.mPSecIndex, original);
+			if (original.mRotPos != overlay.mBase.mRotPos || original.mRotPos == overlay.mOverlay.mRotPos)
+				continue;
 
-			mpEditableDiskImage->GetPhysicalSectorInfo(si.mPSecIndex, edit.mPhysInfo);
-
+			auto updated = original;
+			updated.mRotPos = overlay.mOverlay.mRotPos;
 			++mInhibitDiskImageEditHandler;
-			mpEditableDiskImage->UpdatePhysicalSector(si.mPSecIndex, overlay.mOverlay);
+			mpEditableDiskImage->UpdatePhysicalSector(si.mPSecIndex, updated);
 			--mInhibitDiskImageEditHandler;
+
+			if (undoAction) {
+				auto& edit = undoAction->mSectorEdits.emplace_back();
+				edit.mVirtIndex = si.mVSecIndex;
+				edit.mPhysIndex = si.mPSecIndex;
+				edit.mPhysInfo = original;
+				mpEditableDiskImage->GetPhysicalSectorInfo(si.mPSecIndex, edit.mExpectedInfo);
+			}
 		}
 
 		if (mpOnPushUndo && !undoAction->mSectorEdits.empty()) {
