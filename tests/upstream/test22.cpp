@@ -278,7 +278,18 @@ int main() {
 		editable = vdpoly_cast<IATEditableDiskImage *>(atx.get());
 		atx->GetVirtualSectorInfo(3, virtualSector);
 		Check(virtualSector.mNumPhysSectors == 2, "Phantom sector did not survive ATX save");
-		editable->RemovePhysicalSector(atx->GetNextPhysicalSector(virtualSector.mFirstPhysSector));
+		// The ATX writer orders sectors by angle. Equal-angle sectors can
+		// reload in either order, so identify the damaged copy by status.
+		uint32 damagedIndex = UINT32_MAX;
+		bool foundCleanSector = false;
+		for (const auto& physical : atx->GetPhysicalSectorsForVirtualSector(3)) {
+			if (physical.mPhysInfo.mFDCStatus == 0xF7)
+				damagedIndex = physical.mPhysIndex;
+			if (physical.mPhysInfo.mFDCStatus == 0xFF)
+				foundCleanSector = true;
+		}
+		Check(damagedIndex != UINT32_MAX && foundCleanSector, "ATX phantom or normal sector lost its FDC status");
+		editable->RemovePhysicalSector(damagedIndex);
 		const bool invalidatedOnRemove = !atx->GetImageFileCRC() && !atx->GetImageFileSHA256();
 		const auto outputPath = VDMakePath(VDStringSpanW(path), VDStringSpanW(L"without-phantom.atr"));
 		atx->Save(outputPath.c_str(), kATDiskImageFormat_ATR);
