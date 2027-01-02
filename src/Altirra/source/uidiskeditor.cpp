@@ -695,6 +695,7 @@ void ATUIDiskEditorDialog::OnCmdDelete() {
 			mpDiskInterface->OnDiskChanged(false);
 
 		mpDiskView->Refresh();
+		UpdateCaption();
 	}
 }
 
@@ -727,6 +728,7 @@ void ATUIDiskEditorDialog::OnCmdDuplicate() {
 
 		mpDiskView->Refresh();
 		mpDiskView->SetSelectedPhysIndex(newPsec);
+		UpdateCaption();
 	}
 }
 
@@ -953,12 +955,12 @@ void ATUIDiskEditorDialog::OnDiskImageEdited(ATDiskEditEvent event, uint32 vsecI
 }
 
 void ATUIDiskEditorDialog::OnSelectedSectorChanged(sint32 vsecIndex, sint32 psecIndex) {
+	mPropertyViewVSecIndex = vsecIndex;
+	mPropertyViewPSecIndex = psecIndex;
 	if (mpPropertyView && vsecIndex >= 0 && psecIndex >= 0) {
 		ATDiskPhysicalSectorInfo psi;
 		mpDiskImage->GetPhysicalSectorInfo((uint32)psecIndex, psi);
 
-		mPropertyViewVSecIndex = vsecIndex;
-		mPropertyViewPSecIndex = psecIndex;
 		mpPropertyView->SetSector(vsecIndex, psecIndex, psi, mpDiskImage->GetGeometry());
 	}
 }
