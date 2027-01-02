@@ -51,6 +51,10 @@ static void Phase(const char *text) {
 }
 
 extern const ATDeviceDefinition g_ATDeviceDefNetSIO;
+constexpr uint8 kProceedOff = 0x30;
+constexpr uint8 kCreditRequest = 0xC6;
+constexpr uint8 kCreditGrant = 0xC7;
+
 static void Check(bool value, const char *text) {
 	if (!value) { fprintf(stderr, "%s\n", text); std::exit(1); }
 }
@@ -177,6 +181,14 @@ public:
 		for (const auto& p : received) if (!p.empty() && p[0] == code) return true;
 		return false;
 	}
+	std::vector<uint8> Grants() {
+		std::lock_guard lock(mutex);
+		std::vector<uint8> result;
+		for (const auto& p : received)
+			if (p.size() == 2 && p[0] == kCreditGrant)
+				result.push_back(p[1]);
+		return result;
+	}
 };
 template<class F> static void Wait(Services& services, F condition,
 	const std::source_location location = std::source_location::current()) {
@@ -237,10 +249,27 @@ int main() {
 		Wait(services, [&] { return peer.Saw(0xC3); });
 		Check(!control->GetNetSIOStatus().connected, "Ping must not attach a peer");
 		peer.Send({0xC1});
-		Wait(services, [&] { return control->GetNetSIOStatus().connected && peer.Saw(0xC7); });
+		Wait(services, [&] {
+			return control->GetNetSIOStatus().connected
+				&& peer.Saw(kCreditGrant);
+		});
 		Check(sio->OnSerialAccelCommand({}) == IATDeviceSIO::kCmdResponse_BypassAccel,
 			"External SIO must bypass unhandled acceleration");
-		peer.Send({0xC4}); Wait(services, [&] { return peer.Saw(0xC5); });
+
+		peer.Send({kProceedOff});
+		peer.Send({kCreditRequest, 0});
+		peer.Send({kCreditRequest, 0});
+		peer.Send({0xC4});
+		Wait(services, [&] { return peer.Saw(0xC5); });
+		Check(peer.Grants() == std::vector<uint8>{3},
+			"Repeated credit requests replaced a grant with packets in flight");
+		peer.Send({kProceedOff});
+		peer.Send({kProceedOff});
+		peer.Send({kCreditRequest, 0});
+		Wait(services, [&] { return peer.Grants().size() >= 2; });
+		Check(peer.Grants() == std::vector<uint8>{3, 3},
+			"NetSIO did not grant a new window after the previous one drained");
+
 		stranger.Send({0x31}); peer.Send({0x80, 0x00, 0x96, 0, 0});
 		peer.Send({0x31}); peer.Send({0x41});
 		Wait(services, [&] { return services.proceed && services.interrupt; });
@@ -291,7 +320,8 @@ int main() {
 		// Run the host side without advancing emulated time: this exercises
 		// transmit backpressure in Turbo, including concurrent worker replies.
 		const auto beforeTurbo = peer.DataBytes().size();
-		peer.Send({0xC6, 0}); peer.Send({0xC4});
+		peer.Send({kCreditRequest, 0});
+		peer.Send({0xC4});
 		for (unsigned i = 0; i < 2000; ++i)
 			services.raw->OnReceiveByte((uint8)i, false, 14);
 		Wait(services, [&] { return peer.DataBytes().size() >= beforeTurbo + 2000; });
