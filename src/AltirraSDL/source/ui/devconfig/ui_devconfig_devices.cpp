@@ -1270,6 +1270,37 @@ bool RenderVBXEConfig(ATPropertySet& props, ATDeviceConfigState& st) {
 	return false;
 }
 
+bool RenderGTIA2RGBConfig(ATPropertySet& props, ATDeviceConfigState& st) {
+	static const char *palettes[] = { "NTSC", "PAL" };
+	static const char *blendModes[] = { "Off", "Auto", "Full" };
+	static const char *optionModes[] = { "Off", "User", "On" };
+	static const char *keys[] = { "blending", "hgate", "luma0", "hrbicolor" };
+
+	if (st.justOpened) {
+		st.combo[0] = props.GetBool("pal", false) ? 1 : 0;
+		for (int i = 0; i < 4; ++i)
+			st.combo[i + 1] = int(std::min(props.GetUint32(keys[i], 0), 2u));
+	}
+
+	ImGui::Combo("Palette", &st.combo[0], palettes, 2);
+	ImGui::Combo("Blending", &st.combo[1], blendModes, 3);
+	ImGui::Combo("HGATE", &st.combo[2], optionModes, 3);
+	ImGui::Combo("LUMA0", &st.combo[3], optionModes, 3);
+	ImGui::Combo("HRBICOLOR", &st.combo[4], optionModes, 3);
+
+	ImGui::Separator();
+	if (ImGui::Button("OK", ImVec2(120, 0))) {
+		props.SetBool("pal", st.combo[0] != 0);
+		for (int i = 0; i < 4; ++i)
+			props.SetUint32(keys[i], uint32(st.combo[i + 1]));
+		return true;
+	}
+	ImGui::SameLine();
+	if (ImGui::Button("Cancel", ImVec2(120, 0)))
+		g_devCfg.Reset();
+	return false;
+}
+
 // =========================================================================
 // Sound Board — version + base address
 // =========================================================================

@@ -881,6 +881,8 @@ void ATSimulator::Init() {
 	mpDeviceManager->RegisterService<IATAsyncDispatcher>(&mpPrivateData->mAsyncDispatcher);
 	mpDeviceManager->RegisterService<IATTimerService>(mpPrivateData->mpTimerService);
 	mpDeviceManager->RegisterService<IATDeviceVideoManager>(mpPrivateData->mpVideoManager);
+	mpDeviceManager->RegisterService<ATAnticEmulator>(&mAntic);
+	mpDeviceManager->RegisterService<ATGTIAEmulator>(&mGTIA);
 	mpDeviceManager->RegisterService<ATIRQController>(&mpPrivateData->mIRQController);
 	mpDeviceManager->RegisterService<ATMemoryManager>(mpMemMan);
 	mpDeviceManager->RegisterService<ATMMUEmulator>(mpMMU);

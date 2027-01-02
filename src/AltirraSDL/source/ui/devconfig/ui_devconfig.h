@@ -84,6 +84,7 @@ bool RenderPocketModemConfig(ATPropertySet& props, ATDeviceConfigState& st);
 bool RenderHardDiskConfig(ATPropertySet& props, ATDeviceConfigState& st);
 bool RenderBlackBoxConfig(ATPropertySet& props, ATDeviceConfigState& st);
 bool RenderVBXEConfig(ATPropertySet& props, ATDeviceConfigState& st);
+bool RenderGTIA2RGBConfig(ATPropertySet& props, ATDeviceConfigState& st);
 bool RenderSoundBoardConfig(ATPropertySet& props, ATDeviceConfigState& st);
 bool RenderDiskDriveFullConfig(ATPropertySet& props, ATDeviceConfigState& st);
 bool RenderSIDE3Config(ATPropertySet& props, ATDeviceConfigState& st);

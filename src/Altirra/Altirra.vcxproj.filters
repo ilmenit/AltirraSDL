@@ -178,6 +178,9 @@
     <ClCompile Include="source\gtia.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="source\gtia2rgb.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="source\gtiarenderer.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
